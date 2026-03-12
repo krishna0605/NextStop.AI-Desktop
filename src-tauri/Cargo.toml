@@ -1,0 +1,91 @@
+[package]
+name = "nextstop-ai"
+version = "1.0.0"
+description = "NextStop AI — Hybrid Interview Assistant"
+authors = ["nextstop"]
+edition = "2021"
+
+[lib]
+name = "nextstop_ai_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Core
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+rusqlite = { version = "0.31.0", features = ["bundled"] }
+
+# Phase 2: Audio Pipeline
+cpal = "0.15"                    # Cross-platform audio (WASAPI on Windows)
+rubato = "0.15"                  # High-quality audio resampling
+hound = "3.5"                    # WAV file read/write
+crossbeam-channel = "0.5"        # Lock-free channels for audio threads
+base64 = "0.22"                  # Base64 encoding for audio transport
+
+# Phase 3: Screen Capture
+win-screenshot = "4"             # Windows screen capture
+image = "0.25"                   # Image processing + resize
+
+# Phase 4: Local AI Engine
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls", "multipart"] }
+futures = "0.3"                  # Async streaming
+
+# Phase 5: Gemini OAuth Engine
+keyring = "3"                    # Windows Credential Manager
+sha2 = "0.10"                   # SHA-256 for PKCE
+rand = "0.8"                    # Random state generation
+axum = "0.8"                    # Local HTTP callback server
+open = "5"                      # Open browser for OAuth
+dirs = "6"                       # Platform-specific directories
+pdf-extract = "0.7"              # PDF text extraction for resume reading
+ignore = "0.4"                   # Fast directory traversal for local RAG
+
+# Optional dependencies for embedding
+fastembed = { version = "5.12.0", optional = true }
+hf-hub = { version = "0.5.0", optional = true }
+tokenizers = { version = "0.22.2", optional = true }
+ort = { version = "2.0.0-rc.11", features = ["download-binaries"], optional = true }
+
+tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots", "connect"] }
+futures-util = "0.3.32"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_Devices_Properties",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Globalization",
+] }
+
+# ─── Release Profile (Phase 8) ───
+[profile.release]
+opt-level = 3          # Maximum optimization
+lto = true             # Link-time optimization (smaller binary)
+strip = true           # Strip debug symbols
+codegen-units = 1      # Single codegen unit (better optimization)
+panic = "abort"        # No unwinding (smaller binary)
+
+[patch.crates-io]
+esaxx-rs = { path = "./esaxx-rs" }
+
+[features]
+default = []
+enable_fastembed = ["fastembed", "hf-hub", "tokenizers", "ort"]

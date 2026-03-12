@@ -1,0 +1,77 @@
+    Checking nextstop-ai v1.0.0 (C:\Users\ADMIN\Desktop\New folder (2)\nextstop-ai meet\src-tauri)
+warning: unused import: `std::path::Path`
+ --> src\db.rs:3:5
+  |
+3 | use std::path::Path;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `HeaderMap`
+ --> src\api\deepgram.rs:2:23
+  |
+2 | use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+  |                       ^^^^^^^^^
+
+warning: unused import: `serde_json::Value`
+ --> src\api\deepgram.rs:4:5
+  |
+4 | use serde_json::Value;
+  |     ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `tokio::net::TcpStream`
+ --> src\api\deepgram.rs:8:5
+  |
+8 | use tokio::net::TcpStream;
+  |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `MaybeTlsStream` and `WebSocketStream`
+  --> src\api\deepgram.rs:11:40
+   |
+11 | use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+   |                                        ^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::db::Database`
+  --> src\api\deepgram.rs:13:5
+   |
+13 | use crate::db::Database;
+   |     ^^^^^^^^^^^^^^^^^^^
+
+error: future cannot be sent between threads safely
+   --> src\commands.rs:55:1
+    |
+ 55 |   #[tauri::command]
+    |   ^^^^^^^^^^^^^^^^^ future returned by `start_audio_capture_to_disk` is not `Send`
+    |
+   ::: src\lib.rs:34:25
+    |
+ 34 |           .invoke_handler(tauri::generate_handler![
+    |  _________________________-
+ 35 | |             commands::create_meeting,
+ 36 | |             commands::append_transcript_chunk,
+ 37 | |             commands::get_action_items,
+...   |
+ 42 | |             commands::get_audio_devices,
+ 43 | |         ])
+    | |_________- in this macro invocation
+    |
+    = help: within `impl futures_util::Future<Output = Result<(), std::string::String>>`, the trait `std::marker::Send` is not implemented for `std::sync::MutexGuard<'_, DeepgramClient>`
+note: future is not `Send` as this value is used across an await
+   --> src\commands.rs:66:82
+    |
+ 65 |         let mut d_client = deepgram_state.lock().map_err(|e| e.to_string())?;
+    |             ------------ has type `std::sync::MutexGuard<'_, DeepgramClient>` which is not `Send`
+ 66 |         if let Err(e) = d_client.start(app.clone(), meeting_id.clone(), api_key).await {
+    |                                                                                  ^^^^^ await occurs here, with `mut d_client` maybe used later
+note: required by a bound in `ResultFutureTag::future`
+   --> C:\Users\ADMIN\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-2.10.3\src\ipc\command.rs:314:42
+    |
+310 |     pub async fn future<T, E, F>(self, value: F) -> Result<InvokeResponseBody, InvokeError>
+    |                  ------ required by a bound in this associated function
+...
+314 |       F: Future<Output = Result<T, E>> + Send,
+    |                                          ^^^^ required by this bound in `ResultFutureTag::future`
+    = note: this error originates in the macro `commands::__cmd__start_audio_capture_to_disk` which comes from the expansion of the macro `tauri::generate_handler` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: `nextstop-ai` (lib) generated 6 warnings
+error: could not compile `nextstop-ai` (lib) due to 2 previous errors; 6 warnings emitted
