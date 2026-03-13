@@ -118,6 +118,15 @@ pub fn get_action_items(
 }
 
 #[tauri::command]
+pub fn get_meeting_participants(
+    db: State<'_, Database>,
+    meeting_id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    db.get_meeting_participants(meeting_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn set_api_key(db: State<'_, Database>, provider: String, key: String) -> Result<(), String> {
     db.set_setting(format!("{}_api_key", provider), key)
         .map_err(|e| e.to_string())

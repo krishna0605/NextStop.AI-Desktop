@@ -38,15 +38,30 @@ import {
   User as UserIcon,
   UserCircle,
 } from 'lucide-react';
-import { buildParticipantVisuals } from './lib/participantLabels';
 
 interface LiveTranscriptPayload {
   id: string;
   meeting_id: string;
   speaker_id: string;
+  participant_id?: string | null;
+  speaker_label?: string | null;
   content: string;
   is_final: boolean;
 }
+
+interface LiveParticipant {
+  id: string;
+  label: string;
+}
+
+const PARTICIPANT_BADGES = [
+  'border-blue-500/20 bg-blue-500/15 text-blue-200',
+  'border-emerald-500/20 bg-emerald-500/15 text-emerald-200',
+  'border-rose-500/20 bg-rose-500/15 text-rose-200',
+  'border-amber-500/20 bg-amber-500/15 text-amber-200',
+  'border-violet-500/20 bg-violet-500/15 text-violet-200',
+  'border-sky-500/20 bg-sky-500/15 text-sky-200',
+];
 
 function App() {
   const [currentView, setCurrentView] = useState('home');
@@ -60,7 +75,7 @@ function App() {
   const [apiKeyReady, setApiKeyReady] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
-  const [participantSpeakerIds, setParticipantSpeakerIds] = useState<string[]>([]);
+  const [liveParticipants, setLiveParticipants] = useState<LiveParticipant[]>([]);
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
@@ -91,7 +106,7 @@ function App() {
 
   useEffect(() => {
     if (!meetingId) {
-      setParticipantSpeakerIds([]);
+      setLiveParticipants([]);
       return;
     }
 
@@ -103,9 +118,20 @@ function App() {
         return;
       }
 
-      setParticipantSpeakerIds((prev) =>
-        prev.includes(payload.speaker_id) ? prev : [...prev, payload.speaker_id],
-      );
+      const nextParticipantId = payload.participant_id || payload.speaker_id;
+      const nextLabel = payload.speaker_label || payload.speaker_id;
+
+      setLiveParticipants((prev) => {
+        if (prev.some((participant) => participant.id === nextParticipantId)) {
+          return prev.map((participant) =>
+            participant.id === nextParticipantId
+              ? { ...participant, label: nextLabel }
+              : participant,
+          );
+        }
+
+        return [...prev, { id: nextParticipantId, label: nextLabel }];
+      });
     });
 
     return () => {
@@ -143,13 +169,13 @@ function App() {
 
       setMeetingId(id);
       setMeetingTitle(title);
-      setParticipantSpeakerIds([]);
+      setLiveParticipants([]);
       setIsRecording(true);
       toast.success('Meeting session started');
     } catch (error) {
       setMeetingId(null);
       setMeetingTitle(null);
-      setParticipantSpeakerIds([]);
+      setLiveParticipants([]);
       setIsRecording(false);
       toast.error(`Error: ${error}`);
     }
@@ -169,7 +195,7 @@ function App() {
         setCurrentView('review');
         setMeetingId(null);
         setMeetingTitle(null);
-        setParticipantSpeakerIds([]);
+        setLiveParticipants([]);
         toast.info('Meeting ended. Opening review...');
       }
     } catch (error) {
@@ -210,7 +236,6 @@ function App() {
     setCurrentView('review');
   };
 
-  const liveParticipants = buildParticipantVisuals(participantSpeakerIds);
   const sessionLabel = meetingTitle || (meetingId ? 'Active Meeting' : 'No Active Meeting');
 
   const renderContent = () => {
@@ -495,10 +520,12 @@ function App() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  {liveParticipants.map((participant) => (
+                  {liveParticipants.map((participant, index) => (
                     <span
-                      key={participant.rawSpeakerId}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium ${participant.badgeClassName}`}
+                      key={participant.id}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                        PARTICIPANT_BADGES[index % PARTICIPANT_BADGES.length]
+                      }`}
                     >
                       {participant.label}
                     </span>
@@ -523,7 +550,7 @@ function App() {
             )}
 
             <div className="min-h-0 flex-1">
-              <TranscriptPane />
+              <TranscriptPane meetingId={meetingId} />
             </div>
           </div>
 

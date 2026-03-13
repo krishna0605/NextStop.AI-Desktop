@@ -8,30 +8,58 @@ export interface TranscriptChunk {
   id: string;
   meeting_id: string;
   speaker_id: string;
+  participant_id?: string | null;
+  speaker_label?: string | null;
   content: string;
   is_final: boolean;
 }
 
-export function TranscriptPane() {
+interface TranscriptPaneProps {
+  meetingId?: string | null;
+}
+
+export function TranscriptPane({ meetingId }: TranscriptPaneProps) {
   const [chunks, setChunks] = useState<TranscriptChunk[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setChunks([]);
+  }, [meetingId]);
+
+  useEffect(() => {
+    if (!meetingId) {
+      setChunks([]);
+      return;
+    }
+
     let unlisten: () => void;
 
     async function setupListener() {
       unlisten = await listen<TranscriptChunk>('live_transcript_update', (event) => {
         const newChunk = event.payload;
+        if (!newChunk || newChunk.meeting_id !== meetingId) {
+          return;
+        }
 
         setChunks((prev) => {
           if (!newChunk.is_final) {
             const last = prev[prev.length - 1];
-            if (last && !last.is_final && last.speaker_id === newChunk.speaker_id) {
+            if (
+              last &&
+              !last.is_final &&
+              last.meeting_id === newChunk.meeting_id &&
+              last.speaker_id === newChunk.speaker_id
+            ) {
               return [...prev.slice(0, -1), newChunk];
             }
           } else {
             const last = prev[prev.length - 1];
-            if (last && !last.is_final && last.speaker_id === newChunk.speaker_id) {
+            if (
+              last &&
+              !last.is_final &&
+              last.meeting_id === newChunk.meeting_id &&
+              last.speaker_id === newChunk.speaker_id
+            ) {
               return [...prev.slice(0, -1), newChunk];
             }
           }
@@ -46,7 +74,7 @@ export function TranscriptPane() {
         unlisten();
       }
     };
-  }, []);
+  }, [meetingId]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -68,16 +96,17 @@ export function TranscriptPane() {
   }
 
   const participantVisualMap = buildParticipantVisualMap(
-    chunks.map((chunk) => chunk.speaker_id),
+    chunks.map((chunk) => chunk.speaker_label || chunk.speaker_id),
   );
 
   return (
     <ScrollArea className="h-full pr-2">
       <div ref={scrollRef} className="flex flex-col gap-3 pb-2">
         {chunks.map((chunk, idx) => {
-          const participant = participantVisualMap[chunk.speaker_id];
+          const displayLabel = chunk.speaker_label || chunk.speaker_id;
+          const participant = participantVisualMap[displayLabel];
           const gradient = participant?.gradient ?? 'from-zinc-500 to-zinc-400';
-          const initials = participant?.label.replace('Person ', 'P') ?? 'P';
+          const initials = displayLabel.charAt(0).toUpperCase() || 'P';
 
           return (
             <div key={`${chunk.id}-${idx}`} className="flex items-end gap-2.5">
@@ -91,7 +120,7 @@ export function TranscriptPane() {
 
               <div className="flex max-w-[80%] flex-col items-start gap-0.5">
                 <span className="px-1 text-[10px] font-medium text-zinc-600">
-                  {participant?.label ?? 'Person'}
+                  {displayLabel}
                 </span>
                 <div
                   className={`rounded-2xl rounded-bl-sm bg-zinc-800/80 px-4 py-2.5 text-sm leading-relaxed text-zinc-200 ${

@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection, OptionalExtension, Result};
 use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri::Manager;
@@ -8,6 +8,19 @@ pub struct Database {
 }
 
 impl Database {
+    fn has_column(conn: &Connection, table_name: &str, column_name: &str) -> Result<bool> {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table_name))?;
+        let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
+
+        for column in columns {
+            if column? == column_name {
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
+    }
+
     pub fn new(app: &AppHandle) -> Result<Self> {
         let app_dir = app
             .path()
@@ -66,6 +79,20 @@ impl Database {
             )",
             [],
         )?;
+
+        if !Self::has_column(&conn, "transcript_chunks", "participant_id")? {
+            conn.execute(
+                "ALTER TABLE transcript_chunks ADD COLUMN participant_id TEXT",
+                [],
+            )?;
+        }
+
+        if !Self::has_column(&conn, "transcript_chunks", "speaker_origin")? {
+            conn.execute(
+                "ALTER TABLE transcript_chunks ADD COLUMN speaker_origin TEXT NOT NULL DEFAULT 'unknown'",
+                [],
+            )?;
+        }
 
         // action_items table
         conn.execute(
@@ -126,6 +153,24 @@ impl Database {
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 voice_signature TEXT
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_participants (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                participant_index INTEGER NOT NULL,
+                default_label TEXT NOT NULL,
+                display_name TEXT,
+                source_type TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                is_owner INTEGER NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                UNIQUE(meeting_id, source_key),
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
             )",
             [],
         )?;
@@ -201,7 +246,85 @@ impl Database {
              VALUES (?1, ?2, ?3, 'active', ?3, ?3)",
             (&id, &title, &now),
         )?;
+        drop(conn);
+        self.ensure_participant_for_speaker(id, "You".to_string())?;
         Ok(())
+    }
+
+    pub fn ensure_participant_for_speaker(
+        &self,
+        meeting_id: String,
+        speaker_id: String,
+    ) -> Result<serde_json::Value> {
+        let conn = self.conn.lock().unwrap();
+
+        if let Some(existing) = conn
+            .query_row(
+                "SELECT id, participant_index, default_label, display_name, source_type, is_owner
+                 FROM meeting_participants
+                 WHERE meeting_id = ?1 AND source_key = ?2",
+                params![meeting_id, speaker_id],
+                |row| {
+                    Ok(serde_json::json!({
+                        "id": row.get::<_, String>(0)?,
+                        "participantIndex": row.get::<_, i32>(1)?,
+                        "defaultLabel": row.get::<_, String>(2)?,
+                        "displayName": row.get::<_, Option<String>>(3)?,
+                        "sourceType": row.get::<_, String>(4)?,
+                        "isOwner": row.get::<_, i32>(5)? == 1,
+                    }))
+                },
+            )
+            .optional()?
+        {
+            return Ok(existing);
+        }
+
+        let participant_count: i32 = conn.query_row(
+            "SELECT COUNT(*) FROM meeting_participants WHERE meeting_id = ?1",
+            params![meeting_id],
+            |row| row.get(0),
+        )?;
+
+        let participant_index = participant_count + 1;
+        let participant_id = format!("participant_{}_{}", meeting_id, participant_index);
+        let default_label = format!("Person {}", participant_index);
+        let (source_type, is_owner) = if speaker_id == "You" {
+            ("owner_mic", 1)
+        } else if speaker_id.starts_with("dg:remote:") {
+            ("remote_diarized", 0)
+        } else if speaker_id == "Others" {
+            ("remote_mixed", 0)
+        } else {
+            ("remote_unknown", 0)
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO meeting_participants (
+                id, meeting_id, participant_index, default_label, display_name,
+                source_type, source_key, is_owner, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?8)",
+            params![
+                participant_id,
+                meeting_id,
+                participant_index,
+                default_label,
+                source_type,
+                speaker_id,
+                is_owner,
+                now
+            ],
+        )?;
+
+        Ok(serde_json::json!({
+            "id": participant_id,
+            "participantIndex": participant_index,
+            "defaultLabel": default_label,
+            "displayName": serde_json::Value::Null,
+            "sourceType": source_type,
+            "isOwner": is_owner == 1,
+        }))
     }
 
     pub fn append_transcript_chunk(
@@ -213,13 +336,60 @@ impl Database {
         speaker_id: String,
         content: String,
     ) -> Result<()> {
+        let participant = self.ensure_participant_for_speaker(meeting_id.clone(), speaker_id.clone())?;
+        let participant_id = participant["id"].as_str().unwrap_or_default().to_string();
+        let speaker_origin = participant["sourceType"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string();
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO transcript_chunks (id, meeting_id, start_time_ms, end_time_ms, speaker_id, content)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            (&id, &meeting_id, &start_time_ms, &end_time_ms, &speaker_id, &content),
+            "INSERT INTO transcript_chunks (
+                id, meeting_id, start_time_ms, end_time_ms, speaker_id, content, participant_id, speaker_origin
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            (
+                &id,
+                &meeting_id,
+                &start_time_ms,
+                &end_time_ms,
+                &speaker_id,
+                &content,
+                &participant_id,
+                &speaker_origin,
+            ),
         )?;
         Ok(())
+    }
+
+    pub fn get_meeting_participants(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, participant_index, default_label, display_name, source_type, is_owner
+             FROM meeting_participants
+             WHERE meeting_id = ?1
+             ORDER BY participant_index ASC",
+        )?;
+
+        let mut participants = Vec::new();
+        let rows = stmt.query_map(params![meeting_id], |row| {
+            let default_label: String = row.get(2)?;
+            let display_name: Option<String> = row.get(3)?;
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "participantIndex": row.get::<_, i32>(1)?,
+                "defaultLabel": default_label,
+                "displayName": display_name,
+                "label": display_name.unwrap_or(default_label),
+                "sourceType": row.get::<_, String>(4)?,
+                "isOwner": row.get::<_, i32>(5)? == 1,
+            }))
+        })?;
+
+        for row in rows {
+            participants.push(row?);
+        }
+
+        Ok(participants)
     }
 
     pub fn get_action_items(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {
@@ -380,7 +550,13 @@ impl Database {
     pub fn get_transcript_text(&self, meeting_id: String) -> Result<String> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT speaker_id, content FROM transcript_chunks WHERE meeting_id = ?1 ORDER BY start_time_ms ASC"
+            "SELECT
+                COALESCE(mp.display_name, mp.default_label, tc.speaker_id) AS speaker_label,
+                tc.content
+             FROM transcript_chunks tc
+             LEFT JOIN meeting_participants mp ON mp.id = tc.participant_id
+             WHERE tc.meeting_id = ?1
+             ORDER BY tc.start_time_ms ASC"
         )?;
         let mut full_text = String::new();
         let rows = stmt.query_map([&meeting_id], |row| {
@@ -403,7 +579,7 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT m.id, m.title, m.start_time, m.end_time, m.status, m.summary,
                     (SELECT COUNT(*) FROM action_items WHERE meeting_id = m.id) as task_count,
-                    (SELECT COUNT(DISTINCT speaker_id) FROM transcript_chunks WHERE meeting_id = m.id) as speaker_count,
+                    (SELECT COUNT(DISTINCT COALESCE(participant_id, speaker_id)) FROM transcript_chunks WHERE meeting_id = m.id) as speaker_count,
                     (SELECT COUNT(*) FROM transcript_chunks WHERE meeting_id = m.id) as chunk_count
              FROM meetings m
              WHERE m.deleted_at IS NULL
@@ -469,7 +645,7 @@ impl Database {
         // Meeting metadata
         let meeting: serde_json::Value = conn.query_row(
             "SELECT id, title, start_time, end_time, status, summary FROM meetings WHERE id = ?1",
-            params![meeting_id],
+            params![meeting_id.clone()],
             |row| {
                 Ok(serde_json::json!({
                     "id": row.get::<_, String>(0)?,
@@ -484,17 +660,60 @@ impl Database {
 
         // Transcript chunks with word-level timestamps
         let mut tc_stmt = conn.prepare(
-            "SELECT id, start_time_ms, end_time_ms, speaker_id, content 
-             FROM transcript_chunks WHERE meeting_id = ?1 ORDER BY start_time_ms ASC",
+            "SELECT
+                tc.id,
+                tc.start_time_ms,
+                tc.end_time_ms,
+                tc.speaker_id,
+                tc.content,
+                tc.participant_id,
+                tc.speaker_origin,
+                mp.default_label,
+                mp.display_name
+             FROM transcript_chunks tc
+             LEFT JOIN meeting_participants mp ON mp.id = tc.participant_id
+             WHERE tc.meeting_id = ?1
+             ORDER BY tc.start_time_ms ASC",
         )?;
         let chunks: Vec<serde_json::Value> = tc_stmt
-            .query_map(params![meeting_id], |row| {
+            .query_map(params![meeting_id.clone()], |row| {
+                let default_label: Option<String> = row.get(7)?;
+                let display_name: Option<String> = row.get(8)?;
+                let speaker_id: String = row.get(3)?;
+                let speaker_label = display_name
+                    .or(default_label)
+                    .unwrap_or_else(|| speaker_id.clone());
                 Ok(serde_json::json!({
                     "id": row.get::<_, String>(0)?,
                     "startTimeMs": row.get::<_, f64>(1)?,
                     "endTimeMs": row.get::<_, f64>(2)?,
-                    "speakerId": row.get::<_, String>(3)?,
+                    "speakerId": speaker_label,
+                    "rawSpeakerId": speaker_id,
                     "content": row.get::<_, String>(4)?,
+                    "participantId": row.get::<_, Option<String>>(5)?,
+                    "speakerOrigin": row.get::<_, String>(6)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        let mut participants_stmt = conn.prepare(
+            "SELECT id, participant_index, default_label, display_name, source_type, is_owner
+             FROM meeting_participants
+             WHERE meeting_id = ?1
+             ORDER BY participant_index ASC",
+        )?;
+        let participants: Vec<serde_json::Value> = participants_stmt
+            .query_map(params![meeting_id.clone()], |row| {
+                let default_label: String = row.get(2)?;
+                let display_name: Option<String> = row.get(3)?;
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "participantIndex": row.get::<_, i32>(1)?,
+                    "defaultLabel": default_label,
+                    "displayName": display_name,
+                    "label": display_name.unwrap_or(default_label),
+                    "sourceType": row.get::<_, String>(4)?,
+                    "isOwner": row.get::<_, i32>(5)? == 1,
                 }))
             })?
             .filter_map(|r| r.ok())
@@ -550,6 +769,7 @@ impl Database {
 
         Ok(serde_json::json!({
             "meeting": meeting,
+            "participants": participants,
             "transcriptChunks": chunks,
             "actionItems": action_items,
             "highlights": highlights,

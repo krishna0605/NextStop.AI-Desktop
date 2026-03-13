@@ -44,6 +44,166 @@ pub struct DeepgramWord {
     pub speaker: Option<i32>,
 }
 
+#[derive(Clone, Debug)]
+struct TranscriptSegment {
+    speaker_key: String,
+    transcript: String,
+    start_time_ms: f64,
+    end_time_ms: f64,
+}
+
+fn remote_speaker_key(speaker: Option<i32>) -> String {
+    match speaker {
+        Some(id) => format!("dg:remote:{}", id),
+        None => "Others".to_string(),
+    }
+}
+
+fn words_to_transcript(words: &[DeepgramWord]) -> String {
+    let mut transcript = String::new();
+
+    for word in words {
+        let token = word.word.trim();
+        if token.is_empty() {
+            continue;
+        }
+
+        if !transcript.is_empty()
+            && !matches!(token, "." | "," | "!" | "?" | ";" | ":")
+            && !token.starts_with('\'')
+        {
+            transcript.push(' ');
+        }
+
+        transcript.push_str(token);
+    }
+
+    transcript
+}
+
+fn dominant_remote_speaker(words: &[DeepgramWord]) -> String {
+    let mut speaker_counts = std::collections::BTreeMap::<String, usize>::new();
+    for word in words {
+        let key = remote_speaker_key(word.speaker);
+        *speaker_counts.entry(key).or_default() += 1;
+    }
+
+    speaker_counts
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .map(|(speaker_key, _)| speaker_key)
+        .unwrap_or_else(|| "Others".to_string())
+}
+
+fn build_segments(
+    channel_index: u16,
+    alt: &DeepgramAlternative,
+    is_final: bool,
+) -> Vec<TranscriptSegment> {
+    let transcript = alt.transcript.trim().to_string();
+
+    if transcript.is_empty() && alt.words.is_empty() {
+        return Vec::new();
+    }
+
+    if channel_index == 0 {
+        return vec![TranscriptSegment {
+            speaker_key: "You".to_string(),
+            transcript: if transcript.is_empty() {
+                words_to_transcript(&alt.words)
+            } else {
+                transcript
+            },
+            start_time_ms: alt.words.first().map(|word| word.start * 1000.0).unwrap_or(0.0),
+            end_time_ms: alt.words.last().map(|word| word.end * 1000.0).unwrap_or(0.0),
+        }];
+    }
+
+    if alt.words.is_empty() || !is_final {
+        return vec![TranscriptSegment {
+            speaker_key: dominant_remote_speaker(&alt.words),
+            transcript,
+            start_time_ms: alt.words.first().map(|word| word.start * 1000.0).unwrap_or(0.0),
+            end_time_ms: alt.words.last().map(|word| word.end * 1000.0).unwrap_or(0.0),
+        }];
+    }
+
+    let mut segments = Vec::new();
+    let mut current_key: Option<String> = None;
+    let mut current_words: Vec<DeepgramWord> = Vec::new();
+
+    for word in &alt.words {
+        let next_key = remote_speaker_key(word.speaker);
+
+        if current_key.as_deref() == Some(next_key.as_str()) || current_key.is_none() {
+            current_key = Some(next_key);
+            current_words.push(DeepgramWord {
+                word: word.word.clone(),
+                start: word.start,
+                end: word.end,
+                speaker: word.speaker,
+            });
+            continue;
+        }
+
+        if let Some(speaker_key) = current_key.take() {
+            let segment_transcript = words_to_transcript(&current_words);
+            if !segment_transcript.trim().is_empty() {
+                segments.push(TranscriptSegment {
+                    speaker_key,
+                    transcript: segment_transcript,
+                    start_time_ms: current_words
+                        .first()
+                        .map(|item| item.start * 1000.0)
+                        .unwrap_or(0.0),
+                    end_time_ms: current_words
+                        .last()
+                        .map(|item| item.end * 1000.0)
+                        .unwrap_or(0.0),
+                });
+            }
+        }
+
+        current_key = Some(next_key);
+        current_words.clear();
+        current_words.push(DeepgramWord {
+            word: word.word.clone(),
+            start: word.start,
+            end: word.end,
+            speaker: word.speaker,
+        });
+    }
+
+    if let Some(speaker_key) = current_key {
+        let segment_transcript = words_to_transcript(&current_words);
+        if !segment_transcript.trim().is_empty() {
+            segments.push(TranscriptSegment {
+                speaker_key,
+                transcript: segment_transcript,
+                start_time_ms: current_words
+                    .first()
+                    .map(|item| item.start * 1000.0)
+                    .unwrap_or(0.0),
+                end_time_ms: current_words
+                    .last()
+                    .map(|item| item.end * 1000.0)
+                    .unwrap_or(0.0),
+            });
+        }
+    }
+
+    if segments.is_empty() && !transcript.is_empty() {
+        return vec![TranscriptSegment {
+            speaker_key: dominant_remote_speaker(&alt.words),
+            transcript,
+            start_time_ms: alt.words.first().map(|word| word.start * 1000.0).unwrap_or(0.0),
+            end_time_ms: alt.words.last().map(|word| word.end * 1000.0).unwrap_or(0.0),
+        }];
+    }
+
+    segments
+}
+
 pub struct DeepgramClient {
     tx: Option<tokio::sync::mpsc::Sender<Vec<f32>>>,
     is_running: Arc<AtomicBool>,
@@ -67,7 +227,7 @@ impl DeepgramClient {
             return Err("Deepgram client already running".to_string());
         }
 
-        let url = "wss://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&diarize=false&multichannel=true&encoding=linear16&sample_rate=16000&channels=2";
+        let url = "wss://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&diarize=true&multichannel=true&encoding=linear16&sample_rate=16000&channels=2";
         let mut request = url.into_client_request().map_err(|e| e.to_string())?;
 
         let headers = request.headers_mut();
@@ -145,21 +305,46 @@ impl DeepgramClient {
                                                         if let Some(alt) =
                                                             channel.alternatives.first()
                                                         {
-                                                            let transcript = &alt.transcript;
-                                                            if !transcript.is_empty() {
-                                                                let ch_idx = response
-                                                                    .channel_index
-                                                                    .as_ref()
-                                                                    .and_then(|v| v.first())
-                                                                    .copied()
-                                                                    .unwrap_or(0);
+                                                            let ch_idx = response
+                                                                .channel_index
+                                                                .as_ref()
+                                                                .and_then(|v| v.first())
+                                                                .copied()
+                                                                .unwrap_or(0);
+                                                            let db = app_em
+                                                                .state::<crate::db::Database>();
 
-                                                                // Speaker 0 (Left) = You, Speaker 1 (Right) = Others
-                                                                let speaker_name = if ch_idx == 0 {
-                                                                    "You".to_string()
-                                                                } else {
-                                                                    "Others".to_string()
-                                                                };
+                                                            for segment in
+                                                                build_segments(ch_idx, alt, is_final)
+                                                            {
+                                                                if segment.transcript.trim().is_empty() {
+                                                                    continue;
+                                                                }
+
+                                                                let participant = db
+                                                                    .ensure_participant_for_speaker(
+                                                                        m_id.clone(),
+                                                                        segment.speaker_key.clone(),
+                                                                    )
+                                                                    .ok();
+                                                                let participant_id = participant
+                                                                    .as_ref()
+                                                                    .and_then(|value| {
+                                                                        value["id"].as_str()
+                                                                    })
+                                                                    .map(|value| value.to_string());
+                                                                let speaker_label = participant
+                                                                    .as_ref()
+                                                                    .and_then(|value| {
+                                                                        value["displayName"]
+                                                                            .as_str()
+                                                                            .or_else(|| {
+                                                                                value["defaultLabel"]
+                                                                                    .as_str()
+                                                                            })
+                                                                    })
+                                                                    .unwrap_or(&segment.speaker_key)
+                                                                    .to_string();
 
                                                                 let chunk_id =
                                                                     Uuid::new_v4().to_string();
@@ -167,8 +352,10 @@ impl DeepgramClient {
                                                                 let payload = serde_json::json!({
                                                                     "id": chunk_id,
                                                                     "meeting_id": m_id.clone(),
-                                                                    "speaker_id": speaker_name,
-                                                                    "content": transcript,
+                                                                    "speaker_id": segment.speaker_key,
+                                                                    "participant_id": participant_id,
+                                                                    "speaker_label": speaker_label,
+                                                                    "content": segment.transcript,
                                                                     "is_final": is_final
                                                                 });
 
@@ -184,40 +371,36 @@ impl DeepgramClient {
                                                                 }
 
                                                                 if is_final {
-                                                                    // Save to DB
-                                                                    let db = app_em.state::<crate::db::Database>();
-                                                                    let start_time = alt
-                                                                        .words
-                                                                        .first()
-                                                                        .map(|w| w.start * 1000.0)
-                                                                        .unwrap_or(0.0);
-                                                                    let end_time = alt
-                                                                        .words
-                                                                        .last()
-                                                                        .map(|w| w.end * 1000.0)
-                                                                        .unwrap_or(0.0);
+                                                                    let speaker_key = payload["speaker_id"]
+                                                                        .as_str()
+                                                                        .unwrap_or("Others")
+                                                                        .to_string();
+                                                                    let transcript = payload["content"]
+                                                                        .as_str()
+                                                                        .unwrap_or_default()
+                                                                        .to_string();
 
                                                                     let _ = db
                                                                         .append_transcript_chunk(
                                                                             chunk_id,
                                                                             m_id.clone(),
-                                                                            start_time,
-                                                                            end_time,
-                                                                            speaker_name.clone(),
-                                                                            transcript.to_string(),
+                                                                            segment.start_time_ms,
+                                                                            segment.end_time_ms,
+                                                                            speaker_key,
+                                                                            transcript.clone(),
                                                                         );
 
-                                                                    // Feed to Intelligence Engine
                                                                     let intel_ref = app_em.state::<std::sync::Mutex<crate::engine::intelligence::IntelligenceEngine>>();
                                                                     let speaker_clone =
-                                                                        speaker_name;
-                                                                    let text_clone =
-                                                                        transcript.to_string();
+                                                                        payload["speaker_label"]
+                                                                            .as_str()
+                                                                            .unwrap_or("Person")
+                                                                            .to_string();
                                                                     drop(intel_ref.lock().map(
                                                                         |engine| {
                                                                             engine.feed(
                                                                                 speaker_clone,
-                                                                                text_clone,
+                                                                                transcript,
                                                                             );
                                                                         },
                                                                     ));
