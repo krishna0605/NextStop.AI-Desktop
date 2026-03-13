@@ -71,6 +71,91 @@ async fn get_google_access_token(db: &Database) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub async fn get_auth_status(
+    db: State<'_, Database>,
+) -> Result<crate::auth::supabase::AuthStatus, String> {
+    let cached = crate::auth::supabase::load_cached_auth_status(&db).map_err(|e| e.to_string())?;
+    let has_refresh_token = crate::auth::store::load_secret("supabase_refresh_token").is_ok();
+
+    if !has_refresh_token {
+        return Ok(cached.unwrap_or_else(crate::auth::supabase::signed_out_status));
+    }
+
+    match crate::auth::supabase::refresh_auth_session(&db).await {
+        Ok(status) => Ok(status),
+        Err(error) if crate::auth::supabase::is_network_error(&error) => {
+            Ok(cached.unwrap_or_else(crate::auth::supabase::signed_out_status))
+        }
+        Err(_) => {
+            let _ = crate::auth::supabase::clear_auth_session(&db);
+            Ok(crate::auth::supabase::signed_out_status())
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn sign_up_with_password(
+    name: String,
+    email: String,
+    password: String,
+) -> Result<crate::auth::supabase::SignupResult, String> {
+    crate::auth::supabase::sign_up_with_password(&name, &email, &password).await
+}
+
+#[tauri::command]
+pub async fn sign_in_with_password(
+    app: AppHandle,
+    db: State<'_, Database>,
+    email: String,
+    password: String,
+) -> Result<crate::auth::supabase::AuthStatus, String> {
+    let status = crate::auth::supabase::sign_in_with_password(&db, &email, &password).await?;
+    let _ = app.emit("auth_connected", serde_json::to_value(&status).unwrap_or_default());
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn start_google_sign_in(app: AppHandle) -> Result<(), String> {
+    crate::engine::oauth::ensure_server_running(app.clone()).await;
+    let (state, code_challenge) = app
+        .state::<crate::engine::oauth::OAuthFlowStore>()
+        .register_supabase_auth_flow();
+    let url = crate::auth::supabase::build_google_oauth_url(&state, &code_challenge)?;
+    open::that(url).map_err(|e| format!("Failed to open browser: {}", e))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn refresh_auth_session(
+    app: AppHandle,
+    db: State<'_, Database>,
+) -> Result<crate::auth::supabase::AuthStatus, String> {
+    let status = crate::auth::supabase::refresh_auth_session(&db).await?;
+    let _ = app.emit("auth_connected", serde_json::to_value(&status).unwrap_or_default());
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn sign_out(app: AppHandle, db: State<'_, Database>) -> Result<(), String> {
+    crate::auth::supabase::clear_auth_session(&db)?;
+    let _ = app.emit("auth_signed_out", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_account_profile(
+    db: State<'_, Database>,
+) -> Result<crate::auth::supabase::AuthStatus, String> {
+    if let Ok(status) = crate::auth::supabase::refresh_auth_session(&db).await {
+        return Ok(status);
+    }
+
+    Ok(crate::auth::supabase::load_cached_auth_status(&db)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(crate::auth::supabase::signed_out_status))
+}
+
+#[tauri::command]
 pub fn create_meeting(
     app: AppHandle,
     db: State<'_, Database>,

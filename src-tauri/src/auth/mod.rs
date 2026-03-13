@@ -14,3 +14,4 @@ pub mod pkce;
 pub mod refresh;
 pub mod state;
 pub mod store;
+pub mod supabase;

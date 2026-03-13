@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
+import { AuthGate } from './components/AuthGate';
 import { NavSidebar } from './components/NavSidebar';
 import { AudioSetupWizard } from './components/AudioSetupWizard';
 import { AudioVisualizer } from './components/AudioVisualizer';
@@ -24,6 +25,7 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { Separator } from './components/ui/separator';
 import { Alert, AlertDescription } from './components/ui/alert';
 import { TextGenerateEffect } from './components/ui/text-generate-effect';
+import { type AuthStatus, type AuthViewState, toAccountProfile } from './lib/auth';
 import {
   Activity,
   AlertCircle,
@@ -72,6 +74,9 @@ const PARTICIPANT_BADGES = [
 ];
 
 function App() {
+  const [authViewState, setAuthViewState] = useState<AuthViewState>('checking');
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
   const [currentView, setCurrentView] = useState('home');
   const [reviewMeetingId, setReviewMeetingId] = useState<string | null>(null);
 
@@ -84,6 +89,69 @@ function App() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [liveParticipants, setLiveParticipants] = useState<LiveParticipant[]>([]);
+  const accountProfile = toAccountProfile(authStatus);
+
+  useEffect(() => {
+    let isActive = true;
+
+    const bootstrap = async () => {
+      try {
+        const status = await invoke<AuthStatus>('get_auth_status');
+        if (!isActive) {
+          return;
+        }
+
+        setAuthStatus(status);
+        setAuthViewState(status.authenticated ? 'authenticated' : 'signed_out');
+      } catch (error) {
+        if (!isActive) {
+          return;
+        }
+
+        console.error('[Auth] Failed to bootstrap auth state:', error);
+        setAuthStatus(null);
+        setAuthViewState('signed_out');
+      }
+    };
+
+    void bootstrap();
+
+    const authConnectedPromise = listen<AuthStatus>('auth_connected', (event) => {
+      const payload = event.payload;
+      if (!payload) {
+        return;
+      }
+
+      setAuthLoading(false);
+      setAuthStatus(payload);
+      setAuthViewState(payload.authenticated ? 'authenticated' : 'signed_out');
+      toast.success('Signed in successfully');
+    });
+
+    const authSignedOutPromise = listen('auth_signed_out', () => {
+      setAuthLoading(false);
+      setAuthStatus(null);
+      setAuthViewState('signed_out');
+      setCurrentView('home');
+      setReviewMeetingId(null);
+      setMeetingId(null);
+      setMeetingTitle(null);
+      setLiveParticipants([]);
+      setIsRecording(false);
+    });
+
+    const authErrorPromise = listen<{ message?: string }>('auth_error', (event) => {
+      setAuthLoading(false);
+      toast.error(event.payload?.message || 'Authentication failed.');
+    });
+
+    return () => {
+      isActive = false;
+      void authConnectedPromise.then((unlisten) => unlisten());
+      void authSignedOutPromise.then((unlisten) => unlisten());
+      void authErrorPromise.then((unlisten) => unlisten());
+    };
+  }, []);
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
@@ -104,13 +172,17 @@ function App() {
   };
 
   useEffect(() => {
+    if (authViewState !== 'authenticated') {
+      return;
+    }
+
     invoke<string | null>('get_api_key', { provider: 'deepgram' }).then((key) => {
       if (key) {
         setApiKey(key);
         setApiKeyReady(true);
       }
     });
-  }, []);
+  }, [authViewState]);
 
   useEffect(() => {
     if (!meetingId) {
@@ -183,6 +255,55 @@ function App() {
       toast.success('Deepgram API key saved');
     } catch (error) {
       toast.error(`Error saving API key: ${error}`);
+    }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    try {
+      setAuthLoading(true);
+      const status = await invoke<AuthStatus>('sign_in_with_password', { email, password });
+      setAuthStatus(status);
+      setAuthViewState('authenticated');
+    } catch (error) {
+      toast.error(`${error}`);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleEmailSignUp = async (name: string, email: string, password: string) => {
+    try {
+      setAuthLoading(true);
+      return await invoke<{
+        verificationRequired: boolean;
+        email: string;
+        message: string;
+      }>('sign_up_with_password', { name, email, password });
+    } catch (error) {
+      toast.error(`${error}`);
+      throw error;
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleAuth = async () => {
+    try {
+      setAuthLoading(true);
+      await invoke('start_google_sign_in');
+      toast.info('Continue the Google sign-in flow in your browser.');
+    } catch (error) {
+      setAuthLoading(false);
+      toast.error(`${error}`);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await invoke('sign_out');
+      toast.info('Signed out');
+    } catch (error) {
+      toast.error(`${error}`);
     }
   };
 
@@ -410,14 +531,37 @@ function App() {
                     <UserIcon className="h-8 w-8 text-zinc-400" />
                   </div>
                   <div className="text-center">
-                    <p className="text-sm font-semibold text-white">Alex Rivera</p>
-                    <p className="text-xs text-zinc-500">alex@nextstop.ai</p>
+                    <p className="text-sm font-semibold text-white">
+                      {accountProfile?.displayName || 'NextStop User'}
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      {accountProfile?.email || 'No account connected'}
+                    </p>
+                    <div className="mt-3 flex flex-wrap justify-center gap-2">
+                      <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                        {(accountProfile?.planTier || 'free').toUpperCase()}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className="border-white/[0.08] bg-white/[0.03] text-zinc-400"
+                      >
+                        {(accountProfile?.accountStatus || 'active').replace('_', ' ')}
+                      </Badge>
+                    </div>
                   </div>
                   <Button
                     variant="outline"
+                    onClick={() => void handleSignOut()}
                     className="w-full cursor-pointer border-white/[0.06] text-zinc-400 hover:bg-white/[0.04] hover:text-white"
                   >
-                    Edit Profile Details
+                    Sign Out
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => void handleSignOut()}
+                    className="w-full cursor-pointer text-zinc-500 hover:text-white"
+                  >
+                    Switch Account
                   </Button>
                 </CardContent>
               </Card>
@@ -673,6 +817,32 @@ function App() {
   const isTauriDesktop =
     typeof window !== 'undefined' &&
     ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+
+  if (authViewState === 'checking') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-black text-white">
+        <div className="space-y-3 text-center">
+          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-white/15 border-t-white" />
+          <p className="text-sm text-zinc-400">Checking your account session...</p>
+        </div>
+        <Toaster position="bottom-right" theme="dark" richColors />
+      </div>
+    );
+  }
+
+  if (authViewState === 'signed_out') {
+    return (
+      <>
+        <AuthGate
+          loading={authLoading}
+          onSignIn={handleEmailSignIn}
+          onSignUp={handleEmailSignUp}
+          onGoogleSignIn={handleGoogleAuth}
+        />
+        <Toaster position="bottom-right" theme="dark" richColors />
+      </>
+    );
+  }
 
   return (
     <div className="relative flex h-screen overflow-hidden bg-black font-sans text-white antialiased selection:bg-white/20">

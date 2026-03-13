@@ -57,6 +57,21 @@ impl OAuthFlowStore {
         state
     }
 
+    pub fn register_supabase_auth_flow(&self) -> (String, String) {
+        let state = crate::auth::pkce::generate_state();
+        let pkce = crate::auth::pkce::generate();
+
+        self.pending.lock().unwrap().insert(
+            state.clone(),
+            PendingOAuthFlow {
+                provider: "auth_google",
+                code_verifier: Some(pkce.code_verifier),
+            },
+        );
+
+        (state, pkce.code_challenge)
+    }
+
     fn take_flow(&self, state: &str) -> Option<PendingOAuthFlow> {
         self.pending.lock().unwrap().remove(state)
     }
@@ -73,16 +88,22 @@ struct CallbackQuery {
     #[serde(default)]
     state: Option<String>,
     #[serde(default)]
+    flow_state: Option<String>,
+    #[serde(default)]
     error: Option<String>,
 }
 
 fn success_html(provider: &str) -> String {
-    let provider_label = if provider == "google" {
-        "Google Calendar"
-    } else {
-        "Notion"
+    let provider_label = match provider {
+        "google" => "Google Calendar",
+        "auth_google" => "NextStop AI Account",
+        _ => "Notion",
     };
-    let deep_link = format!("nextstop://oauth/callback?provider={provider}&status=success");
+    let deep_link = if provider == "auth_google" {
+        "nextstop://auth/callback?provider=google&status=success".to_string()
+    } else {
+        format!("nextstop://oauth/callback?provider={provider}&status=success")
+    };
 
     format!(
         r#"<!DOCTYPE html>
@@ -180,7 +201,11 @@ fn success_html(provider: &str) -> String {
 }
 
 fn error_html(provider: &str, message: &str) -> String {
-    let deep_link = format!("nextstop://oauth/callback?provider={provider}&status=error");
+    let deep_link = if provider == "auth_google" {
+        "nextstop://auth/callback?provider=google&status=error".to_string()
+    } else {
+        format!("nextstop://oauth/callback?provider={provider}&status=error")
+    };
     let escaped_message = message
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -330,7 +355,7 @@ fn dotenv_candidate_paths() -> Vec<PathBuf> {
     paths
 }
 
-fn load_from_dotenv_files(key: &str) -> Option<String> {
+pub fn load_from_dotenv_files(key: &str) -> Option<String> {
     for path in dotenv_candidate_paths() {
         let Ok(contents) = std::fs::read_to_string(&path) else {
             continue;
@@ -358,6 +383,51 @@ fn load_from_dotenv_files(key: &str) -> Option<String> {
     }
 
     None
+}
+
+async fn handle_supabase_auth_callback(
+    state: Arc<OAuthServerState>,
+    code: String,
+    flow_state: String,
+) -> Html<String> {
+    let oauth_state = state.app_handle.state::<OAuthFlowStore>();
+    let Some(flow) = oauth_state.take_flow(&flow_state) else {
+        return Html(error_html(
+            "auth_google",
+            "The account sign-in session expired or the state token was invalid.",
+        ));
+    };
+
+    if flow.provider != "auth_google" {
+        return Html(error_html(
+            "auth_google",
+            "The account authentication response was returned to the wrong flow.",
+        ));
+    }
+
+    let Some(code_verifier) = flow.code_verifier else {
+        return Html(error_html(
+            "auth_google",
+            "The PKCE verifier is missing for this account sign-in attempt.",
+        ));
+    };
+
+    let db = state.app_handle.state::<Database>();
+
+    match crate::auth::supabase::exchange_code_for_session(&db, &code, &code_verifier).await {
+        Ok(status) => {
+            let payload = serde_json::to_value(status).unwrap_or_else(|_| serde_json::json!({}));
+            let _ = state.app_handle.emit("auth_connected", payload);
+            Html(success_html("auth_google"))
+        }
+        Err(error) => {
+            let _ = state.app_handle.emit(
+                "auth_error",
+                serde_json::json!({ "provider": "google", "message": error.clone() }),
+            );
+            Html(error_html("auth_google", &error))
+        }
+    }
 }
 
 async fn handle_notion_callback(
@@ -520,6 +590,34 @@ async fn google_callback(
     handle_google_callback(state, code, flow_state).await
 }
 
+async fn auth_callback(
+    State(state): State<Arc<OAuthServerState>>,
+    Query(params): Query<CallbackQuery>,
+) -> Html<String> {
+    if let Some(error) = params.error {
+        return Html(error_html("auth_google", &error));
+    }
+
+    let Some(code) = params.code.filter(|value| !value.is_empty()) else {
+        return Html(error_html(
+            "auth_google",
+            "Missing authorization code in the callback.",
+        ));
+    };
+    let Some(flow_state) = params
+        .flow_state
+        .or(params.state)
+        .filter(|value| !value.is_empty())
+    else {
+        return Html(error_html(
+            "auth_google",
+            "Missing flow state value in the callback.",
+        ));
+    };
+
+    handle_supabase_auth_callback(state, code, flow_state).await
+}
+
 async fn root_callback(
     State(state): State<Arc<OAuthServerState>>,
     Query(params): Query<CallbackQuery>,
@@ -555,6 +653,7 @@ async fn root_callback(
     match provider {
         Some("notion") => handle_notion_callback(state, code, flow_state).await,
         Some("google") => handle_google_callback(state, code, flow_state).await,
+        Some("auth_google") => handle_supabase_auth_callback(state, code, flow_state).await,
         _ => Html(error_html(
             "integration",
             "This authorization session was not recognized by the app.",
@@ -574,6 +673,7 @@ pub async fn ensure_server_running(app_handle: AppHandle) {
     let app = Router::new()
         .route("/notion/callback", get(notion_callback))
         .route("/google/callback", get(google_callback))
+        .route("/auth/callback", get(auth_callback))
         .route("/", get(root_callback))
         .with_state(state);
 
