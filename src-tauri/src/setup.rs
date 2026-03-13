@@ -2,7 +2,6 @@
 ///
 /// Handles first-run detection, Ollama status check,
 /// model download guidance, and setup state tracking.
-
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -60,8 +59,7 @@ impl SetupState {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize: {}", e))?;
-        std::fs::write(&path, json)
-            .map_err(|e| format!("Failed to write: {}", e))?;
+        std::fs::write(&path, json).map_err(|e| format!("Failed to write: {}", e))?;
         Ok(())
     }
 

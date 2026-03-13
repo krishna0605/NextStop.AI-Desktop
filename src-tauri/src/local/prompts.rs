@@ -2,7 +2,6 @@
 ///
 /// Mode-specific prompt templates for the 4 interview types.
 /// Assembles context from transcript + screen into structured prompts.
-
 use serde::{Deserialize, Serialize};
 
 /// Interview mode for prompt selection
@@ -103,7 +102,7 @@ pub fn assemble_prompt(
 
     if !project_snippets.is_empty() || !repo_map.is_empty() {
         system.push_str("\n\nIMPORTANT LOCAL PROJECT CONTEXT:\nUse the exact code logic, variable names, and patterns from these files to answer specific questions. DO NOT give generic textbook answers when the local code provides the exact implementation.\n\n");
-        
+
         if !repo_map.is_empty() {
             system.push_str(&format!("--- REPOSITORY MAP ---\n{}\n\n", repo_map));
         }
@@ -135,7 +134,7 @@ pub fn assemble_prompt(
         user_parts.push(
             "## Screenshot Attached\nAnalyze the screenshot above. \
              Extract the problem/question and provide the solution."
-            .to_string(),
+                .to_string(),
         );
     }
 

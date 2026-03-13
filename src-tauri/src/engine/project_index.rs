@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "enable_fastembed")]
-use fastembed::{TextEmbedding, InitOptions, EmbeddingModel};
+use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
 
 /// Represents a loaded project file (or chunk of a file)
 #[derive(Debug, Clone)]
@@ -33,7 +33,7 @@ impl ProjectIndex {
     /// Recursively load files from the provided paths and generate semantic embeddings.
     pub fn reload(&self, root_paths: &[String]) {
         let mut loaded_files = Vec::new();
-        
+
         #[cfg(feature = "enable_fastembed")]
         {
             let mut model_guard = self.embedder.lock().unwrap();
@@ -47,7 +47,9 @@ impl ProjectIndex {
                 match init_result {
                     Ok(Ok(m)) => *model_guard = Some(m),
                     Ok(Err(e)) => eprintln!("[NextStop] Embedder initialization error: {:?}", e),
-                    Err(_) => eprintln!("[NextStop] PANIC initializing embedding model. Disabling."),
+                    Err(_) => {
+                        eprintln!("[NextStop] PANIC initializing embedding model. Disabling.")
+                    }
                 }
             }
         }
@@ -78,41 +80,63 @@ impl ProjectIndex {
                         // Skip obvious binary/media extensions
                         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                             let ext_lower = ext.to_lowercase();
-                            if ["png", "jpg", "jpeg", "gif", "mp4", "mp3", "wav", "zip", "tar", "gz", "exe", "dll", "so", "dylib", "pdf", "lock"].contains(&ext_lower.as_str()) {
+                            if [
+                                "png", "jpg", "jpeg", "gif", "mp4", "mp3", "wav", "zip", "tar",
+                                "gz", "exe", "dll", "so", "dylib", "pdf", "lock",
+                            ]
+                            .contains(&ext_lower.as_str())
+                            {
                                 continue;
                             }
                         }
 
                         // Read content
                         if let Ok(content) = fs::read_to_string(path) {
-                            let relative_path = path.strip_prefix(root_path).unwrap_or(path).to_string_lossy().to_string();
-                            
+                            let relative_path = path
+                                .strip_prefix(root_path)
+                                .unwrap_or(path)
+                                .to_string_lossy()
+                                .to_string();
+
                             // A simple symbol-aware chunker with sliding window fallback
                             let mut chunks_with_meta = Vec::new();
                             let lines: Vec<&str> = content.lines().collect();
-                            
+
                             let mut current_chunk = String::new();
                             let mut current_symbol = String::from("Global");
                             let mut start_line = 1;
-                            
+
                             for (i, line) in lines.iter().enumerate() {
                                 let line_num = i + 1;
                                 let trimmed = line.trim();
-                                
+
                                 // Simple heuristical symbol detection
-                                if trimmed.starts_with("def ") || trimmed.starts_with("class ") || 
-                                   trimmed.starts_with("fn ") || trimmed.starts_with("struct ") ||
-                                   trimmed.starts_with("export const ") || trimmed.starts_with("export function ") ||
-                                   trimmed.starts_with("export interface") || trimmed.starts_with("impl ") {
-                                    
+                                if trimmed.starts_with("def ")
+                                    || trimmed.starts_with("class ")
+                                    || trimmed.starts_with("fn ")
+                                    || trimmed.starts_with("struct ")
+                                    || trimmed.starts_with("export const ")
+                                    || trimmed.starts_with("export function ")
+                                    || trimmed.starts_with("export interface")
+                                    || trimmed.starts_with("impl ")
+                                {
                                     // Wrap up previous chunk if it has enough content
-                                    if !current_chunk.trim().is_empty() && (line_num - start_line > 5 || current_chunk.len() > 100) {
-                                        chunks_with_meta.push((current_symbol.clone(), start_line, line_num - 1, current_chunk.clone()));
+                                    if !current_chunk.trim().is_empty()
+                                        && (line_num - start_line > 5 || current_chunk.len() > 100)
+                                    {
+                                        chunks_with_meta.push((
+                                            current_symbol.clone(),
+                                            start_line,
+                                            line_num - 1,
+                                            current_chunk.clone(),
+                                        ));
                                         current_chunk.clear();
                                     }
-                                    
+
                                     // Extract new symbol
-                                    let parts: Vec<&str> = trimmed.split(&[' ', '(', ':', '{', '<', '='][..]).collect();
+                                    let parts: Vec<&str> = trimmed
+                                        .split(&[' ', '(', ':', '{', '<', '='][..])
+                                        .collect();
                                     if parts.len() > 1 && !parts[1].is_empty() {
                                         current_symbol = parts[1].to_string();
                                     } else if parts.len() > 2 {
@@ -122,28 +146,43 @@ impl ProjectIndex {
                                     }
                                     start_line = line_num;
                                 }
-                                
+
                                 current_chunk.push_str(line);
                                 current_chunk.push('\n');
-                                
+
                                 // Max chunk size fallback (e.g. 50 lines) to prevent huge un-split blocks
                                 if line_num - start_line >= 50 {
-                                    chunks_with_meta.push((current_symbol.clone(), start_line, line_num, current_chunk.clone()));
+                                    chunks_with_meta.push((
+                                        current_symbol.clone(),
+                                        start_line,
+                                        line_num,
+                                        current_chunk.clone(),
+                                    ));
                                     current_chunk.clear();
                                     start_line = line_num + 1;
                                 }
                             }
-                            
+
                             // Flush remaining
                             if !current_chunk.trim().is_empty() {
-                                chunks_with_meta.push((current_symbol.clone(), start_line, lines.len().max(1), current_chunk));
+                                chunks_with_meta.push((
+                                    current_symbol.clone(),
+                                    start_line,
+                                    lines.len().max(1),
+                                    current_chunk,
+                                ));
                             }
 
                             for (symbol, start, end, chunk) in chunks_with_meta {
-                                if chunk.trim().is_empty() { continue; }
-                                let meta_header = format!("File: {} | Symbol: {} | Lines: {}-{}", relative_path, symbol, start, end);
+                                if chunk.trim().is_empty() {
+                                    continue;
+                                }
+                                let meta_header = format!(
+                                    "File: {} | Symbol: {} | Lines: {}-{}",
+                                    relative_path, symbol, start, end
+                                );
                                 let full_text = format!("{}\nCode:\n{}", meta_header, chunk);
-                                
+
                                 batch_contents.push(full_text.clone());
                                 batch_files.push(ProjectFile {
                                     path: relative_path.clone(),
@@ -161,7 +200,10 @@ impl ProjectIndex {
                 let mut embedder_guard = self.embedder.lock().unwrap();
                 if let Some(embedder) = embedder_guard.as_mut() {
                     if !batch_contents.is_empty() {
-                        let embed_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| embedder.embed(batch_contents.clone(), None)));
+                        let embed_result =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                embedder.embed(batch_contents.clone(), None)
+                            }));
                         match embed_result {
                             Ok(Ok(embeddings)) => {
                                 for (mut file, vector) in batch_files.into_iter().zip(embeddings) {
@@ -187,12 +229,21 @@ impl ProjectIndex {
         let count = loaded_files.len();
         let mut files_guard = self.files.lock().unwrap();
         *files_guard = loaded_files;
-        eprintln!("[NextStop ProjectIndex] Indexed and embedded {} chunks from {} roots.", count, root_paths.len());
+        eprintln!(
+            "[NextStop ProjectIndex] Indexed and embedded {} chunks from {} roots.",
+            count,
+            root_paths.len()
+        );
     }
 
     /// Search the indexed files for the given question using Cosine Similarity.
     /// Returns the top N most relevant files.
-    pub fn search(&self, question: &str, max_files: usize, max_total_chars: usize) -> Vec<ProjectFile> {
+    pub fn search(
+        &self,
+        question: &str,
+        max_files: usize,
+        max_total_chars: usize,
+    ) -> Vec<ProjectFile> {
         let files = self.files.lock().unwrap();
         if files.is_empty() {
             return Vec::new();
@@ -206,7 +257,7 @@ impl ProjectIndex {
         #[cfg(feature = "enable_fastembed")]
         let query_vector = {
             let mut embedder_guard = self.embedder.lock().unwrap();
-            
+
             if embedder_guard.is_none() {
                 let result = std::panic::catch_unwind(|| {
                     let mut options = InitOptions::default();
@@ -222,10 +273,18 @@ impl ProjectIndex {
 
             if let Some(model) = embedder_guard.as_mut() {
                 let qclone = question.to_string();
-                let embed_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model.embed(vec![qclone], None)));
+                let embed_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    model.embed(vec![qclone], None)
+                }));
                 match embed_result {
-                    Ok(Ok(mut v)) => if !v.is_empty() { Some(v.remove(0)) } else { None },
-                    _ => None
+                    Ok(Ok(mut v)) => {
+                        if !v.is_empty() {
+                            Some(v.remove(0))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
                 }
             } else {
                 None
@@ -249,7 +308,9 @@ impl ProjectIndex {
             .filter_map(|(idx, file)| {
                 let mut score = 0.0;
 
-                if let (Some(query_vec), Some(file_vec)) = (query_vector.as_ref(), file.vector.as_ref()) {
+                if let (Some(query_vec), Some(file_vec)) =
+                    (query_vector.as_ref(), file.vector.as_ref())
+                {
                     score += cosine_similarity(query_vec, file_vec);
                 }
 
@@ -332,7 +393,7 @@ impl ProjectIndex {
             out_file.content = formatted_content.clone(); // Replace content with the formatted block
             results.push(out_file);
             total_chars += formatted_content.len();
-            
+
             if results.len() >= max_files {
                 break;
             }

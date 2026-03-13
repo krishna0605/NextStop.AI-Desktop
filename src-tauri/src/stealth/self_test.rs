@@ -2,7 +2,6 @@
 ///
 /// Verifies all 5 stealth checks are passing.
 /// Run after stealth_init() to confirm defenses are active.
-
 use super::StealthReport;
 
 /// Run all stealth verification checks
@@ -15,8 +14,11 @@ pub fn run_stealth_test(hwnd_raw: isize) -> StealthReport {
     report.add(
         "Display Affinity (WDA_EXCLUDEFROMCAPTURE)",
         capture_ok,
-        if capture_ok { "Active — invisible to screen capture" }
-        else { "NOT SET — window visible in recordings!" },
+        if capture_ok {
+            "Active — invisible to screen capture"
+        } else {
+            "NOT SET — window visible in recordings!"
+        },
     );
 
     // Test 2: Alt+Tab hidden
@@ -24,8 +26,11 @@ pub fn run_stealth_test(hwnd_raw: isize) -> StealthReport {
     report.add(
         "Alt+Tab Hidden (WS_EX_TOOLWINDOW)",
         alt_tab_ok,
-        if alt_tab_ok { "Hidden from Alt+Tab and taskbar" }
-        else { "VISIBLE in Alt+Tab!" },
+        if alt_tab_ok {
+            "Hidden from Alt+Tab and taskbar"
+        } else {
+            "VISIBLE in Alt+Tab!"
+        },
     );
 
     // Test 3: Window title empty
@@ -33,8 +38,11 @@ pub fn run_stealth_test(hwnd_raw: isize) -> StealthReport {
     report.add(
         "Window Title Empty",
         title_ok,
-        if title_ok { "No title — won't appear in window enumerators" }
-        else { "Title is set — may be detected!" },
+        if title_ok {
+            "No title — won't appear in window enumerators"
+        } else {
+            "Title is set — may be detected!"
+        },
     );
 
     // Test 4: Process name disguised
@@ -43,10 +51,14 @@ pub fn run_stealth_test(hwnd_raw: isize) -> StealthReport {
     report.add(
         "Process Name Disguised",
         disguised,
-        &format!("Current: {} ({})",
+        &format!(
+            "Current: {} ({})",
             process_name,
-            if disguised { "looks like system process" }
-            else { "dev mode — will be RuntimeBroker.exe in production" }
+            if disguised {
+                "looks like system process"
+            } else {
+                "dev mode — will be RuntimeBroker.exe in production"
+            }
         ),
     );
 
@@ -55,14 +67,20 @@ pub fn run_stealth_test(hwnd_raw: isize) -> StealthReport {
     report.add(
         "Single Instance Lock",
         single,
-        if single { "Mutex held — no duplicate instances" }
-        else { "Mutex not acquired" },
+        if single {
+            "Mutex held — no duplicate instances"
+        } else {
+            "Mutex not acquired"
+        },
     );
 
     // Summary
     let passed = report.checks.iter().filter(|c| c.passed).count();
     let total = report.checks.len();
-    eprintln!("[NextStop Self-Test] {}/{} stealth checks passed", passed, total);
+    eprintln!(
+        "[NextStop Self-Test] {}/{} stealth checks passed",
+        passed, total
+    );
 
     report
 }

@@ -22,10 +22,25 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const [currentTime, setCurrentTime] = useState(0);
   const [highlightedChunkId, setHighlightedChunkId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasNotion, setHasNotion] = useState(false);
+  const [_hasGoogle, setHasGoogle] = useState(false);
 
   useEffect(() => {
     loadData();
+    loadIntegrationStatus();
   }, [meetingId]);
+
+  const loadIntegrationStatus = async () => {
+    try {
+      const statuses = await invoke<any[]>('get_integration_status');
+      for (const s of statuses) {
+        if (s.provider === 'notion') setHasNotion(s.connected);
+        if (s.provider === 'google_calendar') setHasGoogle(s.connected);
+      }
+    } catch (e) {
+      console.error('[ReviewView] Failed to load integration status:', e);
+    }
+  };
 
   const loadData = async () => {
     try {
@@ -148,7 +163,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
 
       {/* Export Bar */}
       <div className="shrink-0">
-        <ExportBar meetingId={meetingId} hasNotion={false} hasGoogle={false} />
+        <ExportBar meetingId={meetingId} hasNotion={hasNotion} />
       </div>
     </div>
   );

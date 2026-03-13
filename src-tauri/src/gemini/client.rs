@@ -1,11 +1,10 @@
+use futures::StreamExt;
 /// NextStop AI — Gemini Code Assist API Client
 ///
 /// Communicates with cloudcode-pa.googleapis.com using
 /// Bearer token auth from the OAuth flow.
-
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use futures::StreamExt;
 
 use crate::auth::constants;
 use crate::auth::state::TokenState;
@@ -71,18 +70,24 @@ impl GeminiClient {
 
         let load_body = serde_json::json!({ "metadata": metadata });
 
-        let mut req = self.client.post(&load_url)
+        let mut req = self
+            .client
+            .post(&load_url)
             .bearer_auth(access_token)
             .json(&load_body);
         for (key, value) in constants::CODE_ASSIST_HEADERS {
             req = req.header(*key, *value);
         }
 
-        let resp = req.send().await
+        let resp = req
+            .send()
+            .await
             .map_err(|e| format!("loadCodeAssist failed: {}", e))?;
 
         if resp.status().is_success() {
-            let payload: serde_json::Value = resp.json().await
+            let payload: serde_json::Value = resp
+                .json()
+                .await
                 .map_err(|e| format!("Failed to parse loadCodeAssist: {}", e))?;
 
             // Check if there's an existing managed project
@@ -93,7 +98,8 @@ impl GeminiClient {
             // No existing project — need to onboard
             // Pick the tier (prefer free-tier)
             let tier_id = if let Some(tiers) = payload["allowedTiers"].as_array() {
-                tiers.iter()
+                tiers
+                    .iter()
                     .find(|t| t["isDefault"].as_bool().unwrap_or(false))
                     .and_then(|t| t["id"].as_str())
                     .unwrap_or("free-tier")
@@ -128,14 +134,18 @@ impl GeminiClient {
             "metadata": metadata
         });
 
-        let mut req = self.client.post(&onboard_url)
+        let mut req = self
+            .client
+            .post(&onboard_url)
             .bearer_auth(access_token)
             .json(&onboard_body);
         for (key, value) in constants::CODE_ASSIST_HEADERS {
             req = req.header(*key, *value);
         }
 
-        let resp = req.send().await
+        let resp = req
+            .send()
+            .await
             .map_err(|e| format!("onboardUser failed: {}", e))?;
 
         if !resp.status().is_success() {
@@ -144,7 +154,9 @@ impl GeminiClient {
             return Err(format!("Onboarding failed ({}): {}", status, body));
         }
 
-        let mut payload: serde_json::Value = resp.json().await
+        let mut payload: serde_json::Value = resp
+            .json()
+            .await
             .map_err(|e| format!("Failed to parse onboard response: {}", e))?;
 
         // Poll the operation until done (up to 10 attempts, 5s apart)
@@ -158,20 +170,23 @@ impl GeminiClient {
                 for _ in 0..10 {
                     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
-                    let mut poll_req = self.client.get(&op_url)
-                        .bearer_auth(access_token);
+                    let mut poll_req = self.client.get(&op_url).bearer_auth(access_token);
                     for (key, value) in constants::CODE_ASSIST_HEADERS {
                         poll_req = poll_req.header(*key, *value);
                     }
 
-                    let poll_resp = poll_req.send().await
+                    let poll_resp = poll_req
+                        .send()
+                        .await
                         .map_err(|e| format!("Operation poll failed: {}", e))?;
 
                     if !poll_resp.status().is_success() {
                         return Err("Onboarding operation poll failed".into());
                     }
 
-                    payload = poll_resp.json().await
+                    payload = poll_resp
+                        .json()
+                        .await
                         .map_err(|e| format!("Failed to parse poll response: {}", e))?;
 
                     if payload["done"].as_bool().unwrap_or(false) {
@@ -194,12 +209,11 @@ impl GeminiClient {
         // cloudaicompanionProject can be a string or an object with .id
         match &payload["cloudaicompanionProject"] {
             serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-            serde_json::Value::Object(obj) => {
-                obj.get("id")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.trim().to_string())
-            }
+            serde_json::Value::Object(obj) => obj
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string()),
             _ => None,
         }
     }
@@ -212,7 +226,10 @@ impl GeminiClient {
     /// Discover project using TokenState (handles token refresh automatically)
     /// Used by the transcriber to cache the project ID
     #[allow(dead_code)]
-    pub async fn discover_project_cached(&self, token_state: &TokenState) -> Result<String, String> {
+    pub async fn discover_project_cached(
+        &self,
+        token_state: &TokenState,
+    ) -> Result<String, String> {
         let access_token = token_state.get_valid_token().await?;
         self.discover_project(&access_token).await
     }
@@ -251,7 +268,9 @@ impl GeminiClient {
 
         let user_agent = format!("GeminiCLI/0.30.0/{} (windows; x64)", model);
 
-        let mut req_builder = self.client.post(&url)
+        let mut req_builder = self
+            .client
+            .post(&url)
             .bearer_auth(&access_token)
             .header("User-Agent", &user_agent)
             .header("Accept", "text/event-stream")
@@ -301,7 +320,9 @@ impl GeminiClient {
                     continue;
                 }
 
-                let candidates = if let Ok(wrapped) = serde_json::from_str::<CodeAssistResponse>(json_str) {
+                let candidates = if let Ok(wrapped) =
+                    serde_json::from_str::<CodeAssistResponse>(json_str)
+                {
                     wrapped.response.and_then(|r| r.candidates)
                 } else if let Ok(chunk) = serde_json::from_str::<GeminiResponseChunk>(json_str) {
                     chunk.candidates
@@ -364,7 +385,9 @@ impl GeminiClient {
         // Build User-Agent matching Gemini CLI format
         let user_agent = format!("GeminiCLI/0.30.0/{} (windows; x64)", model);
 
-        let mut req_builder = self.client.post(&url)
+        let mut req_builder = self
+            .client
+            .post(&url)
             .bearer_auth(&access_token)
             .header("User-Agent", &user_agent)
             .header("Accept", "text/event-stream")
@@ -384,7 +407,11 @@ impl GeminiClient {
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            eprintln!("[NextStop Gemini] API ERROR ({}): {}", status, &body[..body.len().min(500)]);
+            eprintln!(
+                "[NextStop Gemini] API ERROR ({}): {}",
+                status,
+                &body[..body.len().min(500)]
+            );
             return Err(format!("Gemini API error ({}): {}", status, body));
         }
 
@@ -422,7 +449,9 @@ impl GeminiClient {
 
                 // Try parse as Code Assist wrapped response first: {"response": {"candidates": [...]}}
                 // Then fall back to unwrapped format: {"candidates": [...]}
-                let candidates = if let Ok(wrapped) = serde_json::from_str::<CodeAssistResponse>(json_str) {
+                let candidates = if let Ok(wrapped) =
+                    serde_json::from_str::<CodeAssistResponse>(json_str)
+                {
                     wrapped.response.and_then(|r| r.candidates)
                 } else if let Ok(chunk) = serde_json::from_str::<GeminiResponseChunk>(json_str) {
                     chunk.candidates
@@ -464,7 +493,9 @@ impl GeminiClient {
             model
         );
 
-        let mut req_builder = self.client.post(&url)
+        let mut req_builder = self
+            .client
+            .post(&url)
             .bearer_auth(&access_token)
             .json(request);
 
@@ -483,7 +514,8 @@ impl GeminiClient {
             return Err(format!("Gemini API error ({}): {}", status, body));
         }
 
-        let chunk: GeminiResponseChunk = resp.json()
+        let chunk: GeminiResponseChunk = resp
+            .json()
             .await
             .map_err(|e| format!("Failed to parse response: {}", e))?;
 

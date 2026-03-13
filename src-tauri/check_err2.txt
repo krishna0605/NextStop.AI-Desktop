@@ -1,0 +1,72 @@
+warning: esaxx-rs@0.1.10: cl : Command line warning D9002 : ignoring unknown option '-std=c++11'
+    Checking nextstop-ai v1.0.0 (C:\Users\ADMIN\Desktop\New folder (2)\NextStop.AI-Desktop\src-tauri)
+warning: unused import: `std::sync::Arc`
+ --> src\engine\intelligence.rs:7:5
+  |
+7 | use std::sync::Arc;
+  |     ^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `EmbeddingModel` and `InitOptions`
+ --> src\engine\memory.rs:1:32
+  |
+1 | use fastembed::{TextEmbedding, InitOptions, EmbeddingModel};
+  |                                ^^^^^^^^^^^  ^^^^^^^^^^^^^^
+
+warning: unused import: `std::sync::Arc`
+ --> src\engine\memory.rs:2:5
+  |
+2 | use std::sync::Arc;
+  |     ^^^^^^^^^^^^^^
+
+error[E0596]: cannot borrow `memory` as mutable, as it is not declared as mutable
+   --> src\engine\intelligence.rs:162:36
+    |
+162 |                     let contexts = memory.retrieve_context(&db_state, transcript_buffer, 3);
+    |                                    ^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+161 |                 if let Ok(mut memory) = memory_state.lock() {
+    |                           +++
+
+warning: unused variable: `priority`
+   --> src\db.rs:286:143
+    |
+286 | ...e_date: Option<String>, priority: Option<String>) -> Result<()> {
+    |                            ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_priority`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+error[E0596]: cannot borrow `memory` as mutable, as it is not declared as mutable
+   --> src\commands.rs:242:13
+    |
+242 |             memory.memorize_summary(&db, &meeting_id, &summary);
+    |             ^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+241 |         if let Ok(mut memory) = memory_state.lock() {
+    |                   +++
+
+error[E0596]: cannot borrow `memory` as mutable, as it is not declared as mutable
+   --> src\commands.rs:268:25
+    |
+268 |                         memory.memorize_summary(&db, &meeting_id, &combined);
+    |                         ^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+267 |                     if let Ok(mut memory) = memory_state.lock() {
+    |                               +++
+
+warning: unused variable: `system_prompt`
+   --> src\engine\intelligence.rs:171:13
+    |
+171 |         let system_prompt = format!(
+    |             ^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_system_prompt`
+
+For more information about this error, try `rustc --explain E0596`.
+warning: `nextstop-ai` (lib) generated 5 warnings
+error: could not compile `nextstop-ai` (lib) due to 3 previous errors; 5 warnings emitted

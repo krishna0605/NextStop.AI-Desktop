@@ -2,47 +2,72 @@
 //
 // Phase 1: Clean slate for basic SQLite storage.
 
-pub mod db;
-pub mod commands;
-pub mod audio;
 pub mod api;
+pub mod audio;
+pub mod auth;
+pub mod commands;
+pub mod config;
+pub mod db;
 pub mod engine;
+pub mod gemini;
 pub mod integrations;
 pub mod local;
-pub mod screen;
-pub mod auth;
-pub mod gemini;
-pub mod stealth;
 pub mod overlay;
+pub mod screen;
 pub mod setup;
+pub mod stealth;
 pub mod tray;
-pub mod config;
 
 use std::sync::Mutex;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let deep_links: Vec<String> = argv
+                .into_iter()
+                .filter(|arg| arg.starts_with("nextstop://"))
+                .collect();
+
+            if !deep_links.is_empty() {
+                let _ = app.emit("oauth-deep-link", deep_links.clone());
+            }
+
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .setup(|app| {
             let handle = app.handle().clone();
-            
+
             // Initialize SQLite DB in AppData
-            let database = db::Database::new(&handle).expect("Failed to initialize SQLite database");
-            
+            let database =
+                db::Database::new(&handle).expect("Failed to initialize SQLite database");
+
             // Initialize Audio Pipeline
             let audio_pipeline = audio::AudioPipeline::new(audio::AudioConfig::default());
-            
+
             // Initialize API Clients
             let deepgram_client = api::deepgram::DeepgramClient::new();
-            
+
             // Initialize Intelligence Engine
             let intelligence_engine = engine::intelligence::IntelligenceEngine::new();
 
-            use tauri::Manager;
+            // Initialize Memory Engine (Phase 8 - fastembed)
+            let memory_engine = engine::memory::MemoryEngine::new();
+
             app.manage(database);
             app.manage(Mutex::new(audio_pipeline));
             app.manage(Mutex::new(deepgram_client));
             app.manage(Mutex::new(intelligence_engine));
+            app.manage(engine::oauth::OAuthFlowStore::default());
+            if let Some(me) = memory_engine {
+                app.manage(Mutex::new(me));
+            }
 
             Ok(())
         })
@@ -69,13 +94,18 @@ pub fn run() {
             commands::export_meeting_markdown,
             commands::get_integration_status,
             commands::save_integration_credentials,
+            commands::is_notion_connected,
+            commands::is_google_connected,
+            commands::connect_notion,
+            commands::connect_google,
+            commands::disconnect_notion,
+            commands::disconnect_google,
+            commands::list_notion_databases,
             commands::get_notion_oauth_url,
-            commands::notion_oauth_callback,
             commands::get_notion_databases,
             commands::set_notion_config,
             commands::export_to_notion,
             commands::get_google_oauth_url,
-            commands::google_oauth_callback,
             commands::create_calendar_event,
             commands::schedule_reminder,
             commands::generate_email_draft,

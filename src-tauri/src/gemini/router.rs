@@ -1,7 +1,6 @@
 /// NextStop AI — Model Router (Pro vs Flash)
 ///
 /// Selects the optimal Gemini model based on task complexity.
-
 use serde::{Deserialize, Serialize};
 
 /// Available Gemini models
@@ -24,12 +23,20 @@ impl GeminiModel {
 pub fn select_model(interview_mode: &str, is_complex: bool) -> GeminiModel {
     match interview_mode {
         "coding" => {
-            if is_complex { GeminiModel::Pro } else { GeminiModel::Flash }
+            if is_complex {
+                GeminiModel::Pro
+            } else {
+                GeminiModel::Flash
+            }
         }
         "system_design" => GeminiModel::Pro, // Always needs deep reasoning
-        "behavioral" => GeminiModel::Flash,   // Simpler, speed matters
+        "behavioral" => GeminiModel::Flash,  // Simpler, speed matters
         "technical" => {
-            if is_complex { GeminiModel::Pro } else { GeminiModel::Flash }
+            if is_complex {
+                GeminiModel::Pro
+            } else {
+                GeminiModel::Flash
+            }
         }
         _ => GeminiModel::Flash, // Default to faster model
     }

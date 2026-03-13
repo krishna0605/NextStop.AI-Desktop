@@ -7,18 +7,17 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { BookOpen, CalendarCheck, Mail, Loader2 } from 'lucide-react';
+import { BookOpen, Mail, Loader2, Copy } from 'lucide-react';
 
 interface ExportBarProps {
   meetingId: string;
   hasNotion: boolean;
-  hasGoogle: boolean;
 }
 
-export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, hasGoogle }) => {
+export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) => {
   const [exporting, setExporting] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
-  const [emailTo, setEmailTo] = useState('');
+  const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string; suggestedRecipients: string[] } | null>(null);
 
   const runExport = async (target: string, fn: () => Promise<void>) => {
     try { setExporting(target); await fn(); toast.success(`${target} export successful!`); }
@@ -30,15 +29,50 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, hasG
     await invoke('export_to_notion', { meetingId });
   });
 
-  const exportToCalendar = () => runExport('Calendar', async () => {
-    await invoke('export_to_google_calendar', { meetingId });
-  });
+  const openEmailDraft = async () => {
+    try {
+      setExporting('Email');
+      const draft = await invoke<{ subject: string; body: string; suggestedRecipients: string[] }>('generate_email_draft', { meetingId });
+      setEmailDraft(draft);
+      setEmailOpen(true);
+    } catch (e) {
+      toast.error(`Failed to generate email draft: ${e}`);
+    } finally {
+      setExporting(null);
+    }
+  };
 
-  const sendEmail = () => runExport('Email', async () => {
-    await invoke('send_follow_up_email', { meetingId, to: emailTo });
-    setEmailOpen(false);
-    setEmailTo('');
-  });
+  const sendEmail = async () => {
+    if (!emailDraft) return;
+    try {
+      setExporting('Email');
+      await invoke('open_mailto', {
+        recipients: emailDraft.suggestedRecipients,
+        subject: emailDraft.subject,
+        body: emailDraft.body,
+      });
+      setEmailOpen(false);
+      setEmailDraft(null);
+      toast.success('Email client opened!');
+    } catch (e) {
+      toast.error(`Failed to open email client: ${e}`);
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const copyMarkdown = async () => {
+    try {
+      setExporting('Copy');
+      const markdown = await invoke<string>('export_meeting_markdown', { meetingId });
+      await navigator.clipboard.writeText(markdown);
+      toast.success('Meeting notes copied to clipboard!');
+    } catch (e) {
+      toast.error(`Failed to copy: ${e}`);
+    } finally {
+      setExporting(null);
+    }
+  };
 
   return (
     <TooltipProvider delay={300}>
@@ -68,25 +102,26 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, hasG
 
               <Tooltip>
                 <TooltipTrigger>
-                  <Button variant="outline" size="sm" onClick={exportToCalendar}
-                    disabled={!hasGoogle || exporting === 'Calendar'}
+                  <Button variant="outline" size="sm" onClick={openEmailDraft}
+                    disabled={exporting === 'Email'}
                     className="border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white cursor-pointer disabled:opacity-40 gap-2">
-                    {exporting === 'Calendar' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarCheck className="w-3.5 h-3.5" />}
-                    Calendar
+                    {exporting === 'Email' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
+                    Email
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>{!hasGoogle ? 'Connect Google Calendar first' : 'Export action items to Google Calendar'}</TooltipContent>
+                <TooltipContent>Generate and send a follow-up email</TooltipContent>
               </Tooltip>
 
               <Tooltip>
                 <TooltipTrigger>
-                  <Button variant="outline" size="sm" onClick={() => setEmailOpen(true)}
-                    className="border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white cursor-pointer gap-2">
-                    <Mail className="w-3.5 h-3.5" />
-                    Email
+                  <Button variant="outline" size="sm" onClick={copyMarkdown}
+                    disabled={exporting === 'Copy'}
+                    className="border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white cursor-pointer disabled:opacity-40 gap-2">
+                    {exporting === 'Copy' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
+                    Copy
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Send meeting summary as email</TooltipContent>
+                <TooltipContent>Copy meeting notes as Markdown to clipboard</TooltipContent>
               </Tooltip>
             </div>
           </CardContent>
@@ -100,26 +135,39 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, hasG
                 Send Follow-Up Email
               </DialogTitle>
             </DialogHeader>
-            <div className="space-y-3 py-2">
-              <div className="space-y-2">
-                <Label htmlFor="email-recipient" className="text-sm font-medium text-zinc-300">Recipient Email</Label>
-                <Input
-                  id="email-recipient"
-                  type="email"
-                  value={emailTo}
-                  onChange={(e) => setEmailTo(e.target.value)}
-                  placeholder="team@company.com"
-                  className="bg-zinc-900 border-white/10 text-sm text-zinc-300 placeholder:text-zinc-600 focus-visible:ring-purple-500/30 h-10"
-                />
+            {emailDraft && (
+              <div className="space-y-3 py-2">
+                <div className="space-y-2">
+                  <Label className="text-sm font-medium text-zinc-300">Subject</Label>
+                  <Input
+                    value={emailDraft.subject}
+                    onChange={(e) => setEmailDraft({ ...emailDraft, subject: e.target.value })}
+                    className="bg-zinc-900 border-white/10 text-sm text-zinc-300 h-10"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-medium text-zinc-300">Recipients</Label>
+                  <p className="text-xs text-zinc-500">
+                    {emailDraft.suggestedRecipients.length > 0
+                      ? emailDraft.suggestedRecipients.join(', ')
+                      : 'No recipients detected — they will be editable in your email client.'}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-medium text-zinc-300">Preview</Label>
+                  <div className="bg-zinc-900 border border-white/10 rounded-lg p-3 max-h-48 overflow-y-auto">
+                    <p className="text-xs text-zinc-400 whitespace-pre-wrap">{emailDraft.body}</p>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
             <DialogFooter>
               <Button variant="ghost" onClick={() => setEmailOpen(false)} className="text-zinc-500 hover:text-zinc-300 cursor-pointer">
                 Cancel
               </Button>
-              <Button onClick={sendEmail} disabled={!emailTo || exporting === 'Email'}
+              <Button onClick={sendEmail} disabled={exporting === 'Email'}
                 className="bg-purple-600 hover:bg-purple-500 text-white cursor-pointer gap-2">
-                {exporting === 'Email' ? <><Loader2 className="w-4 h-4 animate-spin" /> Sending...</> : <><Mail className="w-4 h-4" /> Send Email</>}
+                {exporting === 'Email' ? <><Loader2 className="w-4 h-4 animate-spin" /> Opening...</> : <><Mail className="w-4 h-4" /> Open in Email Client</>}
               </Button>
             </DialogFooter>
           </DialogContent>

@@ -3,7 +3,6 @@
 /// Assembles all inputs (audio, screen, history, mode)
 /// into a single context object that works identically
 /// for both Local and Gemini engines.
-
 use serde::{Deserialize, Serialize};
 
 /// Unified context for AI generation

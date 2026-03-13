@@ -5,12 +5,11 @@
 /// Layer 2: Process (RuntimeBroker.exe + single instance)
 /// Layer 3: Network (Local = zero traffic, Gemini = googleapis.com)
 /// Layer 4: Emergency (Panic mode <100ms kill)
-
 pub mod capture_exclusion;
-pub mod window_flags;
-pub mod process;
 pub mod panic;
+pub mod process;
 pub mod self_test;
+pub mod window_flags;
 
 use serde::{Deserialize, Serialize};
 
@@ -63,8 +62,11 @@ pub fn stealth_init(hwnd_raw: isize) -> Result<StealthReport, String> {
 
     // Run self-test
     let report = self_test::run_stealth_test(hwnd_raw);
-    eprintln!("[NextStop Stealth] Init complete — {} checks, all_passed: {}",
-        report.checks.len(), report.all_passed);
+    eprintln!(
+        "[NextStop Stealth] Init complete — {} checks, all_passed: {}",
+        report.checks.len(),
+        report.all_passed
+    );
     Ok(report)
 }
 

@@ -11,9 +11,7 @@
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY,
-};
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY};
 
 /// WDA_EXCLUDEFROMCAPTURE = 0x00000011
 /// Available since Windows 10 v2004 (Build 19041)

@@ -3,11 +3,10 @@
 /// Buffers finalized transcript chunks and triggers LLM analysis
 /// every ~500 words or ~120 seconds, whichever comes first.
 /// Extracts summaries, action items, and highlights.
-
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::mpsc;
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 /// A finalized transcript line to be accumulated
@@ -95,10 +94,7 @@ impl IntelligenceEngine {
 
         loop {
             // Wait for next line or timeout
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                rx.recv(),
-            ).await;
+            let result = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
 
             match result {
                 Ok(Some(line)) => {
@@ -111,10 +107,14 @@ impl IntelligenceEngine {
                     // Channel closed, flush remaining and exit
                     if !buffer.is_empty() {
                         Self::flush(
-                            &app, &meeting_id, &api_key,
-                            &buffer, &running_summary,
+                            &app,
+                            &meeting_id,
+                            &api_key,
+                            &buffer,
+                            &running_summary,
                             &mut chunk_index,
-                        ).await;
+                        )
+                        .await;
                     }
                     break;
                 }
@@ -125,12 +125,19 @@ impl IntelligenceEngine {
 
             // Check thresholds
             let elapsed = last_flush.elapsed().as_secs();
-            if !buffer.is_empty() && (word_count >= WORD_THRESHOLD || elapsed >= TIME_THRESHOLD_SECS) {
+            if !buffer.is_empty()
+                && (word_count >= WORD_THRESHOLD || elapsed >= TIME_THRESHOLD_SECS)
+            {
                 if let Some(result) = Self::flush(
-                    &app, &meeting_id, &api_key,
-                    &buffer, &running_summary,
+                    &app,
+                    &meeting_id,
+                    &api_key,
+                    &buffer,
+                    &running_summary,
                     &mut chunk_index,
-                ).await {
+                )
+                .await
+                {
                     running_summary = result.summary.clone();
                 }
 
@@ -152,12 +159,38 @@ impl IntelligenceEngine {
         running_summary: &str,
         chunk_index: &mut i32,
     ) -> Option<InsightResult> {
-        eprintln!("[NextStop Intelligence] Flushing chunk {} ({} chars)", chunk_index, transcript_buffer.len());
+        eprintln!(
+            "[NextStop Intelligence] Flushing chunk {} ({} chars)",
+            chunk_index,
+            transcript_buffer.len()
+        );
 
-        let system_prompt = format!(
+        let mut past_context = String::new();
+        // Try to fetch past context from MemoryEngine (Phase 8 RAG)
+        if let Some(db_state) = app.try_state::<crate::db::Database>() {
+            if let Some(memory_state) =
+                app.try_state::<std::sync::Mutex<crate::engine::memory::MemoryEngine>>()
+            {
+                if let Ok(mut memory) = memory_state.lock() {
+                    let contexts = memory.retrieve_context(&db_state, transcript_buffer, 3);
+                    if !contexts.is_empty() {
+                        past_context = format!(
+                            "MEMORY CONTEXT (from past relevant meetings):\n- {}\n\n",
+                            contexts.join("\n- ")
+                        );
+                        eprintln!(
+                            "[NextStop Intelligence] RAG: Injected {} past memories into prompt",
+                            contexts.len()
+                        );
+                    }
+                }
+            }
+        }
+
+        let _system_prompt = format!(
             r#"You are an executive meeting assistant. Analyze the following transcript segment from a live meeting.
 
-Previous context summary: {}
+{}{}Previous context summary from earlier in this meeting: {}
 
 Current transcript segment:
 {}
@@ -177,7 +210,13 @@ Return STRICT JSON (no markdown, no code blocks) matching this exact structure:
     "Important quote or decision from the meeting"
   ]
 }}"#,
-            if running_summary.is_empty() { "No previous context." } else { running_summary },
+            past_context,
+            if past_context.is_empty() { "" } else { "---\n" },
+            if running_summary.is_empty() {
+                "No previous context."
+            } else {
+                running_summary
+            },
             transcript_buffer
         );
 
@@ -199,7 +238,10 @@ Return STRICT JSON (no markdown, no code blocks) matching this exact structure:
         match response {
             Ok(resp) => {
                 if let Ok(body) = resp.text().await {
-                    eprintln!("[NextStop Intelligence] Deepgram /read response: {}", &body[..body.len().min(500)]);
+                    eprintln!(
+                        "[NextStop Intelligence] Deepgram /read response: {}",
+                        &body[..body.len().min(500)]
+                    );
 
                     // Try to extract summary from Deepgram's response
                     if let Ok(dg_response) = serde_json::from_str::<serde_json::Value>(&body) {
@@ -223,7 +265,9 @@ Return STRICT JSON (no markdown, no code blocks) matching this exact structure:
                                     if let Some(arr) = segments.as_array() {
                                         for seg in arr {
                                             if let Some(text) = seg.get("text") {
-                                                result.highlights.push(text.as_str().unwrap_or("").to_string());
+                                                result
+                                                    .highlights
+                                                    .push(text.as_str().unwrap_or("").to_string());
                                             }
                                         }
                                     }
@@ -237,7 +281,10 @@ Return STRICT JSON (no markdown, no code blocks) matching this exact structure:
                                         for seg in arr {
                                             if let Some(text) = seg.get("text") {
                                                 result.action_items.push(ActionItemResult {
-                                                    description: text.as_str().unwrap_or("").to_string(),
+                                                    description: text
+                                                        .as_str()
+                                                        .unwrap_or("")
+                                                        .to_string(),
                                                     assignee: None,
                                                     priority: Some("Medium".to_string()),
                                                     due_date: None,
@@ -299,7 +346,10 @@ Return STRICT JSON (no markdown, no code blocks) matching this exact structure:
                             });
 
                             let _ = app.emit("live_insights_update", &payload);
-                            eprintln!("[NextStop Intelligence] Emitted insights for chunk {}", chunk_index);
+                            eprintln!(
+                                "[NextStop Intelligence] Emitted insights for chunk {}",
+                                chunk_index
+                            );
 
                             *chunk_index += 1;
                             return Some(result);

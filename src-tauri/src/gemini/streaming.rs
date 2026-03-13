@@ -2,7 +2,6 @@
 /// NextStop AI — SSE Streaming Response Parser
 ///
 /// Parses Server-Sent Events (SSE) from the Gemini API.
-
 use super::client::GeminiResponseChunk;
 
 /// Parse a raw SSE text line into response chunks
@@ -35,9 +34,9 @@ pub fn parse_sse_line(line: &str) -> Vec<String> {
 /// Check if a response chunk indicates completion
 pub fn is_done(chunk: &GeminiResponseChunk) -> bool {
     if let Some(candidates) = &chunk.candidates {
-        candidates.iter().any(|c| {
-            c.finish_reason.as_deref() == Some("STOP")
-        })
+        candidates
+            .iter()
+            .any(|c| c.finish_reason.as_deref() == Some("STOP"))
     } else {
         false
     }

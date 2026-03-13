@@ -1,4 +1,4 @@
-use hound::{WavWriter, WavSpec, SampleFormat};
+use hound::{SampleFormat, WavSpec, WavWriter};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -24,7 +24,10 @@ impl DiskWriter {
     }
 
     pub fn start(&self, app: &AppHandle, meeting_id: &str) -> std::io::Result<()> {
-        let app_dir = app.path().app_data_dir().expect("Failed to get app_data_dir");
+        let app_dir = app
+            .path()
+            .app_data_dir()
+            .expect("Failed to get app_data_dir");
         let temp_dir = app_dir.join("temp");
         fs::create_dir_all(&temp_dir)?;
 
@@ -35,7 +38,7 @@ impl DiskWriter {
 
         // Save raw interleaved file
         let path = temp_dir.join(format!("{}_{}.wav", meeting_id, timestamp));
-        
+
         let spec = WavSpec {
             channels: self.channels,
             sample_rate: self.sample_rate,
@@ -48,7 +51,7 @@ impl DiskWriter {
 
         *self.writer.lock().unwrap() = Some(wav_writer);
         *self.file_path.lock().unwrap() = Some(path.clone());
-        
+
         // Also create the manifest
         let manifest_path = temp_dir.join(format!("{}_{}.json", meeting_id, timestamp));
         let manifest_content = serde_json::json!({
@@ -79,17 +82,22 @@ impl DiskWriter {
         if let Some(mut writer) = writer_guard.take() {
             let _ = writer.flush();
             let _ = writer.finalize();
-            
+
             let path_guard = self.file_path.lock().unwrap();
             if let Some(path) = path_guard.as_ref() {
                 eprintln!("[NextStop DiskWriter] Stopped writing to {:?}", path);
-                
+
                 // Update manifest
                 let manifest_path = path.with_extension("json");
                 if let Ok(manifest_str) = fs::read_to_string(&manifest_path) {
-                    if let Ok(mut manifest) = serde_json::from_str::<serde_json::Value>(&manifest_str) {
+                    if let Ok(mut manifest) =
+                        serde_json::from_str::<serde_json::Value>(&manifest_str)
+                    {
                         manifest["status"] = serde_json::json!("completed");
-                        manifest["end_time"] = serde_json::json!(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+                        manifest["end_time"] = serde_json::json!(SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap()
+                            .as_secs());
                         let _ = fs::write(manifest_path, manifest.to_string());
                     }
                 }

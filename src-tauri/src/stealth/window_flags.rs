@@ -11,11 +11,8 @@
 use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW,
-    GWL_EXSTYLE,
-    WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_TRANSPARENT,
-    GetWindowTextLengthW,
+    GetWindowLongPtrW, GetWindowTextLengthW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 /// Apply all stealth window flags
@@ -80,10 +77,14 @@ pub fn apply_all(_hwnd_raw: isize) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn is_hidden_from_alt_tab(_hwnd_raw: isize) -> bool { false }
+pub fn is_hidden_from_alt_tab(_hwnd_raw: isize) -> bool {
+    false
+}
 
 #[cfg(not(target_os = "windows"))]
-pub fn is_title_empty(_hwnd_raw: isize) -> bool { false }
+pub fn is_title_empty(_hwnd_raw: isize) -> bool {
+    false
+}
 
 #[cfg(not(target_os = "windows"))]
 pub fn set_click_through(_hwnd_raw: isize, _enabled: bool) -> Result<(), String> {

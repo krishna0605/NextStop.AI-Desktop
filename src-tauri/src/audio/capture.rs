@@ -5,13 +5,12 @@
 ///
 /// Each AudioChunk is tagged with its source (Mic or Loopback)
 /// so the processing thread can route to the correct buffer.
-
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Stream, SampleFormat, FromSample, Sample, SizedSample};
+use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream};
 use crossbeam_channel::Sender;
 
-use super::{AudioChunk, AudioSample, AudioSource};
 use super::wasapi_loopback::WasapiLoopback;
+use super::{AudioChunk, AudioSample, AudioSource};
 
 /// Holds running audio streams
 pub struct AudioCapture {
@@ -44,7 +43,10 @@ impl AudioCapture {
                 Some(lb)
             }
             Err(e) => {
-                eprintln!("[NextStop Audio] ⚠️ WASAPI Loopback unavailable ({}). Using mic-only mode.", e);
+                eprintln!(
+                    "[NextStop Audio] ⚠️ WASAPI Loopback unavailable ({}). Using mic-only mode.",
+                    e
+                );
                 None
             }
         };
@@ -65,13 +67,15 @@ impl AudioCapture {
     ) -> Result<Stream, String> {
         let device = Self::select_input_device(host, preferred_input_device)?;
 
-        let config = device.default_input_config()
+        let config = device
+            .default_input_config()
             .map_err(|e| format!("Failed to get input config: {}", e))?;
 
         let sample_rate = config.sample_rate().0;
         let channels = config.channels();
 
-        eprintln!("[NextStop Audio] {} device: {} ({}Hz, {}ch)",
+        eprintln!(
+            "[NextStop Audio] {} device: {} ({}Hz, {}ch)",
             label,
             device.name().unwrap_or_default(),
             sample_rate,
@@ -81,19 +85,39 @@ impl AudioCapture {
         let stream_config: cpal::StreamConfig = config.config();
 
         let stream = match config.sample_format() {
-            SampleFormat::F32 => {
-                Self::build_stream::<f32>(&device, &stream_config, sender, sample_rate, channels, source, label)
-            }
-            SampleFormat::I16 => {
-                Self::build_stream::<i16>(&device, &stream_config, sender, sample_rate, channels, source, label)
-            }
-            SampleFormat::I32 => {
-                Self::build_stream::<i32>(&device, &stream_config, sender, sample_rate, channels, source, label)
-            }
+            SampleFormat::F32 => Self::build_stream::<f32>(
+                &device,
+                &stream_config,
+                sender,
+                sample_rate,
+                channels,
+                source,
+                label,
+            ),
+            SampleFormat::I16 => Self::build_stream::<i16>(
+                &device,
+                &stream_config,
+                sender,
+                sample_rate,
+                channels,
+                source,
+                label,
+            ),
+            SampleFormat::I32 => Self::build_stream::<i32>(
+                &device,
+                &stream_config,
+                sender,
+                sample_rate,
+                channels,
+                source,
+                label,
+            ),
             format => Err(format!("Unsupported sample format: {:?}", format)),
         }?;
 
-        stream.play().map_err(|e| format!("Failed to play {} stream: {}", label, e))?;
+        stream
+            .play()
+            .map_err(|e| format!("Failed to play {} stream: {}", label, e))?;
         Ok(stream)
     }
 
@@ -135,7 +159,6 @@ impl AudioCapture {
             .ok_or("No input device found".to_string())
     }
 
-
     /// Build a typed input stream that converts samples to f32 and tags with source
     fn build_stream<T>(
         device: &cpal::Device,
@@ -152,33 +175,33 @@ impl AudioCapture {
     {
         let label = label.to_string();
 
-        device.build_input_stream(
-            config,
-            move |data: &[T], _: &cpal::InputCallbackInfo| {
-                let samples: Vec<AudioSample> = data.iter()
-                    .map(|s| f32::from_sample(*s))
-                    .collect();
+        device
+            .build_input_stream(
+                config,
+                move |data: &[T], _: &cpal::InputCallbackInfo| {
+                    let samples: Vec<AudioSample> =
+                        data.iter().map(|s| f32::from_sample(*s)).collect();
 
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
 
-                let chunk = AudioChunk {
-                    samples,
-                    sample_rate,
-                    channels,
-                    timestamp_ms: now,
-                    source,
-                };
+                    let chunk = AudioChunk {
+                        samples,
+                        sample_rate,
+                        channels,
+                        timestamp_ms: now,
+                        source,
+                    };
 
-                let _ = sender.try_send(chunk);
-            },
-            move |err| {
-                eprintln!("[NextStop Audio] {} stream error: {}", label, err);
-            },
-            None,
-        )
-        .map_err(|e| format!("Failed to build input stream: {}", e))
+                    let _ = sender.try_send(chunk);
+                },
+                move |err| {
+                    eprintln!("[NextStop Audio] {} stream error: {}", label, err);
+                },
+                None,
+            )
+            .map_err(|e| format!("Failed to build input stream: {}", e))
     }
 }

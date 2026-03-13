@@ -1,7 +1,6 @@
 /// NextStop AI — Session History Browser
 ///
 /// Browse and search past interview sessions.
-
 use serde::{Deserialize, Serialize};
 use std::fs;
 
@@ -40,7 +39,8 @@ pub fn list_sessions(sessions_dir: &str) -> Vec<SessionSummary> {
 
         if let Ok(content) = fs::read_to_string(&json_path) {
             if let Ok(record) = serde_json::from_str::<SessionRecord>(&content) {
-                let duration = record.ended_at
+                let duration = record
+                    .ended_at
                     .map(|e| (e - record.started_at) / 1000)
                     .unwrap_or(0);
 
@@ -66,13 +66,11 @@ pub fn load_session(sessions_dir: &str, session_id: &str) -> Result<SessionRecor
     let json_path = format!("{}/{}/session.json", sessions_dir, session_id);
     let content = fs::read_to_string(&json_path)
         .map_err(|e| format!("Failed to read session {}: {}", session_id, e))?;
-    serde_json::from_str(&content)
-        .map_err(|e| format!("Failed to parse session: {}", e))
+    serde_json::from_str(&content).map_err(|e| format!("Failed to parse session: {}", e))
 }
 
 /// Delete a session
 pub fn delete_session(sessions_dir: &str, session_id: &str) -> Result<(), String> {
     let session_dir = format!("{}/{}", sessions_dir, session_id);
-    fs::remove_dir_all(&session_dir)
-        .map_err(|e| format!("Failed to delete session: {}", e))
+    fs::remove_dir_all(&session_dir).map_err(|e| format!("Failed to delete session: {}", e))
 }

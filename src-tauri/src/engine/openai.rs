@@ -1,6 +1,6 @@
-use std::collections::VecDeque;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 #[derive(Serialize)]
 struct OpenAIMessage {
@@ -74,12 +74,10 @@ impl OpenAIClient {
             });
         }
 
-        let mut user_content = vec![
-            serde_json::json!({
-                "type": "text",
-                "text": new_question
-            })
-        ];
+        let mut user_content = vec![serde_json::json!({
+            "type": "text",
+            "text": new_question
+        })];
 
         if let Some(b64) = image_b64 {
             user_content.push(serde_json::json!({
@@ -101,7 +99,8 @@ impl OpenAIClient {
             stream: true,
         };
 
-        let res = Self::client().post("https://api.openai.com/v1/chat/completions")
+        let res = Self::client()
+            .post("https://api.openai.com/v1/chat/completions")
             .header("Authorization", format!("Bearer {}", api_key))
             .json(&request)
             .send()
@@ -159,11 +158,18 @@ impl OpenAIClient {
             .map_err(|e| format!("Failed to create multipart from bytes: {}", e))?;
 
         // Build contextual prompt: gentle context + previous transcript for continuity.
-        // We MUST NOT pack this with buzzwords (like "Kubernetes", "Docker") because Whisper 
+        // We MUST NOT pack this with buzzwords (like "Kubernetes", "Docker") because Whisper
         // will aggressively try to pattern-match noise into those words, causing severe hallucinations.
         let prompt = if let Some(prev) = previous_text {
-            let prev_trimmed = if prev.len() > 200 { &prev[prev.len() - 200..] } else { prev };
-            format!("The following is a technical job interview. Previous sentence: {}", prev_trimmed)
+            let prev_trimmed = if prev.len() > 200 {
+                &prev[prev.len() - 200..]
+            } else {
+                prev
+            };
+            format!(
+                "The following is a technical job interview. Previous sentence: {}",
+                prev_trimmed
+            )
         } else {
             "The following is a software engineering job interview. Q&A about system design, code, and behavioral questions.".to_string()
         };
@@ -175,7 +181,8 @@ impl OpenAIClient {
             .text("prompt", prompt)
             .part("file", part);
 
-        let res = Self::client().post("https://api.openai.com/v1/audio/transcriptions")
+        let res = Self::client()
+            .post("https://api.openai.com/v1/audio/transcriptions")
             .header("Authorization", format!("Bearer {}", api_key))
             .multipart(form)
             .send()
@@ -192,7 +199,10 @@ impl OpenAIClient {
             text: String,
         }
 
-        let parsed: TranscriptionResponse = res.json().await.map_err(|e| format!("Failed to parse OpenAI JSON: {}", e))?;
+        let parsed: TranscriptionResponse = res
+            .json()
+            .await
+            .map_err(|e| format!("Failed to parse OpenAI JSON: {}", e))?;
         Ok(parsed.text)
     }
 }

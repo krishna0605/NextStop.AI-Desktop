@@ -1,5 +1,4 @@
 /// NextStop AI — OAuth Authorization URL Builder
-
 use super::constants;
 
 /// Build the Google OAuth authorization URL
@@ -25,10 +24,10 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
 /// Simple URL encoding (avoid extra crate)
 fn urlencoding_encode(s: &str) -> String {
     s.replace(' ', "%20")
-     .replace(':', "%3A")
-     .replace('/', "%2F")
-     .replace('?', "%3F")
-     .replace('&', "%26")
-     .replace('=', "%3D")
-     .replace('@', "%40")
+        .replace(':', "%3A")
+        .replace('/', "%2F")
+        .replace('?', "%3F")
+        .replace('&', "%26")
+        .replace('=', "%3D")
+        .replace('@', "%40")
 }

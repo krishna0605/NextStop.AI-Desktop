@@ -1,15 +1,17 @@
+use crossbeam_channel::{bounded, Sender};
 /// NextStop AI — Auto-Capture Timer
 ///
 /// Manages periodic screen capture with configurable interval.
 /// Uses change detection to skip redundant captures.
-
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-use crossbeam_channel::{Sender, bounded};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 use super::capture;
 use super::compress;
-use super::diff::DiffDetector;
 use super::context::{self, ScreenContext};
+use super::diff::DiffDetector;
 use super::CaptureConfig;
 
 /// Auto-capture manager
@@ -20,10 +22,7 @@ pub struct AutoCapture {
 
 impl AutoCapture {
     /// Start auto-capture with the given config
-    pub fn start(
-        config: CaptureConfig,
-        context_tx: Sender<ScreenContext>,
-    ) -> Self {
+    pub fn start(config: CaptureConfig, context_tx: Sender<ScreenContext>) -> Self {
         let is_running = Arc::new(AtomicBool::new(true));
         let is_running_clone = is_running.clone();
         let (stop_tx, stop_rx) = bounded(1);

@@ -2,11 +2,10 @@
 ///
 /// Creates a system tray icon with a right-click context menu.
 /// Menu items: Show/Hide, Settings, Switch Mode, Quit.
-
 use tauri::{
-    AppHandle, Manager, Emitter,
-    tray::{TrayIconBuilder, MouseButton, MouseButtonState, TrayIconEvent},
     menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager,
 };
 
 pub fn create_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -19,26 +18,24 @@ pub fn create_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     TrayIconBuilder::new()
         .menu(&menu)
         .tooltip("NextStop AI")
-        .on_menu_event(move |app, event| {
-            match event.id.as_ref() {
-                "show_hide" => {
-                    if let Some(window) = app.get_webview_window("overlay") {
-                        let visible = window.is_visible().unwrap_or(false);
-                        if visible {
-                            let _ = window.hide();
-                        } else {
-                            let _ = window.show();
-                        }
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "show_hide" => {
+                if let Some(window) = app.get_webview_window("overlay") {
+                    let visible = window.is_visible().unwrap_or(false);
+                    if visible {
+                        let _ = window.hide();
+                    } else {
+                        let _ = window.show();
                     }
                 }
-                "switch_mode" => {
-                    let _ = app.emit("hotkey_switch_mode", ());
-                }
-                "quit" => {
-                    app.exit(0);
-                }
-                _ => {}
             }
+            "switch_mode" => {
+                let _ = app.emit("hotkey_switch_mode", ());
+            }
+            "quit" => {
+                app.exit(0);
+            }
+            _ => {}
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {

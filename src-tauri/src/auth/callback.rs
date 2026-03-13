@@ -2,8 +2,7 @@
 ///
 /// Axum HTTP server on localhost:8085 that receives the OAuth callback
 /// from Google after user authorizes.
-
-use axum::{Router, extract::Query, response::Html, routing::get};
+use axum::{extract::Query, response::Html, routing::get, Router};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;

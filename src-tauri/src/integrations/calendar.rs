@@ -4,11 +4,9 @@ use serde::{Deserialize, Serialize};
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const CALENDAR_API_BASE: &str = "https://www.googleapis.com/calendar/v3";
 
-// Supabase Edge Function URL for secure token exchange
-const SUPABASE_URL: &str = "https://eudvkatlqfxpcqmdrwju.supabase.co";
-
 /// The Google Client ID — this is PUBLIC and safe to embed
-pub const GOOGLE_CLIENT_ID: &str = "278621367105-89g6icvhp7m2530oti6hltl0s44efknk.apps.googleusercontent.com";
+pub const GOOGLE_CLIENT_ID: &str =
+    "278621367105-cuu31012obai2hi5hesdc1hqhgtrpups.apps.googleusercontent.com";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GoogleTokenResponse {
@@ -24,36 +22,67 @@ pub struct CalendarInfo {
     pub summary: String,
 }
 
+fn encode_component(value: &str) -> String {
+    value
+        .replace('%', "%25")
+        .replace(' ', "%20")
+        .replace(':', "%3A")
+        .replace('/', "%2F")
+        .replace('?', "%3F")
+        .replace('&', "%26")
+        .replace('=', "%3D")
+        .replace('+', "%2B")
+}
+
 /// Build the OAuth authorization URL for Google
-pub fn build_google_oauth_url(redirect_uri: &str) -> String {
+pub fn build_google_oauth_url(redirect_uri: &str, state: &str, code_challenge: &str) -> String {
     let scopes = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly";
     format!(
-        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent",
-        GOOGLE_AUTH_URL, GOOGLE_CLIENT_ID, redirect_uri, scopes
+        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}&code_challenge={}&code_challenge_method=S256",
+        GOOGLE_AUTH_URL,
+        GOOGLE_CLIENT_ID,
+        encode_component(redirect_uri),
+        encode_component(scopes),
+        encode_component(state),
+        encode_component(code_challenge),
     )
 }
 
-/// Exchange authorization code via Supabase Edge Function proxy
+/// Exchange authorization code directly
 pub async fn exchange_google_code(
     code: &str,
     redirect_uri: &str,
+    code_verifier: &str,
+    client_secret: Option<&str>,
 ) -> Result<GoogleTokenResponse, String> {
     let client = Client::new();
-    
+
+    let mut params: Vec<(&str, &str)> = vec![
+        ("code", code),
+        ("client_id", GOOGLE_CLIENT_ID),
+        ("redirect_uri", redirect_uri),
+        ("grant_type", "authorization_code"),
+        ("code_verifier", code_verifier),
+    ];
+
+    if let Some(secret) = client_secret {
+        params.push(("client_secret", secret));
+    }
+
     let resp = client
-        .post(&format!("{}/functions/v1/google-oauth", SUPABASE_URL))
-        .json(&serde_json::json!({
-            "code": code,
-            "redirect_uri": redirect_uri,
-            "grant_type": "authorization_code",
-        }))
+        .post("https://oauth2.googleapis.com/token")
+        .form(&params)
         .send()
         .await
-        .map_err(|e| format!("Google token exchange failed: {}", e))?;
+        .map_err(|e| format!("Google token exchange HTTP failed: {}", e))?;
 
     if !resp.status().is_success() {
+        let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Google token exchange error: {}", body));
+        return Err(format!(
+            "Google token exchange error ({}): {}",
+            status, body
+        ));
     }
 
     resp.json::<GoogleTokenResponse>()
@@ -61,21 +90,32 @@ pub async fn exchange_google_code(
         .map_err(|e| format!("Failed to parse Google token response: {}", e))
 }
 
-/// Refresh an expired access token via Supabase Edge Function proxy
-pub async fn refresh_google_token(
-    refresh_token: &str,
-) -> Result<GoogleTokenResponse, String> {
+/// Refresh an expired access token directly
+pub async fn refresh_google_token(refresh_token: &str, client_secret: Option<&str>) -> Result<GoogleTokenResponse, String> {
     let client = Client::new();
-    
+
+    let mut params: Vec<(&str, &str)> = vec![
+        ("refresh_token", refresh_token),
+        ("client_id", GOOGLE_CLIENT_ID),
+        ("grant_type", "refresh_token"),
+    ];
+
+    if let Some(secret) = client_secret {
+        params.push(("client_secret", secret));
+    }
+
     let resp = client
-        .post(&format!("{}/functions/v1/google-oauth", SUPABASE_URL))
-        .json(&serde_json::json!({
-            "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
-        }))
+        .post("https://oauth2.googleapis.com/token")
+        .form(&params)
         .send()
         .await
-        .map_err(|e| format!("Google token refresh failed: {}", e))?;
+        .map_err(|e| format!("Google token refresh HTTP failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Google token refresh error ({}): {}", status, body));
+    }
 
     resp.json::<GoogleTokenResponse>()
         .await
@@ -85,7 +125,7 @@ pub async fn refresh_google_token(
 /// List the user's calendars
 pub async fn list_calendars(access_token: &str) -> Result<Vec<CalendarInfo>, String> {
     let client = Client::new();
-    
+
     let resp = client
         .get(&format!("{}/users/me/calendarList", CALENDAR_API_BASE))
         .header("Authorization", format!("Bearer {}", access_token))
@@ -93,16 +133,21 @@ pub async fn list_calendars(access_token: &str) -> Result<Vec<CalendarInfo>, Str
         .await
         .map_err(|e| format!("Failed to list calendars: {}", e))?;
 
-    let body: serde_json::Value = resp.json().await
+    let body: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Failed to parse calendar list: {}", e))?;
 
     let items = body["items"].as_array().cloned().unwrap_or_default();
-    
-    let calendars: Vec<CalendarInfo> = items.iter().filter_map(|cal| {
-        let id = cal["id"].as_str()?.to_string();
-        let summary = cal["summary"].as_str().unwrap_or("Untitled").to_string();
-        Some(CalendarInfo { id, summary })
-    }).collect();
+
+    let calendars: Vec<CalendarInfo> = items
+        .iter()
+        .filter_map(|cal| {
+            let id = cal["id"].as_str()?.to_string();
+            let summary = cal["summary"].as_str().unwrap_or("Untitled").to_string();
+            Some(CalendarInfo { id, summary })
+        })
+        .collect();
 
     Ok(calendars)
 }
@@ -135,7 +180,10 @@ pub async fn create_event(
     }
 
     let resp = client
-        .post(&format!("{}/calendars/{}/events", CALENDAR_API_BASE, calendar_id))
+        .post(&format!(
+            "{}/calendars/{}/events",
+            CALENDAR_API_BASE, calendar_id
+        ))
         .header("Authorization", format!("Bearer {}", access_token))
         .json(&event)
         .send()
@@ -147,7 +195,9 @@ pub async fn create_event(
         return Err(format!("Calendar event creation error: {}", body));
     }
 
-    let body: serde_json::Value = resp.json().await
+    let body: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Failed to parse event response: {}", e))?;
 
     let event_id = body["id"].as_str().unwrap_or("").to_string();

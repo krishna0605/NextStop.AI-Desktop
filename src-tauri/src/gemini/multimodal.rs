@@ -1,10 +1,9 @@
+use base64::Engine;
 /// NextStop AI — Multimodal Request Builder
 ///
 /// Builds Gemini API requests with audio, image, and text parts.
 /// One API call replaces three tools: STT + OCR + LLM.
-
 use serde::Serialize;
-use base64::Engine;
 
 /// Gemini API request
 #[derive(Debug, Serialize)]

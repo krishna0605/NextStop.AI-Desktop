@@ -4,14 +4,13 @@
 /// Simple speaker labeling based on audio source:
 /// - Microphone input → "you" (the interviewee)
 /// - WASAPI loopback → "interviewer" (system audio from meeting app)
-
 use serde::{Deserialize, Serialize};
 
 /// Speaker identity
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Speaker {
-    You,          // From microphone
-    Interviewer,  // From WASAPI loopback
+    You,         // From microphone
+    Interviewer, // From WASAPI loopback
     Unknown,
 }
 
@@ -42,7 +41,11 @@ pub fn label_transcript(
     is_from_mic: bool,
 ) -> LabeledSegment {
     LabeledSegment {
-        speaker: if is_from_mic { Speaker::You } else { Speaker::Interviewer },
+        speaker: if is_from_mic {
+            Speaker::You
+        } else {
+            Speaker::Interviewer
+        },
         text: text.to_string(),
         start_ms,
         end_ms,
@@ -51,7 +54,8 @@ pub fn label_transcript(
 
 /// Format labeled segments into a readable transcript
 pub fn format_transcript(segments: &[LabeledSegment]) -> String {
-    segments.iter()
+    segments
+        .iter()
         .map(|s| format!("[{}] {}", s.speaker.label(), s.text))
         .collect::<Vec<_>>()
         .join("\n")

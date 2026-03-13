@@ -3,12 +3,12 @@ use reqwest::header::{HeaderValue, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
+use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::connect_async;
 use uuid::Uuid;
-use tauri::Manager;
 
 #[derive(Serialize)]
 pub struct DeepgramKeepAlive {
@@ -57,14 +57,19 @@ impl DeepgramClient {
         }
     }
 
-    pub fn start(&mut self, app: AppHandle, meeting_id: String, api_key: String) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        app: AppHandle,
+        meeting_id: String,
+        api_key: String,
+    ) -> Result<(), String> {
         if self.is_running.load(Ordering::SeqCst) {
             return Err("Deepgram client already running".to_string());
         }
 
         let url = "wss://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&diarize=false&multichannel=true&encoding=linear16&sample_rate=16000&channels=2";
         let mut request = url.into_client_request().map_err(|e| e.to_string())?;
-        
+
         let headers = request.headers_mut();
         headers.insert(
             AUTHORIZATION,
@@ -72,7 +77,7 @@ impl DeepgramClient {
         );
 
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<f32>>(100);
-        
+
         self.tx = Some(tx);
         self.is_running.store(true, Ordering::SeqCst);
 
@@ -85,14 +90,15 @@ impl DeepgramClient {
             match connect_async(request).await {
                 Ok((ws_stream, _)) => {
                     let (mut write, mut read) = ws_stream.split();
-                    
+
                     // Write Task
                     tauri::async_runtime::spawn(async move {
-                        let mut keepalive_interval = tokio::time::interval(std::time::Duration::from_secs(10));
+                        let mut keepalive_interval =
+                            tokio::time::interval(std::time::Duration::from_secs(10));
                         while is_running_write.load(Ordering::SeqCst) {
                             tokio::select! {
                                 Some(samples) = rx.recv() => {
-                                    // Convert f32 to i16 bytes 
+                                    // Convert f32 to i16 bytes
                                     let mut pcm_bytes = Vec::with_capacity(samples.len() * 2);
                                     for sample in samples {
                                         let pcm = (sample * 32767.0).clamp(-32768.0, 32767.0) as i16;
@@ -113,7 +119,11 @@ impl DeepgramClient {
                             }
                         }
                         // Send CloseStream
-                        let _ = write.send(Message::Text("{\"type\": \"CloseStream\"}".to_string().into())).await;
+                        let _ = write
+                            .send(Message::Text(
+                                "{\"type\": \"CloseStream\"}".to_string().into(),
+                            ))
+                            .await;
                     });
 
                     // Read Task
@@ -128,10 +138,13 @@ impl DeepgramClient {
                                         match serde_json::from_str::<DeepgramResponse>(&text) {
                                             Ok(response) => {
                                                 if response.msg_type == "Results" {
-                                                    let is_final = response.is_final.unwrap_or(false);
+                                                    let is_final =
+                                                        response.is_final.unwrap_or(false);
 
                                                     if let Some(channel) = response.channel {
-                                                        if let Some(alt) = channel.alternatives.first() {
+                                                        if let Some(alt) =
+                                                            channel.alternatives.first()
+                                                        {
                                                             let transcript = &alt.transcript;
                                                             if !transcript.is_empty() {
                                                                 let ch_idx = response
@@ -148,7 +161,8 @@ impl DeepgramClient {
                                                                     "Others".to_string()
                                                                 };
 
-                                                                let chunk_id = Uuid::new_v4().to_string();
+                                                                let chunk_id =
+                                                                    Uuid::new_v4().to_string();
 
                                                                 let payload = serde_json::json!({
                                                                     "id": chunk_id,
@@ -158,8 +172,10 @@ impl DeepgramClient {
                                                                     "is_final": is_final
                                                                 });
 
-                                                                let emit_res =
-                                                                    app_em.emit("live_transcript_update", &payload);
+                                                                let emit_res = app_em.emit(
+                                                                    "live_transcript_update",
+                                                                    &payload,
+                                                                );
                                                                 if let Err(e) = emit_res {
                                                                     eprintln!(
                                                                         "[NextStop Deepgram] Emit failed: {}",
@@ -181,22 +197,30 @@ impl DeepgramClient {
                                                                         .map(|w| w.end * 1000.0)
                                                                         .unwrap_or(0.0);
 
-                                                                    let _ = db.append_transcript_chunk(
-                                                                        chunk_id,
-                                                                        m_id.clone(),
-                                                                        start_time,
-                                                                        end_time,
-                                                                        speaker_name.clone(),
-                                                                        transcript.to_string(),
-                                                                    );
+                                                                    let _ = db
+                                                                        .append_transcript_chunk(
+                                                                            chunk_id,
+                                                                            m_id.clone(),
+                                                                            start_time,
+                                                                            end_time,
+                                                                            speaker_name.clone(),
+                                                                            transcript.to_string(),
+                                                                        );
 
                                                                     // Feed to Intelligence Engine
                                                                     let intel_ref = app_em.state::<std::sync::Mutex<crate::engine::intelligence::IntelligenceEngine>>();
-                                                                    let speaker_clone = speaker_name;
-                                                                    let text_clone = transcript.to_string();
-                                                                    drop(intel_ref.lock().map(|engine| {
-                                                                        engine.feed(speaker_clone, text_clone);
-                                                                    }));
+                                                                    let speaker_clone =
+                                                                        speaker_name;
+                                                                    let text_clone =
+                                                                        transcript.to_string();
+                                                                    drop(intel_ref.lock().map(
+                                                                        |engine| {
+                                                                            engine.feed(
+                                                                                speaker_clone,
+                                                                                text_clone,
+                                                                            );
+                                                                        },
+                                                                    ));
                                                                 }
                                                             }
                                                         }
@@ -204,7 +228,10 @@ impl DeepgramClient {
                                                 }
                                             }
                                             Err(e) => {
-                                                eprintln!("[NextStop Deepgram] JSON parse error: {}", e);
+                                                eprintln!(
+                                                    "[NextStop Deepgram] JSON parse error: {}",
+                                                    e
+                                                );
                                             }
                                         }
                                     }
@@ -222,7 +249,10 @@ impl DeepgramClient {
             }
         });
 
-        eprintln!("[NextStop Deepgram] WebSocket connected for meeting {}", meeting_id);
+        eprintln!(
+            "[NextStop Deepgram] WebSocket connected for meeting {}",
+            meeting_id
+        );
         Ok(())
     }
 

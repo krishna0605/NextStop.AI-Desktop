@@ -1,17 +1,18 @@
+pub mod context;
+pub mod history;
+pub mod intelligence;
+pub mod memory;
+pub mod oauth;
+pub mod openai;
+pub mod project_index;
 /// NextStop AI — Engine Module
 ///
 /// Hybrid AI Engine Router that hot-switches between
 /// Local (Ollama) and OpenAI (Cloud) modes.
 /// Includes session management and context building.
-
 pub mod router;
-pub mod context;
 pub mod session;
-pub mod history;
 pub mod transcriber;
-pub mod openai;
-pub mod project_index;
-pub mod intelligence;
 
 use serde::{Deserialize, Serialize};
 

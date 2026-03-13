@@ -1,11 +1,10 @@
+use base64::Engine;
+use rand::Rng;
 /// NextStop AI — PKCE (Proof Key for Code Exchange)
 ///
 /// Generates a PKCE code_verifier and code_challenge
 /// for the OAuth 2.0 authorization flow.
-
-use sha2::{Sha256, Digest};
-use rand::Rng;
-use base64::Engine;
+use sha2::{Digest, Sha256};
 
 /// PKCE pair
 pub struct PkcePair {
@@ -18,15 +17,13 @@ pub fn generate() -> PkcePair {
     // Generate a random 43-128 character code_verifier
     let mut rng = rand::thread_rng();
     let verifier_bytes: Vec<u8> = (0..64).map(|_| rng.gen::<u8>()).collect();
-    let code_verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(&verifier_bytes);
+    let code_verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&verifier_bytes);
 
     // code_challenge = BASE64URL(SHA256(code_verifier))
     let mut hasher = Sha256::new();
     hasher.update(code_verifier.as_bytes());
     let hash = hasher.finalize();
-    let code_challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(hash);
+    let code_challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hash);
 
     PkcePair {
         code_verifier,

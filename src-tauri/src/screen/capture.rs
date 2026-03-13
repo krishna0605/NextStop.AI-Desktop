@@ -1,10 +1,9 @@
+use image::{ImageBuffer, RgbaImage};
 /// NextStop AI — Screen Capture (Win32)
 ///
 /// Uses win-screenshot crate for Windows screen capture.
 /// Supports active window, full screen, and region capture.
-
 use win_screenshot::prelude::*;
-use image::{RgbaImage, ImageBuffer};
 
 use super::CaptureMode;
 
@@ -21,9 +20,12 @@ pub fn take_screenshot(mode: &CaptureMode) -> Result<CaptureResult, String> {
     match mode {
         CaptureMode::ActiveWindow => capture_active_window(),
         CaptureMode::FullScreen => capture_full_screen(),
-        CaptureMode::Region { x, y, width, height } => {
-            capture_region(*x, *y, *width, *height)
-        }
+        CaptureMode::Region {
+            x,
+            y,
+            width,
+            height,
+        } => capture_region(*x, *y, *width, *height),
     }
 }
 
@@ -32,8 +34,8 @@ fn capture_active_window() -> Result<CaptureResult, String> {
     let hwnd = get_foreground_window();
     let title = get_window_title(hwnd);
 
-    let buf = capture_window(hwnd)
-        .map_err(|e| format!("Failed to capture active window: {:?}", e))?;
+    let buf =
+        capture_window(hwnd).map_err(|e| format!("Failed to capture active window: {:?}", e))?;
 
     let image: RgbaImage = ImageBuffer::from_raw(buf.width, buf.height, buf.pixels)
         .ok_or("Failed to create image from capture buffer")?;
@@ -48,8 +50,7 @@ fn capture_active_window() -> Result<CaptureResult, String> {
 
 /// Capture the full primary screen
 fn capture_full_screen() -> Result<CaptureResult, String> {
-    let buf = capture_display()
-        .map_err(|e| format!("Failed to capture screen: {:?}", e))?;
+    let buf = capture_display().map_err(|e| format!("Failed to capture screen: {:?}", e))?;
 
     let image: RgbaImage = ImageBuffer::from_raw(buf.width, buf.height, buf.pixels)
         .ok_or("Failed to create image from capture buffer")?;
@@ -65,8 +66,8 @@ fn capture_full_screen() -> Result<CaptureResult, String> {
 /// Capture a specific screen region (capture full screen then crop)
 fn capture_region(x: i32, y: i32, width: u32, height: u32) -> Result<CaptureResult, String> {
     // Capture full screen, then crop to the region
-    let buf = capture_display()
-        .map_err(|e| format!("Failed to capture display for region: {:?}", e))?;
+    let buf =
+        capture_display().map_err(|e| format!("Failed to capture display for region: {:?}", e))?;
 
     let full_image: RgbaImage = ImageBuffer::from_raw(buf.width, buf.height, buf.pixels)
         .ok_or("Failed to create image from capture buffer")?;
@@ -76,8 +77,7 @@ fn capture_region(x: i32, y: i32, width: u32, height: u32) -> Result<CaptureResu
     let crop_w = width.min(buf.width.saturating_sub(crop_x));
     let crop_h = height.min(buf.height.saturating_sub(crop_y));
 
-    let cropped = image::imageops::crop_imm(&full_image, crop_x, crop_y, crop_w, crop_h)
-        .to_image();
+    let cropped = image::imageops::crop_imm(&full_image, crop_x, crop_y, crop_w, crop_h).to_image();
 
     Ok(CaptureResult {
         width: crop_w,
@@ -98,8 +98,8 @@ fn get_foreground_window() -> isize {
 
 /// Get the title of a window by its handle
 fn get_window_title(hwnd: isize) -> String {
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 
     let mut title = [0u16; 256];
     unsafe {

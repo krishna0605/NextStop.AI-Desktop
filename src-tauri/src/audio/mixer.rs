@@ -2,7 +2,6 @@
 ///
 /// Merges or selects between mic and loopback audio streams.
 /// For now, we keep them on the same channel and process sequentially.
-
 use super::{AudioChunk, AudioSample};
 
 /// Mix stereo/multi-channel audio down to mono

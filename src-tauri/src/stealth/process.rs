@@ -3,7 +3,6 @@
 /// - Binary name disguise (via tauri.conf.json productName = "RuntimeBroker")
 /// - Single instance lock using a lock file
 /// - Process name verification
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // Track if we hold the lock

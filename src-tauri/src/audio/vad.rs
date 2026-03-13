@@ -2,7 +2,6 @@
 ///
 /// Energy-based VAD that filters silence to save processing.
 /// State machine: Silence → SpeechDetected → Speaking → SpeechEnding → Silence
-
 use super::AudioSample;
 
 /// VAD states
@@ -18,12 +17,12 @@ enum VadState {
 pub struct VoiceActivityDetector {
     state: VadState,
     threshold: f32,
-    speech_frames_needed: u32,   // Frames to confirm speech (300ms)
-    silence_frames_needed: u32,  // Frames to confirm silence (500ms)
+    speech_frames_needed: u32,  // Frames to confirm speech (300ms)
+    silence_frames_needed: u32, // Frames to confirm silence (500ms)
     speech_frame_count: u32,
     silence_frame_count: u32,
     #[allow(dead_code)]
-    frame_size: u32,              // Samples per analysis frame
+    frame_size: u32, // Samples per analysis frame
 }
 
 impl VoiceActivityDetector {

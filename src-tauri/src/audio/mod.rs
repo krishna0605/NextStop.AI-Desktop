@@ -1,28 +1,30 @@
+pub mod buffer;
 /// NextStop AI — Audio Pipeline Module
 ///
 /// Provides audio capture (mic + WASAPI loopback), processing,
 /// and encoding for both Local (Whisper) and Gemini modes.
 /// Mic and loopback audio are stored in SEPARATE ring buffers
 /// for speaker-aware transcription.
-
 pub mod capture;
+pub mod disk_writer;
+pub mod encoder;
+pub mod manifest;
 pub mod mixer;
 pub mod resampler;
 pub mod vad;
-pub mod buffer;
-pub mod encoder;
 pub mod wasapi_loopback;
-pub mod disk_writer;
-pub mod manifest;
 
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use crossbeam_channel::{bounded, Receiver, Sender};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use tauri::{AppHandle, Emitter, Manager};
-use crossbeam_channel::{Sender, Receiver, bounded};
 
 use crate::audio::buffer::RingBuffer;
+use crate::audio::disk_writer::DiskWriter;
 use crate::audio::resampler::AudioResampler;
 use crate::audio::vad::VoiceActivityDetector;
-use crate::audio::disk_writer::DiskWriter;
 
 /// Audio sample type (f32 mono)
 pub type AudioSample = f32;
@@ -30,8 +32,8 @@ pub type AudioSample = f32;
 /// Audio source label
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AudioSource {
-    Mic,       // Your voice (interviewee / Krishna)
-    Loopback,  // System audio (interviewer's voice)
+    Mic,      // Your voice (interviewee / Krishna)
+    Loopback, // System audio (interviewer's voice)
 }
 
 /// A chunk of audio samples with metadata
@@ -285,8 +287,16 @@ impl AudioPipeline {
                     // Interleave as Stereo: L = Mic, R = Loopback
                     let mut interleaved = Vec::with_capacity(max_len * 2);
                     for i in 0..max_len {
-                        let l = if i < mic_samples.len() { mic_samples[i] } else { 0.0 };
-                        let r = if i < loopback_samples.len() { loopback_samples[i] } else { 0.0 };
+                        let l = if i < mic_samples.len() {
+                            mic_samples[i]
+                        } else {
+                            0.0
+                        };
+                        let r = if i < loopback_samples.len() {
+                            loopback_samples[i]
+                        } else {
+                            0.0
+                        };
                         interleaved.push(l);
                         interleaved.push(r);
                     }
@@ -295,7 +305,9 @@ impl AudioPipeline {
                     syncer_disk.write_chunk(&interleaved);
 
                     // Forward stereo interleaved stream to Deepgram
-                    if let Some(dg_state) = syncer_app.try_state::<std::sync::Mutex<crate::api::deepgram::DeepgramClient>>() {
+                    if let Some(dg_state) = syncer_app
+                        .try_state::<std::sync::Mutex<crate::api::deepgram::DeepgramClient>>()
+                    {
                         if let Ok(dg) = dg_state.lock() {
                             dg.send_audio(&interleaved);
                         }
@@ -304,7 +316,6 @@ impl AudioPipeline {
                 eprintln!("[NextStop Audio] Sync thread stopped");
             })
             .map_err(|e| format!("Failed to spawn audio syncer: {}", e))?;
-
 
         eprintln!("[NextStop Audio] Pipeline started (separate mic/loopback buffers)");
         Ok(())

@@ -1,12 +1,11 @@
 #![allow(dead_code)]
+use futures::StreamExt;
 /// NextStop AI — Ollama HTTP Client
 ///
 /// Communicates with the local Ollama server (localhost:11434)
 /// for LLM inference. Supports streaming token-by-token responses.
-
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use futures::StreamExt;
 
 const OLLAMA_BASE_URL: &str = "http://localhost:11434";
 
@@ -76,7 +75,8 @@ impl OllamaClient {
 
     /// Check if Ollama server is running
     pub async fn is_running(&self) -> bool {
-        self.client.get(&self.base_url)
+        self.client
+            .get(&self.base_url)
             .timeout(std::time::Duration::from_secs(2))
             .send()
             .await
@@ -86,12 +86,15 @@ impl OllamaClient {
     /// List available models
     pub async fn list_models(&self) -> Result<Vec<ModelInfo>, String> {
         let url = format!("{}/api/tags", self.base_url);
-        let resp = self.client.get(&url)
+        let resp = self
+            .client
+            .get(&url)
             .send()
             .await
             .map_err(|e| format!("Failed to list models: {}", e))?;
 
-        let list: ModelListResponse = resp.json()
+        let list: ModelListResponse = resp
+            .json()
             .await
             .map_err(|e| format!("Failed to parse model list: {}", e))?;
 
@@ -118,14 +121,17 @@ impl OllamaClient {
             options: None,
         };
 
-        let resp = self.client.post(&url)
+        let resp = self
+            .client
+            .post(&url)
             .json(&non_streaming)
             .timeout(std::time::Duration::from_secs(120))
             .send()
             .await
             .map_err(|e| format!("Ollama request failed: {}", e))?;
 
-        let gen_resp: GenerateResponse = resp.json()
+        let gen_resp: GenerateResponse = resp
+            .json()
             .await
             .map_err(|e| format!("Failed to parse response: {}", e))?;
 
@@ -143,7 +149,9 @@ impl OllamaClient {
     {
         let url = format!("{}/api/generate", self.base_url);
 
-        let resp = self.client.post(&url)
+        let resp = self
+            .client
+            .post(&url)
             .json(request)
             .send()
             .await
@@ -187,7 +195,9 @@ impl OllamaClient {
 
         eprintln!("[NextStop Local] Pulling model: {}", model_name);
 
-        let resp = self.client.post(&url)
+        let resp = self
+            .client
+            .post(&url)
             .json(&body)
             .timeout(std::time::Duration::from_secs(3600)) // 1 hour for large models
             .send()

@@ -1,9 +1,9 @@
-use tauri::{State, AppHandle};
-use std::sync::Mutex;
-use crate::db::Database;
 use crate::audio::AudioPipeline;
+use crate::db::Database;
 use crate::engine::intelligence::IntelligenceEngine;
 use cpal::traits::{DeviceTrait, HostTrait};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State};
 
 // Legacy type stubs for backward-compatibility with engine::router and engine::transcriber
 pub struct AuthState;
@@ -14,12 +14,64 @@ pub struct SessionManagerState {
     pub manager: crate::engine::session::SessionManager,
 }
 
+fn as_non_empty(value: Option<String>) -> Option<String> {
+    value.and_then(|item| {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+async fn get_google_access_token(db: &Database) -> Result<String, String> {
+    let expires_at = as_non_empty(
+        db.get_setting("google_access_token_expires_at".to_string())
+            .map_err(|e| e.to_string())?,
+    );
+    let cached_token = as_non_empty(
+        db.get_setting("google_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    );
+
+    if let (Some(token), Some(expires_at)) = (cached_token, expires_at) {
+        if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&expires_at) {
+            let needs_refresh_before = chrono::Utc::now() + chrono::Duration::minutes(2);
+            if parsed.with_timezone(&chrono::Utc) > needs_refresh_before {
+                return Ok(token);
+            }
+        }
+    }
+
+    let refresh_token = crate::auth::store::load_secret("google_refresh_token")?;
+    let secret = crate::engine::oauth::google_client_secret();
+    let refreshed = crate::integrations::calendar::refresh_google_token(&refresh_token, secret.as_deref()).await?;
+
+    db.set_setting(
+        "google_access_token".to_string(),
+        refreshed.access_token.clone(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    if let Some(expires_in) = refreshed.expires_in {
+        let expires_at = chrono::Utc::now() + chrono::Duration::seconds(expires_in as i64);
+        db.set_setting(
+            "google_access_token_expires_at".to_string(),
+            expires_at.to_rfc3339(),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    if let Some(refresh_token) = refreshed.refresh_token.as_deref() {
+        let _ = crate::auth::store::save_secret("google_refresh_token", refresh_token);
+    }
+
+    Ok(refreshed.access_token)
+}
+
 #[tauri::command]
-pub fn create_meeting(
-    db: State<'_, Database>,
-    id: String,
-    title: String,
-) -> Result<(), String> {
+pub fn create_meeting(db: State<'_, Database>, id: String, title: String) -> Result<(), String> {
     db.create_meeting(id, title).map_err(|e| e.to_string())
 }
 
@@ -33,8 +85,15 @@ pub fn append_transcript_chunk(
     speaker_id: String,
     content: String,
 ) -> Result<(), String> {
-    db.append_transcript_chunk(id, meeting_id, start_time_ms, end_time_ms, speaker_id, content)
-        .map_err(|e| e.to_string())
+    db.append_transcript_chunk(
+        id,
+        meeting_id,
+        start_time_ms,
+        end_time_ms,
+        speaker_id,
+        content,
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -46,35 +105,25 @@ pub fn get_action_items(
 }
 
 #[tauri::command]
-pub fn set_api_key(
-    db: State<'_, Database>,
-    provider: String,
-    key: String,
-) -> Result<(), String> {
-    db.set_setting(format!("{}_api_key", provider), key).map_err(|e| e.to_string())
+pub fn set_api_key(db: State<'_, Database>, provider: String, key: String) -> Result<(), String> {
+    db.set_setting(format!("{}_api_key", provider), key)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn get_api_key(
-    db: State<'_, Database>,
-    provider: String,
-) -> Result<Option<String>, String> {
-    db.get_setting(format!("{}_api_key", provider)).map_err(|e| e.to_string())
+pub fn get_api_key(db: State<'_, Database>, provider: String) -> Result<Option<String>, String> {
+    db.get_setting(format!("{}_api_key", provider))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn set_audio_input_device(
-    db: State<'_, Database>,
-    name: String,
-) -> Result<(), String> {
+pub fn set_audio_input_device(db: State<'_, Database>, name: String) -> Result<(), String> {
     db.set_setting("audio_input_device".to_string(), name)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn get_audio_input_device(
-    db: State<'_, Database>,
-) -> Result<Option<String>, String> {
+pub fn get_audio_input_device(db: State<'_, Database>) -> Result<Option<String>, String> {
     db.get_setting("audio_input_device".to_string())
         .map_err(|e| e.to_string())
 }
@@ -111,7 +160,9 @@ pub fn start_audio_capture_to_disk(
         .get_setting("audio_input_device".to_string())
         .map_err(|e| e.to_string())?;
 
-    let mut pipeline = audio_state.lock().map_err(|e| format!("Lock error: {}", e))?;
+    let mut pipeline = audio_state
+        .lock()
+        .map_err(|e| format!("Lock error: {}", e))?;
     pipeline.start(app, Some(meeting_id), preferred_input_device)
 }
 
@@ -129,8 +180,10 @@ pub fn stop_audio_capture_to_disk(
     if let Ok(mut engine) = intel_state.lock() {
         engine.stop();
     }
-    
-    let mut pipeline = audio_state.lock().map_err(|e| format!("Lock error: {}", e))?;
+
+    let mut pipeline = audio_state
+        .lock()
+        .map_err(|e| format!("Lock error: {}", e))?;
     pipeline.stop();
     Ok(())
 }
@@ -145,13 +198,14 @@ pub struct AudioDeviceInfo {
 pub fn get_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
     let host = cpal::default_host();
     let mut devices_info = Vec::new();
-    
+
     // Attempt to list input devices
     if let Ok(devices) = host.input_devices() {
-        let default_device_name = host.default_input_device()
+        let default_device_name = host
+            .default_input_device()
             .and_then(|d| d.name().ok())
             .unwrap_or_default();
-            
+
         for device in devices {
             if let Ok(name) = device.name() {
                 devices_info.push(AudioDeviceInfo {
@@ -171,8 +225,12 @@ pub fn get_meeting_insights(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<serde_json::Value, String> {
-    let summaries = db.get_summaries(meeting_id.clone()).map_err(|e| e.to_string())?;
-    let highlights = db.get_highlights(meeting_id.clone()).map_err(|e| e.to_string())?;
+    let summaries = db
+        .get_summaries(meeting_id.clone())
+        .map_err(|e| e.to_string())?;
+    let highlights = db
+        .get_highlights(meeting_id.clone())
+        .map_err(|e| e.to_string())?;
     let action_items = db.get_action_items(meeting_id).map_err(|e| e.to_string())?;
 
     Ok(serde_json::json!({
@@ -188,7 +246,8 @@ pub fn update_action_item(
     id: String,
     status: String,
 ) -> Result<(), String> {
-    db.update_action_item_status(id, status).map_err(|e| e.to_string())
+    db.update_action_item_status(id, status)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -205,9 +264,7 @@ pub fn add_manual_highlight(
 // ── Phase 6: Dashboard Commands ──
 
 #[tauri::command]
-pub fn get_all_meetings(
-    db: State<'_, Database>,
-) -> Result<Vec<serde_json::Value>, String> {
+pub fn get_all_meetings(db: State<'_, Database>) -> Result<Vec<serde_json::Value>, String> {
     db.get_all_meetings().map_err(|e| e.to_string())
 }
 
@@ -229,19 +286,57 @@ pub fn get_meeting_detail(
 
 #[tauri::command]
 pub fn update_meeting_summary_cmd(
+    app: AppHandle,
     db: State<'_, Database>,
     meeting_id: String,
     summary: String,
 ) -> Result<(), String> {
-    db.update_meeting_summary(meeting_id, summary).map_err(|e| e.to_string())
+    db.update_meeting_summary(meeting_id.clone(), summary.clone())
+        .map_err(|e| e.to_string())?;
+
+    // Phase 8: Memorize the manually updated summary
+    if let Some(memory_state) =
+        app.try_state::<std::sync::Mutex<crate::engine::memory::MemoryEngine>>()
+    {
+        if let Ok(mut memory) = memory_state.lock() {
+            memory.memorize_summary(&db, &meeting_id, &summary);
+        }
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
 pub fn end_meeting(
+    app: AppHandle,
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<(), String> {
-    db.end_meeting(meeting_id).map_err(|e| e.to_string())
+    db.end_meeting(meeting_id.clone())
+        .map_err(|e| e.to_string())?;
+
+    // Phase 8: Memorize the final combined meeting summary on end
+    if let Ok(detail) = db.get_meeting_detail(meeting_id.clone()) {
+        if let Some(summaries) = detail["summaries"].as_array() {
+            let combined = summaries
+                .iter()
+                .filter_map(|s| s["summary"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+
+            if !combined.is_empty() {
+                if let Some(memory_state) =
+                    app.try_state::<std::sync::Mutex<crate::engine::memory::MemoryEngine>>()
+                {
+                    if let Ok(mut memory) = memory_state.lock() {
+                        memory.memorize_summary(&db, &meeting_id, &combined);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -249,7 +344,8 @@ pub fn get_meeting_audio_path(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<Option<String>, String> {
-    db.get_meeting_audio_path(meeting_id).map_err(|e| e.to_string())
+    db.get_meeting_audio_path(meeting_id)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -257,24 +353,27 @@ pub fn export_meeting_markdown(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<String, String> {
-    db.export_meeting_markdown(meeting_id).map_err(|e| e.to_string())
+    db.export_meeting_markdown(meeting_id)
+        .map_err(|e| e.to_string())
 }
 
 // ── Phase 7: Integration Commands ──
 
 #[tauri::command]
-pub fn get_integration_status(
-    db: State<'_, Database>,
-) -> Result<Vec<serde_json::Value>, String> {
+pub fn get_integration_status(db: State<'_, Database>) -> Result<Vec<serde_json::Value>, String> {
     let mut statuses = Vec::new();
-    
+
     // Check Notion
-    let notion_connected = db.get_setting("notion_access_token".to_string())
-        .map_err(|e| e.to_string())?
-        .is_some();
-    let notion_workspace = db.get_setting("notion_workspace_name".to_string())
-        .map_err(|e| e.to_string())?;
-    
+    let notion_connected = as_non_empty(
+        db.get_setting("notion_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    )
+    .is_some();
+    let notion_workspace = as_non_empty(
+        db.get_setting("notion_workspace_name".to_string())
+            .map_err(|e| e.to_string())?,
+    );
+
     statuses.push(serde_json::json!({
         "provider": "notion",
         "connected": notion_connected,
@@ -282,10 +381,13 @@ pub fn get_integration_status(
     }));
 
     // Check Google
-    let google_connected = db.get_setting("google_access_token".to_string())
-        .map_err(|e| e.to_string())?
+    let google_connected = crate::auth::store::load_secret("google_refresh_token").is_ok()
+        || as_non_empty(
+            db.get_setting("google_access_token".to_string())
+                .map_err(|e| e.to_string())?,
+        )
         .is_some();
-    
+
     statuses.push(serde_json::json!({
         "provider": "google_calendar",
         "connected": google_connected,
@@ -307,50 +409,88 @@ pub fn save_integration_credentials(
 }
 
 #[tauri::command]
-pub fn get_notion_oauth_url(
-) -> Result<String, String> {
-    let redirect_uri = "http://localhost:1420/oauth/notion/callback";
-    Ok(crate::integrations::notion::build_notion_oauth_url(redirect_uri))
+pub fn is_notion_connected(db: State<'_, Database>) -> Result<bool, String> {
+    Ok(as_non_empty(
+        db.get_setting("notion_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    )
+    .is_some())
 }
 
 #[tauri::command]
-pub async fn notion_oauth_callback(
+pub fn is_google_connected(db: State<'_, Database>) -> Result<bool, String> {
+    Ok(
+        crate::auth::store::load_secret("google_refresh_token").is_ok()
+            || as_non_empty(
+                db.get_setting("google_access_token".to_string())
+                    .map_err(|e| e.to_string())?,
+            )
+            .is_some(),
+    )
+}
+
+#[tauri::command]
+pub async fn connect_notion(app: AppHandle) -> Result<(), String> {
+    let url = get_notion_oauth_url(app).await?;
+    open::that(url).map_err(|e| format!("Failed to open browser: {}", e))
+}
+
+#[tauri::command]
+pub async fn connect_google(app: AppHandle) -> Result<(), String> {
+    let url = get_google_oauth_url(app).await?;
+    open::that(url).map_err(|e| format!("Failed to open browser: {}", e))
+}
+
+#[tauri::command]
+pub fn disconnect_notion(db: State<'_, Database>) -> Result<(), String> {
+    disconnect_integration(db, "notion".to_string())
+}
+
+#[tauri::command]
+pub fn disconnect_google(db: State<'_, Database>) -> Result<(), String> {
+    disconnect_integration(db, "google_calendar".to_string())
+}
+
+#[tauri::command]
+pub async fn list_notion_databases(
     db: State<'_, Database>,
-    code: String,
-) -> Result<serde_json::Value, String> {
-    let redirect_uri = "http://localhost:1420/oauth/notion/callback";
+) -> Result<Vec<serde_json::Value>, String> {
+    get_notion_databases(db).await
+}
 
-    let token = crate::integrations::notion::exchange_notion_code(
-        &code, redirect_uri
-    ).await?;
-
-    db.set_setting("notion_access_token".to_string(), token.access_token.clone())
-        .map_err(|e| e.to_string())?;
-    if let Some(ws) = &token.workspace_name {
-        db.set_setting("notion_workspace_name".to_string(), ws.clone())
-            .map_err(|e| e.to_string())?;
-    }
-
-    Ok(serde_json::json!({
-        "success": true,
-        "workspaceName": token.workspace_name,
-    }))
+#[tauri::command]
+pub async fn get_notion_oauth_url(app: AppHandle) -> Result<String, String> {
+    crate::engine::oauth::ensure_server_running(app.clone()).await;
+    let state = app
+        .state::<crate::engine::oauth::OAuthFlowStore>()
+        .register_notion_flow();
+    Ok(crate::integrations::notion::build_notion_oauth_url(
+        crate::engine::oauth::notion_redirect_uri().as_deref(),
+        &state,
+    ))
 }
 
 #[tauri::command]
 pub async fn get_notion_databases(
     db: State<'_, Database>,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let token = db.get_setting("notion_access_token".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Notion not connected")?;
+    let token = as_non_empty(
+        db.get_setting("notion_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    )
+    .ok_or("Notion not connected")?;
 
     let databases = crate::integrations::notion::list_notion_databases(&token).await?;
-    
-    Ok(databases.into_iter().map(|d| serde_json::json!({
-        "id": d.id,
-        "title": d.title,
-    })).collect())
+
+    Ok(databases
+        .into_iter()
+        .map(|d| {
+            serde_json::json!({
+                "id": d.id,
+                "title": d.title,
+            })
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -371,19 +511,27 @@ pub async fn export_to_notion(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<serde_json::Value, String> {
-    let token = db.get_setting("notion_access_token".to_string())
+    let token = db
+        .get_setting("notion_access_token".to_string())
         .map_err(|e| e.to_string())?
         .ok_or("Notion not connected")?;
-    let meeting_db = db.get_setting("notion_meeting_db".to_string())
+    let meeting_db = db
+        .get_setting("notion_meeting_db".to_string())
         .map_err(|e| e.to_string())?
         .ok_or("Notion meeting database not configured")?;
-    let tasks_db = db.get_setting("notion_tasks_db".to_string())
+    let tasks_db = db
+        .get_setting("notion_tasks_db".to_string())
         .map_err(|e| e.to_string())?
         .ok_or("Notion tasks database not configured")?;
 
     let result = crate::integrations::notion::export_to_notion(
-        &token, &meeting_db, &tasks_db, &db, meeting_id
-    ).await?;
+        &token,
+        &meeting_db,
+        &tasks_db,
+        &db,
+        meeting_id,
+    )
+    .await?;
 
     Ok(serde_json::json!({
         "success": result.success,
@@ -393,31 +541,16 @@ pub async fn export_to_notion(
 }
 
 #[tauri::command]
-pub fn get_google_oauth_url(
-) -> Result<String, String> {
-    let redirect_uri = "http://localhost:1420/oauth/google/callback";
-    Ok(crate::integrations::calendar::build_google_oauth_url(redirect_uri))
-}
-
-#[tauri::command]
-pub async fn google_oauth_callback(
-    db: State<'_, Database>,
-    code: String,
-) -> Result<serde_json::Value, String> {
-    let redirect_uri = "http://localhost:1420/oauth/google/callback";
-
-    let token = crate::integrations::calendar::exchange_google_code(
-        &code, redirect_uri
-    ).await?;
-
-    db.set_setting("google_access_token".to_string(), token.access_token.clone())
-        .map_err(|e| e.to_string())?;
-    if let Some(rt) = &token.refresh_token {
-        db.set_setting("google_refresh_token".to_string(), rt.clone())
-            .map_err(|e| e.to_string())?;
-    }
-
-    Ok(serde_json::json!({ "success": true }))
+pub async fn get_google_oauth_url(app: AppHandle) -> Result<String, String> {
+    crate::engine::oauth::ensure_server_running(app.clone()).await;
+    let (state, code_challenge) = app
+        .state::<crate::engine::oauth::OAuthFlowStore>()
+        .register_google_flow();
+    Ok(crate::integrations::calendar::build_google_oauth_url(
+        "http://127.0.0.1:3456/google/callback",
+        &state,
+        &code_challenge,
+    ))
 }
 
 #[tauri::command]
@@ -429,16 +562,23 @@ pub async fn create_calendar_event(
     end_datetime: String,
     attendees: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
-    let token = db.get_setting("google_access_token".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Google Calendar not connected")?;
-    let calendar_id = db.get_setting("google_calendar_id".to_string())
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "primary".to_string());
+    let token = get_google_access_token(&db).await?;
+    let calendar_id = as_non_empty(
+        db.get_setting("google_calendar_id".to_string())
+            .map_err(|e| e.to_string())?,
+    )
+    .unwrap_or_else(|| "primary".to_string());
 
     let result = crate::integrations::calendar::create_event(
-        &token, &calendar_id, &title, &description, &start_datetime, &end_datetime, attendees
-    ).await?;
+        &token,
+        &calendar_id,
+        &title,
+        &description,
+        &start_datetime,
+        &end_datetime,
+        attendees,
+    )
+    .await?;
 
     Ok(serde_json::json!({
         "success": result.success,
@@ -456,7 +596,11 @@ pub fn schedule_reminder(
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
     crate::integrations::notifier::schedule_reminder(
-        app, id.clone(), message, title, delay_seconds
+        app,
+        id.clone(),
+        message,
+        title,
+        delay_seconds,
     );
     Ok(id)
 }
@@ -466,7 +610,8 @@ pub fn generate_email_draft(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<serde_json::Value, String> {
-    let sender = db.get_setting("user_name".to_string())
+    let sender = db
+        .get_setting("user_name".to_string())
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| "Meeting Organizer".to_string());
 
@@ -481,29 +626,28 @@ pub fn generate_email_draft(
 }
 
 #[tauri::command]
-pub fn open_mailto(
-    recipients: Vec<String>,
-    subject: String,
-    body: String,
-) -> Result<(), String> {
+pub fn open_mailto(recipients: Vec<String>, subject: String, body: String) -> Result<(), String> {
     let uri = crate::integrations::email::build_mailto_uri(&recipients, &subject, &body);
     open::that(&uri).map_err(|e| format!("Failed to open email client: {}", e))
 }
 
 #[tauri::command]
-pub fn disconnect_integration(
-    db: State<'_, Database>,
-    provider: String,
-) -> Result<(), String> {
+pub fn disconnect_integration(db: State<'_, Database>, provider: String) -> Result<(), String> {
     let keys = match provider.as_str() {
         "notion" => vec![
-            "notion_access_token", "notion_workspace_name",
-            "notion_client_id", "notion_client_secret",
-            "notion_meeting_db", "notion_tasks_db",
+            "notion_access_token",
+            "notion_workspace_name",
+            "notion_client_id",
+            "notion_client_secret",
+            "notion_meeting_db",
+            "notion_tasks_db",
         ],
         "google_calendar" => vec![
-            "google_access_token", "google_refresh_token",
-            "google_client_id", "google_client_secret",
+            "google_access_token",
+            "google_access_token_expires_at",
+            "google_refresh_token",
+            "google_client_id",
+            "google_client_secret",
             "google_calendar_id",
         ],
         _ => return Err(format!("Unknown provider: {}", provider)),
@@ -513,5 +657,10 @@ pub fn disconnect_integration(
         // Delete by setting empty — or we could add a delete method
         let _ = db.set_setting(key.to_string(), String::new());
     }
+
+    if provider == "google_calendar" {
+        let _ = crate::auth::store::delete_secret("google_refresh_token");
+    }
+
     Ok(())
 }

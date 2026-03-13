@@ -1,7 +1,7 @@
-pub mod notion;
 pub mod calendar;
-pub mod notifier;
 pub mod email;
+pub mod notifier;
+pub mod notion;
 
 use serde::{Deserialize, Serialize};
 

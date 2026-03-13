@@ -7,7 +7,6 @@
 /// 3. Kill Ollama process (if local mode)
 /// 4. Remove tray icon
 /// 5. ExitProcess(0)
-
 use tauri::{Emitter, Manager};
 
 /// Execute panic mode shutdown sequence.

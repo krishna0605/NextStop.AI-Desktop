@@ -2,7 +2,6 @@
 ///
 /// Builds a ScreenContext from captured screenshots with
 /// platform detection based on window title heuristics.
-
 use serde::{Deserialize, Serialize};
 
 /// Detected coding platform
@@ -44,8 +43,10 @@ pub fn detect_platform(title: &str) -> Platform {
         Platform::CoderPad
     } else if lower.contains("visual studio code") || lower.contains("- vscode") {
         Platform::VSCode
-    } else if lower.contains("chrome") || lower.contains("firefox")
-        || lower.contains("edge") || lower.contains("brave")
+    } else if lower.contains("chrome")
+        || lower.contains("firefox")
+        || lower.contains("edge")
+        || lower.contains("brave")
     {
         Platform::Browser
     } else {

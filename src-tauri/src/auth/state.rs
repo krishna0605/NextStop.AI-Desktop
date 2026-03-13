@@ -2,9 +2,8 @@
 ///
 /// Holds the current access token and expiry time.
 /// Automatically refreshes before expiry.
-
 use std::sync::Mutex;
-use std::time::{SystemTime, Duration};
+use std::time::{Duration, SystemTime};
 
 /// In-memory token state (thread-safe)
 pub struct TokenState {
@@ -31,7 +30,13 @@ impl TokenState {
     }
 
     /// Set tokens after initial login or refresh
-    pub fn set_tokens(&self, access_token: &str, expires_in: u64, refresh_token: Option<&str>, email: Option<&str>) {
+    pub fn set_tokens(
+        &self,
+        access_token: &str,
+        expires_in: u64,
+        refresh_token: Option<&str>,
+        email: Option<&str>,
+    ) {
         let mut inner = self.inner.lock().unwrap();
         inner.access_token = Some(access_token.to_string());
         inner.expiry = Some(SystemTime::now() + Duration::from_secs(expires_in));
@@ -88,7 +93,8 @@ impl TokenState {
         }
 
         // Need to refresh
-        let refresh_token = self.get_refresh_token()
+        let refresh_token = self
+            .get_refresh_token()
             .ok_or("No refresh token available — please log in")?;
 
         let token_resp = super::refresh::refresh_access_token(&refresh_token).await?;

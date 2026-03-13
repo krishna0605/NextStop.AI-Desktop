@@ -1,3 +1,5 @@
+use super::mixer;
+use super::{AudioChunk, AudioSample};
 /// NextStop AI — Audio Resampler
 ///
 /// Resamples audio from arbitrary sample rates to 16kHz mono
@@ -5,10 +7,9 @@
 ///
 /// Uses an internal accumulation buffer so the SincFixedIn resampler
 /// is initialized ONCE with a fixed chunk size, avoiding thrashing.
-
-use rubato::{SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction, Resampler};
-use super::{AudioChunk, AudioSample};
-use super::mixer;
+use rubato::{
+    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
 
 /// Fixed processing block size (in mono samples at the SOURCE rate).
 /// 480 samples at 48kHz = 10ms blocks. Small enough for low latency.
@@ -26,7 +27,7 @@ pub struct AudioResampler {
 
 impl AudioResampler {
     pub fn new(target_rate: u32) -> Self {
-        Self { 
+        Self {
             target_rate,
             resampler: None,
             current_source_rate: 0,
@@ -60,8 +61,10 @@ impl AudioResampler {
                 self.resampler = Some(r);
                 self.current_source_rate = source_rate;
                 self.accum.clear();
-                eprintln!("[NextStop Audio] Resampler initialized: {}Hz -> {}Hz (block={})", 
-                    source_rate, self.target_rate, FIXED_BLOCK_SIZE);
+                eprintln!(
+                    "[NextStop Audio] Resampler initialized: {}Hz -> {}Hz (block={})",
+                    source_rate, self.target_rate, FIXED_BLOCK_SIZE
+                );
             }
             Err(e) => {
                 eprintln!("[NextStop Audio] Resampler init failed: {}", e);
@@ -96,7 +99,9 @@ impl AudioResampler {
         if let Some(resampler) = &mut self.resampler {
             while self.accum.len() >= FIXED_BLOCK_SIZE {
                 // Take exactly FIXED_BLOCK_SIZE samples
-                let block: Vec<f64> = self.accum.drain(..FIXED_BLOCK_SIZE)
+                let block: Vec<f64> = self
+                    .accum
+                    .drain(..FIXED_BLOCK_SIZE)
                     .map(|s| s as f64)
                     .collect();
 

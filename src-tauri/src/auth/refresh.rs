@@ -1,10 +1,9 @@
+use super::constants;
+use super::exchange::TokenResponse;
 /// NextStop AI — Token Refresh
 ///
 /// Automatically refreshes the access token before it expires.
-
 use reqwest::Client;
-use super::constants;
-use super::exchange::TokenResponse;
 
 /// Refresh the access token using the refresh token
 pub async fn refresh_access_token(refresh_token: &str) -> Result<TokenResponse, String> {
@@ -30,16 +29,22 @@ pub async fn refresh_access_token(refresh_token: &str) -> Result<TokenResponse, 
 
         // Check for invalid_grant (token revoked)
         if error_body.contains("invalid_grant") {
-            return Err("invalid_grant: Token has been revoked. Please re-authenticate.".to_string());
+            return Err(
+                "invalid_grant: Token has been revoked. Please re-authenticate.".to_string(),
+            );
         }
 
         return Err(format!("Token refresh failed ({}): {}", status, error_body));
     }
 
-    let token_resp: TokenResponse = resp.json()
+    let token_resp: TokenResponse = resp
+        .json()
         .await
         .map_err(|e| format!("Failed to parse refresh response: {}", e))?;
 
-    eprintln!("[NextStop Auth] Token refreshed (expires in {}s)", token_resp.expires_in);
+    eprintln!(
+        "[NextStop Auth] Token refreshed (expires in {}s)",
+        token_resp.expires_in
+    );
     Ok(token_resp)
 }

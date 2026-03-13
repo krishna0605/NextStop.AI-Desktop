@@ -1,3 +1,4 @@
+pub mod manager;
 /// NextStop AI — Local AI Engine Module
 ///
 /// Implements the fully offline AI stack:
@@ -6,13 +7,11 @@
 /// - STT interface (for Whisper.cpp integration)
 /// - OCR interface (for Tesseract integration)
 /// - Speaker diarization
-
 pub mod ollama;
-pub mod manager;
 pub mod prompts;
 // Whisper has been removed in favor of OpenAI API
-pub mod ocr;
 pub mod diarization;
+pub mod ocr;
 
 use serde::{Deserialize, Serialize};
 

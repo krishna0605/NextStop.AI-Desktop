@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Result, params};
+use rusqlite::{params, Connection, Result};
 use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri::Manager;
@@ -9,30 +9,33 @@ pub struct Database {
 
 impl Database {
     pub fn new(app: &AppHandle) -> Result<Self> {
-        let app_dir = app.path().app_data_dir().expect("Failed to get app_data_dir");
+        let app_dir = app
+            .path()
+            .app_data_dir()
+            .expect("Failed to get app_data_dir");
         std::fs::create_dir_all(&app_dir).unwrap_or_default();
-        
+
         let db_path = app_dir.join("nextstop_ai.sqlite");
         let conn = Connection::open(db_path)?;
-        
+
         // Optimize for concurrent local access
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;"
+             PRAGMA foreign_keys = ON;",
         )?;
 
         let mut db = Self {
             conn: Mutex::new(conn),
         };
         db.init_schema()?;
-        
+
         Ok(db)
     }
 
     fn init_schema(&mut self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        
+
         // meetings table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS meetings (
@@ -156,7 +159,7 @@ impl Database {
         // FTS5 virtual table for full-text search across transcripts
         conn.execute_batch(
             "CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts 
-             USING fts5(content, meeting_id UNINDEXED, speaker_id UNINDEXED);"
+             USING fts5(content, meeting_id UNINDEXED, speaker_id UNINDEXED);",
         )?;
 
         // Phase 7: integration_exports table
@@ -168,6 +171,19 @@ impl Database {
                 external_id TEXT,
                 status TEXT NOT NULL,
                 payload TEXT,
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        // Phase 8: meeting_embeddings table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_embeddings (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                summary_text TEXT NOT NULL,
+                embedding TEXT NOT NULL,
                 created_at DATETIME NOT NULL,
                 FOREIGN KEY(meeting_id) REFERENCES meetings(id)
             )",
@@ -188,7 +204,15 @@ impl Database {
         Ok(())
     }
 
-    pub fn append_transcript_chunk(&self, id: String, meeting_id: String, start_time_ms: f64, end_time_ms: f64, speaker_id: String, content: String) -> Result<()> {
+    pub fn append_transcript_chunk(
+        &self,
+        id: String,
+        meeting_id: String,
+        start_time_ms: f64,
+        end_time_ms: f64,
+        speaker_id: String,
+        content: String,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO transcript_chunks (id, meeting_id, start_time_ms, end_time_ms, speaker_id, content)
@@ -201,7 +225,7 @@ impl Database {
     pub fn get_action_items(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT id, description, assignee, due_date, status FROM action_items WHERE meeting_id = ?1")?;
-        
+
         let mut items = Vec::new();
         let rows = stmt.query_map([&meeting_id], |row| {
             let id: String = row.get(0)?;
@@ -209,7 +233,7 @@ impl Database {
             let assignee: Option<String> = row.get(2)?;
             let due_date: Option<String> = row.get(3)?;
             let status: String = row.get(4)?;
-            
+
             Ok(serde_json::json!({
                 "id": id,
                 "description": desc,
@@ -248,7 +272,13 @@ impl Database {
 
     // ── Intelligence Engine Methods ──
 
-    pub fn insert_highlight(&self, id: String, meeting_id: String, content: String, source_chunk_ids: Option<String>) -> Result<()> {
+    pub fn insert_highlight(
+        &self,
+        id: String,
+        meeting_id: String,
+        content: String,
+        source_chunk_ids: Option<String>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
@@ -259,7 +289,13 @@ impl Database {
         Ok(())
     }
 
-    pub fn insert_summary(&self, id: String, meeting_id: String, chunk_index: i32, summary: String) -> Result<()> {
+    pub fn insert_summary(
+        &self,
+        id: String,
+        meeting_id: String,
+        chunk_index: i32,
+        summary: String,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
@@ -270,7 +306,15 @@ impl Database {
         Ok(())
     }
 
-    pub fn insert_action_item(&self, id: String, meeting_id: String, description: String, assignee: Option<String>, due_date: Option<String>, priority: Option<String>) -> Result<()> {
+    pub fn insert_action_item(
+        &self,
+        id: String,
+        meeting_id: String,
+        description: String,
+        assignee: Option<String>,
+        due_date: Option<String>,
+        priority: Option<String>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
@@ -400,7 +444,7 @@ impl Database {
                AND m.deleted_at IS NULL
              GROUP BY m.id
              ORDER BY m.start_time DESC
-             LIMIT 20"
+             LIMIT 20",
         )?;
         let mut items = Vec::new();
         let rows = stmt.query_map(params![search_pattern], |row| {
@@ -426,69 +470,83 @@ impl Database {
         let meeting: serde_json::Value = conn.query_row(
             "SELECT id, title, start_time, end_time, status, summary FROM meetings WHERE id = ?1",
             params![meeting_id],
-            |row| Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?,
-                "title": row.get::<_, String>(1)?,
-                "startTime": row.get::<_, String>(2)?,
-                "endTime": row.get::<_, Option<String>>(3)?,
-                "status": row.get::<_, String>(4)?,
-                "summary": row.get::<_, Option<String>>(5)?,
-            })),
+            |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "title": row.get::<_, String>(1)?,
+                    "startTime": row.get::<_, String>(2)?,
+                    "endTime": row.get::<_, Option<String>>(3)?,
+                    "status": row.get::<_, String>(4)?,
+                    "summary": row.get::<_, Option<String>>(5)?,
+                }))
+            },
         )?;
 
         // Transcript chunks with word-level timestamps
         let mut tc_stmt = conn.prepare(
             "SELECT id, start_time_ms, end_time_ms, speaker_id, content 
-             FROM transcript_chunks WHERE meeting_id = ?1 ORDER BY start_time_ms ASC"
+             FROM transcript_chunks WHERE meeting_id = ?1 ORDER BY start_time_ms ASC",
         )?;
-        let chunks: Vec<serde_json::Value> = tc_stmt.query_map(params![meeting_id], |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?,
-                "startTimeMs": row.get::<_, f64>(1)?,
-                "endTimeMs": row.get::<_, f64>(2)?,
-                "speakerId": row.get::<_, String>(3)?,
-                "content": row.get::<_, String>(4)?,
-            }))
-        })?.filter_map(|r| r.ok()).collect();
+        let chunks: Vec<serde_json::Value> = tc_stmt
+            .query_map(params![meeting_id], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "startTimeMs": row.get::<_, f64>(1)?,
+                    "endTimeMs": row.get::<_, f64>(2)?,
+                    "speakerId": row.get::<_, String>(3)?,
+                    "content": row.get::<_, String>(4)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
 
         // Action items
         let mut ai_stmt = conn.prepare(
             "SELECT id, description, assignee, due_date, status FROM action_items WHERE meeting_id = ?1 ORDER BY created_at ASC"
         )?;
-        let action_items: Vec<serde_json::Value> = ai_stmt.query_map(params![meeting_id], |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?,
-                "description": row.get::<_, String>(1)?,
-                "assignee": row.get::<_, Option<String>>(2)?,
-                "dueDate": row.get::<_, Option<String>>(3)?,
-                "status": row.get::<_, String>(4)?,
-            }))
-        })?.filter_map(|r| r.ok()).collect();
+        let action_items: Vec<serde_json::Value> = ai_stmt
+            .query_map(params![meeting_id], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "description": row.get::<_, String>(1)?,
+                    "assignee": row.get::<_, Option<String>>(2)?,
+                    "dueDate": row.get::<_, Option<String>>(3)?,
+                    "status": row.get::<_, String>(4)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
 
         // Highlights
         let mut hl_stmt = conn.prepare(
             "SELECT id, content, created_at FROM highlights WHERE meeting_id = ?1 ORDER BY created_at ASC"
         )?;
-        let highlights: Vec<serde_json::Value> = hl_stmt.query_map(params![meeting_id], |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?,
-                "content": row.get::<_, String>(1)?,
-                "createdAt": row.get::<_, String>(2)?,
-            }))
-        })?.filter_map(|r| r.ok()).collect();
+        let highlights: Vec<serde_json::Value> = hl_stmt
+            .query_map(params![meeting_id], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "content": row.get::<_, String>(1)?,
+                    "createdAt": row.get::<_, String>(2)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
 
         // Summaries
         let mut sum_stmt = conn.prepare(
             "SELECT id, chunk_index, summary, created_at FROM meeting_summaries WHERE meeting_id = ?1 ORDER BY chunk_index ASC"
         )?;
-        let summaries: Vec<serde_json::Value> = sum_stmt.query_map(params![meeting_id], |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?,
-                "chunkIndex": row.get::<_, i32>(1)?,
-                "summary": row.get::<_, String>(2)?,
-                "createdAt": row.get::<_, String>(3)?,
-            }))
-        })?.filter_map(|r| r.ok()).collect();
+        let summaries: Vec<serde_json::Value> = sum_stmt
+            .query_map(params![meeting_id], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "chunkIndex": row.get::<_, i32>(1)?,
+                    "summary": row.get::<_, String>(2)?,
+                    "createdAt": row.get::<_, String>(3)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
 
         Ok(serde_json::json!({
             "meeting": meeting,
@@ -529,7 +587,7 @@ impl Database {
             .unwrap_or_default()
             .join("com.nextstop.ai")
             .join("temp");
-        
+
         if let Ok(entries) = std::fs::read_dir(&app_data) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
@@ -551,8 +609,14 @@ impl Database {
         let highlights = detail["highlights"].as_array();
 
         let mut md = String::new();
-        md.push_str(&format!("# {}\n\n", meeting["title"].as_str().unwrap_or("Meeting")));
-        md.push_str(&format!("**Date:** {}\n\n", meeting["startTime"].as_str().unwrap_or("")));
+        md.push_str(&format!(
+            "# {}\n\n",
+            meeting["title"].as_str().unwrap_or("Meeting")
+        ));
+        md.push_str(&format!(
+            "**Date:** {}\n\n",
+            meeting["startTime"].as_str().unwrap_or("")
+        ));
 
         // Summary
         if let Some(sums) = summaries {
@@ -570,8 +634,16 @@ impl Database {
             if !items.is_empty() {
                 md.push_str("## Action Items\n\n");
                 for item in items {
-                    let status = if item["status"].as_str() == Some("done") { "x" } else { " " };
-                    md.push_str(&format!("- [{}] {}\n", status, item["description"].as_str().unwrap_or("")));
+                    let status = if item["status"].as_str() == Some("done") {
+                        "x"
+                    } else {
+                        " "
+                    };
+                    md.push_str(&format!(
+                        "- [{}] {}\n",
+                        status,
+                        item["description"].as_str().unwrap_or("")
+                    ));
                     if let Some(assignee) = item["assignee"].as_str() {
                         md.push_str(&format!("  - Assignee: {}\n", assignee));
                     }
@@ -598,7 +670,8 @@ impl Database {
             if !chks.is_empty() {
                 md.push_str("## Transcript\n\n");
                 for c in chks {
-                    md.push_str(&format!("**{}:** {}\n\n",
+                    md.push_str(&format!(
+                        "**{}:** {}\n\n",
                         c["speakerId"].as_str().unwrap_or("Unknown"),
                         c["content"].as_str().unwrap_or("")
                     ));
@@ -608,5 +681,49 @@ impl Database {
 
         Ok(md)
     }
-}
 
+    // ── Phase 8: Vector Memory Methods ──
+
+    pub fn save_meeting_embedding(
+        &self,
+        id: String,
+        meeting_id: String,
+        summary_text: String,
+        embedding: Vec<f32>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let embedding_json = serde_json::to_string(&embedding).unwrap_or_else(|_| "[]".to_string());
+
+        conn.execute(
+            "INSERT INTO meeting_embeddings (id, meeting_id, summary_text, embedding, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            (&id, &meeting_id, &summary_text, &embedding_json, &now),
+        )?;
+        Ok(())
+    }
+
+    pub fn get_all_embeddings(&self) -> Result<Vec<(String, String, Vec<f32>)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT meeting_id, summary_text, embedding FROM meeting_embeddings")?;
+
+        let mut results = Vec::new();
+        let rows = stmt.query_map([], |row| {
+            let meeting_id: String = row.get(0)?;
+            let summary_text: String = row.get(1)?;
+            let embedding_json: String = row.get(2)?;
+            Ok((meeting_id, summary_text, embedding_json))
+        })?;
+
+        for row in rows {
+            let (m_id, txt, json) = row?;
+            if let Ok(vec) = serde_json::from_str::<Vec<f32>>(&json) {
+                results.push((m_id, txt, vec));
+            }
+        }
+
+        Ok(results)
+    }
+}

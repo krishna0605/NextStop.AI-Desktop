@@ -1,0 +1,592 @@
+use axum::{
+    extract::{Query, State},
+    response::Html,
+    routing::get,
+    Router,
+};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::db::Database;
+use crate::integrations::{calendar, notion};
+
+const GOOGLE_REDIRECT_URI: &str = "http://127.0.0.1:3456/google/callback";
+
+#[derive(Clone)]
+struct PendingOAuthFlow {
+    provider: &'static str,
+    code_verifier: Option<String>,
+}
+
+#[derive(Default)]
+pub struct OAuthFlowStore {
+    pending: Mutex<HashMap<String, PendingOAuthFlow>>,
+}
+
+impl OAuthFlowStore {
+    pub fn register_google_flow(&self) -> (String, String) {
+        let state = crate::auth::pkce::generate_state();
+        let pkce = crate::auth::pkce::generate();
+
+        self.pending.lock().unwrap().insert(
+            state.clone(),
+            PendingOAuthFlow {
+                provider: "google",
+                code_verifier: Some(pkce.code_verifier),
+            },
+        );
+
+        (state, pkce.code_challenge)
+    }
+
+    pub fn register_notion_flow(&self) -> String {
+        let state = crate::auth::pkce::generate_state();
+
+        self.pending.lock().unwrap().insert(
+            state.clone(),
+            PendingOAuthFlow {
+                provider: "notion",
+                code_verifier: None,
+            },
+        );
+
+        state
+    }
+
+    fn take_flow(&self, state: &str) -> Option<PendingOAuthFlow> {
+        self.pending.lock().unwrap().remove(state)
+    }
+}
+
+struct OAuthServerState {
+    app_handle: AppHandle,
+}
+
+#[derive(Deserialize)]
+struct CallbackQuery {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn success_html(provider: &str) -> String {
+    let provider_label = if provider == "google" {
+        "Google Calendar"
+    } else {
+        "Notion"
+    };
+    let deep_link = format!("nextstop://oauth/callback?provider={provider}&status=success");
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{provider_label} Connected</title>
+  <style>
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top, #1e293b 0%, #020617 60%);
+      color: #e2e8f0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }}
+    .card {{
+      width: min(480px, calc(100vw - 32px));
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 20px;
+      background: rgba(15, 23, 42, 0.9);
+      box-shadow: 0 24px 80px rgba(15, 23, 42, 0.45);
+      padding: 32px;
+      text-align: center;
+    }}
+    .pill {{
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border-radius: 999px;
+      padding: 8px 14px;
+      background: rgba(16, 185, 129, 0.12);
+      color: #6ee7b7;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }}
+    h1 {{
+      margin: 0 0 12px;
+      font-size: 28px;
+      color: #f8fafc;
+    }}
+    p {{
+      margin: 0;
+      color: #cbd5e1;
+      line-height: 1.6;
+    }}
+    .actions {{
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 24px;
+      flex-wrap: wrap;
+    }}
+    a, button {{
+      appearance: none;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }}
+    .primary {{
+      background: #f8fafc;
+      color: #0f172a;
+    }}
+    .secondary {{
+      background: rgba(148, 163, 184, 0.12);
+      color: #e2e8f0;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="pill">Connection completed</div>
+    <h1>{provider_label} is connected</h1>
+    <p>Windows may show an “Open NextStop AI?” prompt next. Accept it to jump straight back into the desktop app.</p>
+    <div class="actions">
+      <a class="primary" href="{deep_link}">Open NextStop AI</a>
+      <button class="secondary" onclick="window.close()">Close Tab</button>
+    </div>
+  </div>
+  <script>
+    setTimeout(function() {{
+      window.location.href = "{deep_link}";
+    }}, 250);
+  </script>
+</body>
+</html>"#
+    )
+}
+
+fn error_html(provider: &str, message: &str) -> String {
+    let deep_link = format!("nextstop://oauth/callback?provider={provider}&status=error");
+    let escaped_message = message
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Authentication Failed</title>
+  <style>
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top, #3f0d12 0%, #14090a 60%);
+      color: #fee2e2;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }}
+    .card {{
+      width: min(480px, calc(100vw - 32px));
+      border: 1px solid rgba(248, 113, 113, 0.25);
+      border-radius: 20px;
+      background: rgba(24, 9, 10, 0.92);
+      box-shadow: 0 24px 80px rgba(20, 9, 10, 0.45);
+      padding: 32px;
+      text-align: center;
+    }}
+    h1 {{
+      margin: 0 0 12px;
+      font-size: 28px;
+      color: #fecaca;
+    }}
+    p {{
+      margin: 0;
+      color: #fecdd3;
+      line-height: 1.6;
+    }}
+    code {{
+      display: block;
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(248, 113, 113, 0.08);
+      color: #fecaca;
+      word-break: break-word;
+    }}
+    a {{
+      display: inline-block;
+      margin-top: 24px;
+      border-radius: 12px;
+      padding: 12px 18px;
+      background: rgba(248, 113, 113, 0.15);
+      color: #fff1f2;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Authentication failed</h1>
+    <p>NextStop AI could not finish the {provider} connection.</p>
+    <code>{escaped_message}</code>
+    <a href="{deep_link}">Return to NextStop AI</a>
+  </div>
+</body>
+</html>"#
+    )
+}
+
+fn notion_client_secret() -> Option<String> {
+    for key in ["NEXTSTOP_NOTION_CLIENT_SECRET", "NOTION_CLIENT_SECRET"] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.trim().is_empty() {
+                return Some(value);
+            }
+        }
+    }
+
+    for key in ["NEXTSTOP_NOTION_CLIENT_SECRET", "NOTION_CLIENT_SECRET"] {
+        if let Some(value) = load_from_dotenv_files(key) {
+            return Some(value);
+        }
+    }
+
+    None
+}
+
+pub fn google_client_secret() -> Option<String> {
+    for key in ["NEXTSTOP_GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.trim().is_empty() {
+                return Some(value);
+            }
+        }
+    }
+
+    for key in ["NEXTSTOP_GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"] {
+        if let Some(value) = load_from_dotenv_files(key) {
+            return Some(value);
+        }
+    }
+
+    None
+}
+
+pub fn notion_redirect_uri() -> Option<String> {
+    for key in ["NEXTSTOP_NOTION_REDIRECT_URI", "NOTION_REDIRECT_URI"] {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+
+    for key in ["NEXTSTOP_NOTION_REDIRECT_URI", "NOTION_REDIRECT_URI"] {
+        if let Some(value) = load_from_dotenv_files(key) {
+            return Some(value);
+        }
+    }
+
+    None
+}
+
+fn dotenv_candidate_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+
+    if let Ok(current_dir) = std::env::current_dir() {
+        paths.push(current_dir.join(".env"));
+        paths.push(current_dir.join(".env.local"));
+        paths.push(current_dir.join("src-tauri").join(".env"));
+        paths.push(current_dir.join("src-tauri").join(".env.local"));
+
+        // Also check parent directory (handles cargo running from src-tauri/)
+        if let Some(parent) = current_dir.parent() {
+            paths.push(parent.join(".env"));
+            paths.push(parent.join(".env.local"));
+        }
+    }
+
+    paths
+}
+
+fn load_from_dotenv_files(key: &str) -> Option<String> {
+    for path in dotenv_candidate_paths() {
+        let Ok(contents) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+
+        for raw_line in contents.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+
+            let Some((name, value)) = line.split_once('=') else {
+                continue;
+            };
+
+            if name.trim() != key {
+                continue;
+            }
+
+            let trimmed = value.trim().trim_matches('"').trim_matches('\'');
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+
+    None
+}
+
+async fn handle_notion_callback(
+    state: Arc<OAuthServerState>,
+    code: String,
+    flow_state: String,
+) -> Html<String> {
+    let oauth_state = state.app_handle.state::<OAuthFlowStore>();
+    let Some(flow) = oauth_state.take_flow(&flow_state) else {
+        return Html(error_html(
+            "notion",
+            "The authorization session expired or the state token was invalid.",
+        ));
+    };
+
+    if flow.provider != "notion" {
+        return Html(error_html(
+            "notion",
+            "The authorization response was returned to the wrong integration.",
+        ));
+    }
+
+    let Some(client_secret) = notion_client_secret() else {
+        let message = "Notion OAuth is not fully configured yet. Set NEXTSTOP_NOTION_CLIENT_SECRET in the app environment before retrying.";
+        let _ = state.app_handle.emit(
+            "integration_oauth_error",
+            serde_json::json!({ "provider": "notion", "message": message }),
+        );
+        return Html(error_html("notion", message));
+    };
+
+    let db = state.app_handle.state::<Database>();
+
+    match notion::exchange_notion_code(&code, notion_redirect_uri().as_deref(), &client_secret)
+        .await
+    {
+        Ok(token) => {
+            let _ = db.set_setting(
+                "notion_access_token".to_string(),
+                token.access_token.clone(),
+            );
+            if let Some(ws) = &token.workspace_name {
+                let _ = db.set_setting("notion_workspace_name".to_string(), ws.clone());
+            }
+
+            let _ = state.app_handle.emit("notion_connected", ());
+            Html(success_html("notion"))
+        }
+        Err(error) => {
+            let _ = state.app_handle.emit(
+                "integration_oauth_error",
+                serde_json::json!({ "provider": "notion", "message": error.clone() }),
+            );
+            Html(error_html("notion", &error))
+        }
+    }
+}
+
+async fn handle_google_callback(
+    state: Arc<OAuthServerState>,
+    code: String,
+    flow_state: String,
+) -> Html<String> {
+    let oauth_state = state.app_handle.state::<OAuthFlowStore>();
+    let Some(flow) = oauth_state.take_flow(&flow_state) else {
+        return Html(error_html(
+            "google",
+            "The authorization session expired or the state token was invalid.",
+        ));
+    };
+
+    if flow.provider != "google" {
+        return Html(error_html(
+            "google",
+            "The authorization response was returned to the wrong integration.",
+        ));
+    }
+
+    let Some(code_verifier) = flow.code_verifier else {
+        return Html(error_html(
+            "google",
+            "The PKCE verifier is missing for this Google sign-in attempt.",
+        ));
+    };
+
+    let db = state.app_handle.state::<Database>();
+
+    let secret = google_client_secret();
+    match calendar::exchange_google_code(&code, GOOGLE_REDIRECT_URI, &code_verifier, secret.as_deref()).await {
+        Ok(token) => {
+            let _ = db.set_setting(
+                "google_access_token".to_string(),
+                token.access_token.clone(),
+            );
+
+            if let Some(expires_in) = token.expires_in {
+                let expires_at = chrono::Utc::now() + chrono::Duration::seconds(expires_in as i64);
+                let _ = db.set_setting(
+                    "google_access_token_expires_at".to_string(),
+                    expires_at.to_rfc3339(),
+                );
+            }
+
+            if let Some(refresh_token) = &token.refresh_token {
+                let _ = crate::auth::store::save_secret("google_refresh_token", refresh_token);
+            }
+
+            let _ = state.app_handle.emit("google_connected", ());
+            Html(success_html("google"))
+        }
+        Err(error) => {
+            let _ = state.app_handle.emit(
+                "integration_oauth_error",
+                serde_json::json!({ "provider": "google", "message": error.clone() }),
+            );
+            Html(error_html("google", &error))
+        }
+    }
+}
+
+async fn notion_callback(
+    State(state): State<Arc<OAuthServerState>>,
+    Query(params): Query<CallbackQuery>,
+) -> Html<String> {
+    if let Some(error) = params.error {
+        return Html(error_html("notion", &error));
+    }
+
+    let Some(code) = params.code.filter(|value| !value.is_empty()) else {
+        return Html(error_html(
+            "notion",
+            "Missing authorization code in the callback.",
+        ));
+    };
+    let Some(flow_state) = params.state.filter(|value| !value.is_empty()) else {
+        return Html(error_html("notion", "Missing state value in the callback."));
+    };
+
+    handle_notion_callback(state, code, flow_state).await
+}
+
+async fn google_callback(
+    State(state): State<Arc<OAuthServerState>>,
+    Query(params): Query<CallbackQuery>,
+) -> Html<String> {
+    if let Some(error) = params.error {
+        return Html(error_html("google", &error));
+    }
+
+    let Some(code) = params.code.filter(|value| !value.is_empty()) else {
+        return Html(error_html(
+            "google",
+            "Missing authorization code in the callback.",
+        ));
+    };
+    let Some(flow_state) = params.state.filter(|value| !value.is_empty()) else {
+        return Html(error_html("google", "Missing state value in the callback."));
+    };
+
+    handle_google_callback(state, code, flow_state).await
+}
+
+async fn root_callback(
+    State(state): State<Arc<OAuthServerState>>,
+    Query(params): Query<CallbackQuery>,
+) -> Html<String> {
+    if let Some(error) = params.error {
+        return Html(error_html("integration", &error));
+    }
+
+    let Some(code) = params.code.filter(|value| !value.is_empty()) else {
+        return Html(error_html(
+            "integration",
+            "Missing authorization code in the callback.",
+        ));
+    };
+    let Some(flow_state) = params.state.filter(|value| !value.is_empty()) else {
+        return Html(error_html(
+            "integration",
+            "Missing state value in the callback.",
+        ));
+    };
+
+    let provider = {
+        let oauth_state = state.app_handle.state::<OAuthFlowStore>();
+        let provider = oauth_state
+            .pending
+            .lock()
+            .unwrap()
+            .get(&flow_state)
+            .map(|flow| flow.provider);
+        provider
+    };
+
+    match provider {
+        Some("notion") => handle_notion_callback(state, code, flow_state).await,
+        Some("google") => handle_google_callback(state, code, flow_state).await,
+        _ => Html(error_html(
+            "integration",
+            "This authorization session was not recognized by the app.",
+        )),
+    }
+}
+
+static SERVER_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub async fn ensure_server_running(app_handle: AppHandle) {
+    if SERVER_RUNNING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+
+    let state = Arc::new(OAuthServerState { app_handle });
+
+    let app = Router::new()
+        .route("/notion/callback", get(notion_callback))
+        .route("/google/callback", get(google_callback))
+        .route("/", get(root_callback))
+        .with_state(state);
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], 3456));
+
+    tauri::async_runtime::spawn(async move {
+        eprintln!("[OAuth] Starting local loopback server on http://{}", addr);
+        if let Ok(listener) = tokio::net::TcpListener::bind(addr).await {
+            if let Err(error) = axum::serve(listener, app).await {
+                eprintln!("[OAuth] Server error: {}", error);
+            }
+        } else {
+            eprintln!("[OAuth] Failed to bind to port 3456. It might already be in use.");
+        }
+    });
+}

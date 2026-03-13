@@ -10,12 +10,9 @@
 use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW,
-    SetWindowDisplayAffinity,
-    GWL_EXSTYLE,
-    WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_TRANSPARENT,
-    WINDOW_DISPLAY_AFFINITY,
+    GetWindowLongPtrW, SetWindowDisplayAffinity, SetWindowLongPtrW, GWL_EXSTYLE,
+    WINDOW_DISPLAY_AFFINITY, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 
 /// WDA_EXCLUDEFROMCAPTURE = 0x00000011

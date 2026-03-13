@@ -2,7 +2,6 @@
 ///
 /// Compares two screenshots and determines if there's a meaningful
 /// change (> threshold). Skips processing if nothing changed.
-
 use image::RgbaImage;
 
 /// Compare two images and return the percentage of changed pixels

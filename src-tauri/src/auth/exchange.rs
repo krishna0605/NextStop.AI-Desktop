@@ -1,10 +1,9 @@
+use super::constants;
 /// NextStop AI — OAuth Token Exchange
 ///
 /// Exchanges the auth code for access + refresh tokens.
-
 use reqwest::Client;
 use serde::Deserialize;
-use super::constants;
 
 /// Token response from Google
 #[derive(Debug, Deserialize)]
@@ -19,10 +18,7 @@ pub struct TokenResponse {
 }
 
 /// Exchange authorization code for tokens
-pub async fn exchange_code(
-    code: &str,
-    code_verifier: &str,
-) -> Result<TokenResponse, String> {
+pub async fn exchange_code(code: &str, code_verifier: &str) -> Result<TokenResponse, String> {
     let client = Client::new();
 
     let params = [
@@ -46,10 +42,14 @@ pub async fn exchange_code(
         return Err(format!("Token exchange failed: {}", error_body));
     }
 
-    let token_resp: TokenResponse = resp.json()
+    let token_resp: TokenResponse = resp
+        .json()
         .await
         .map_err(|e| format!("Failed to parse token response: {}", e))?;
 
-    eprintln!("[NextStop Auth] Token exchange successful (expires in {}s)", token_resp.expires_in);
+    eprintln!(
+        "[NextStop Auth] Token exchange successful (expires in {}s)",
+        token_resp.expires_in
+    );
     Ok(token_resp)
 }

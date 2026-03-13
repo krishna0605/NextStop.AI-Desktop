@@ -5,8 +5,7 @@
 /// - Grayscale conversion
 /// - Contrast enhancement
 /// - Sharpening
-
-use image::{RgbaImage, GrayImage, Luma};
+use image::{GrayImage, Luma, RgbaImage};
 
 /// Convert RGBA image to grayscale
 pub fn to_grayscale(img: &RgbaImage) -> GrayImage {
@@ -24,8 +23,12 @@ pub fn enhance_contrast(img: &GrayImage, factor: f32) -> GrayImage {
 
     for pixel in img.pixels() {
         let v = pixel[0];
-        if v < min_val { min_val = v; }
-        if v > max_val { max_val = v; }
+        if v < min_val {
+            min_val = v;
+        }
+        if v > max_val {
+            max_val = v;
+        }
     }
 
     let range = (max_val - min_val) as f32;

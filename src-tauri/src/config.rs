@@ -2,7 +2,6 @@
 ///
 /// Persistent user preferences saved to AppData.
 /// Includes overlay position, opacity, default modes, etc.
-
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -85,7 +84,8 @@ impl AppConfig {
                 if let Ok(mut config) = serde_json::from_str::<AppConfig>(&content) {
                     // Backwards compatibility for existing config files
                     if config.deepgram_api_key.is_none() {
-                        config.deepgram_api_key = Some("3b952640e830d2baf91e7490539ae53ed3d00339".to_string());
+                        config.deepgram_api_key =
+                            Some("3b952640e830d2baf91e7490539ae53ed3d00339".to_string());
                     }
                     return config;
                 }
@@ -103,8 +103,7 @@ impl AppConfig {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize config: {}", e))?;
-        fs::write(&path, json)
-            .map_err(|e| format!("Failed to write config: {}", e))?;
+        fs::write(&path, json).map_err(|e| format!("Failed to write config: {}", e))?;
         Ok(())
     }
 
@@ -118,15 +117,49 @@ impl AppConfig {
             "height" => self.height = value.parse().map_err(|_| "Invalid height")?,
             "default_ai_mode" => self.default_ai_mode = value.to_string(),
             "default_interview_mode" => self.default_interview_mode = value.to_string(),
-            "auto_capture_interval_ms" => self.auto_capture_interval_ms = value.parse().map_err(|_| "Invalid interval")?,
+            "auto_capture_interval_ms" => {
+                self.auto_capture_interval_ms = value.parse().map_err(|_| "Invalid interval")?
+            }
             "preferred_model" => self.preferred_model = value.to_string(),
-            "fallback_enabled" => self.fallback_enabled = value.parse().map_err(|_| "Invalid bool")?,
+            "fallback_enabled" => {
+                self.fallback_enabled = value.parse().map_err(|_| "Invalid bool")?
+            }
             "user_name" => self.user_name = value.to_string(),
-            "resume_path" => self.resume_path = if value.is_empty() { None } else { Some(value.to_string()) },
-            "cover_letter_path" => self.cover_letter_path = if value.is_empty() { None } else { Some(value.to_string()) },
-            "job_description_text" => self.job_description_text = if value.is_empty() { None } else { Some(value.to_string()) },
-            "openai_api_key" => self.openai_api_key = if value.is_empty() { None } else { Some(value.to_string()) },
-            "deepgram_api_key" => self.deepgram_api_key = if value.is_empty() { None } else { Some(value.to_string()) },
+            "resume_path" => {
+                self.resume_path = if value.is_empty() {
+                    None
+                } else {
+                    Some(value.to_string())
+                }
+            }
+            "cover_letter_path" => {
+                self.cover_letter_path = if value.is_empty() {
+                    None
+                } else {
+                    Some(value.to_string())
+                }
+            }
+            "job_description_text" => {
+                self.job_description_text = if value.is_empty() {
+                    None
+                } else {
+                    Some(value.to_string())
+                }
+            }
+            "openai_api_key" => {
+                self.openai_api_key = if value.is_empty() {
+                    None
+                } else {
+                    Some(value.to_string())
+                }
+            }
+            "deepgram_api_key" => {
+                self.deepgram_api_key = if value.is_empty() {
+                    None
+                } else {
+                    Some(value.to_string())
+                }
+            }
             "project_paths_json" => {
                 self.project_paths = serde_json::from_str(value)
                     .map_err(|e| format!("Invalid JSON for project_paths: {}", e))?;

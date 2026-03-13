@@ -2,12 +2,14 @@
 ///
 /// Hot-switches between Local and OpenAI engines.
 /// Auto-fallback: OpenAI failure → Local mode.
-
-use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use tauri::Emitter;
 
-use super::AiMode;
 use super::context::UnifiedContext;
+use super::AiMode;
 use crate::local::prompts::{self, InterviewMode};
 
 /// Engine error types
@@ -84,25 +86,24 @@ impl EngineRouter {
         let mode = self.current_mode();
 
         match mode {
-            AiMode::Local => {
-                self.generate_local(app, context, request_id).await
-            }
-            AiMode::OpenAI => {
-                match self.generate_openai(app, context, request_id).await {
-                    Ok(response) => Ok(response),
-                    Err(e) => {
-                        if self.is_fallback_enabled() {
-                            eprintln!("[NextStop Router] OpenAI failed: {}, falling back to Local", e);
-                            self.set_mode(AiMode::Local);
-                            let _ = app.emit("mode_switched", "local");
-                            let _ = app.emit("fallback_triggered", &e);
-                            self.generate_local(app, context, request_id).await
-                        } else {
-                            Err(e)
-                        }
+            AiMode::Local => self.generate_local(app, context, request_id).await,
+            AiMode::OpenAI => match self.generate_openai(app, context, request_id).await {
+                Ok(response) => Ok(response),
+                Err(e) => {
+                    if self.is_fallback_enabled() {
+                        eprintln!(
+                            "[NextStop Router] OpenAI failed: {}, falling back to Local",
+                            e
+                        );
+                        self.set_mode(AiMode::Local);
+                        let _ = app.emit("mode_switched", "local");
+                        let _ = app.emit("fallback_triggered", &e);
+                        self.generate_local(app, context, request_id).await
+                    } else {
+                        Err(e)
                     }
                 }
-            }
+            },
         }
     }
 
@@ -116,7 +117,10 @@ impl EngineRouter {
         let model_config = crate::local::recommended_model(&context.interview_mode);
 
         let mode = parse_interview_mode(&context.interview_mode);
-        let has_screenshot = context.screenshot_png_bytes.as_ref().map_or(false, |b| !b.is_empty());
+        let has_screenshot = context
+            .screenshot_png_bytes
+            .as_ref()
+            .map_or(false, |b| !b.is_empty());
         let assembled = prompts::assemble_prompt(
             &mode,
             &context.transcript,
@@ -148,14 +152,16 @@ impl EngineRouter {
         let resp_clone = full_response.clone();
 
         let req_id = request_id.to_string();
-        client.generate_stream(&request, move |token| {
-            resp_clone.lock().unwrap().push_str(&token);
-            let payload = serde_json::json!({
-                "id": req_id,
-                "text": token
-            });
-            let _ = app_clone.emit("ai_token", payload);
-        }).await?;
+        client
+            .generate_stream(&request, move |token| {
+                resp_clone.lock().unwrap().push_str(&token);
+                let payload = serde_json::json!({
+                    "id": req_id,
+                    "text": token
+                });
+                let _ = app_clone.emit("ai_token", payload);
+            })
+            .await?;
 
         let result = full_response.lock().unwrap().clone();
         Ok(result)
@@ -169,7 +175,7 @@ impl EngineRouter {
         request_id: &str,
     ) -> Result<String, String> {
         let client = super::openai::OpenAIClient::new();
-        
+
         let config = crate::config::AppConfig::load();
         let api_key = match config.openai_api_key {
             Some(key) if !key.trim().is_empty() => key,
@@ -184,15 +190,16 @@ impl EngineRouter {
                     Review the context of the currently parsed Workspace. Provide the exact syntax, logic hints, and code snippets in the requested language.\n\n\
                     WORKSPACE CONTEXT:\n{}", context.screen_text
                 )
-            },
+            }
             "behavioral" => {
                 format!(
                     "You are a career coach. The interviewer is asking behavioral questions (e.g., STAR method). \
                     Frame your generated suggestions based strictly on the experiences listed in the user's provided resume.\n\n\
                     KNOWLEDGE BASE / RESUME DATA:\n{}", context.screen_text
                 )
-            },
-            _ => { // tech or conceptual
+            }
+            _ => {
+                // tech or conceptual
                 format!(
                     "You are an expert technical interviewer. Based on the user's provided resume and project context, answer theoretical questions regarding system design, architecture, and technology stacks precisely and concisely.\n\n\
                     KNOWLEDGE BASE DATA:\n{}", context.screen_text
@@ -203,9 +210,10 @@ impl EngineRouter {
         let mut system_prompt = system_prompt_base;
         if !context.project_file_snippets.is_empty() || !context.repo_map.is_empty() {
             system_prompt.push_str("\n\nIMPORTANT LOCAL PROJECT CONTEXT:\nUse the exact code logic, variable names, and patterns from these files to answer specific questions. DO NOT give generic textbook answers when the local code provides the exact implementation.\n\n");
-            
+
             if !context.repo_map.is_empty() {
-                system_prompt.push_str(&format!("--- REPOSITORY MAP ---\n{}\n\n", context.repo_map));
+                system_prompt
+                    .push_str(&format!("--- REPOSITORY MAP ---\n{}\n\n", context.repo_map));
             }
 
             if !context.project_file_snippets.is_empty() {
@@ -226,22 +234,24 @@ impl EngineRouter {
         let app_clone = app.clone();
 
         let req_id = request_id.to_string();
-        client.stream_completion(
-            &api_key,
-            "gpt-4o",
-            &system_prompt,
-            &dummy_history,
-            question_text,
-            image_b64.as_deref(),
-            move |token| {
-                resp_clone.lock().unwrap().push_str(&token);
-                let payload = serde_json::json!({
-                    "id": req_id,
-                    "text": token
-                });
-                let _ = app_clone.emit("ai_token", payload);
-            }
-        ).await?;
+        client
+            .stream_completion(
+                &api_key,
+                "gpt-4o",
+                &system_prompt,
+                &dummy_history,
+                question_text,
+                image_b64.as_deref(),
+                move |token| {
+                    resp_clone.lock().unwrap().push_str(&token);
+                    let payload = serde_json::json!({
+                        "id": req_id,
+                        "text": token
+                    });
+                    let _ = app_clone.emit("ai_token", payload);
+                },
+            )
+            .await?;
 
         let result = full_response.lock().unwrap().clone();
         Ok(result)

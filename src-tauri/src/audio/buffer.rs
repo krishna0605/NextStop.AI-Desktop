@@ -1,11 +1,10 @@
+use super::AudioSample;
 /// NextStop AI — Thread-safe Ring Buffer
 ///
 /// A 30-second sliding window ring buffer for audio samples.
 /// Uses a Mutex for thread-safe read/write from capture and consumer threads.
 /// Supports both `read_last()` (re-reads same data) and `read_new()` (advances cursor).
-
 use std::sync::Mutex;
-use super::AudioSample;
 
 /// Thread-safe ring buffer for audio samples
 pub struct RingBuffer {

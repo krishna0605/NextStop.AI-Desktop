@@ -1,12 +1,11 @@
+use serde::{Deserialize, Serialize};
 /// NextStop AI — Session Manager
 ///
 /// Records and saves interview sessions:
 /// - Transcript, Q&A pairs, screenshots
 /// - Export to JSON (machine-readable) and Markdown (human-readable)
-
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use serde::{Deserialize, Serialize};
 
 /// Session state
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -21,7 +20,7 @@ pub enum SessionState {
 pub struct QAPair {
     pub question: String,
     pub answer: String,
-    pub mode: String,        // "local" or "gemini"
+    pub mode: String, // "local" or "gemini"
     pub timestamp_ms: u64,
     pub duration_ms: u64,
 }
@@ -69,7 +68,10 @@ impl SessionManager {
 
     /// Start a new session
     pub fn start(&self, interview_mode: &str, ai_mode: &str) -> Result<String, String> {
-        let mut inner = self.inner.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| format!("Lock error: {}", e))?;
 
         let now = now_ms();
         let id = format!("session_{}", now);
@@ -93,7 +95,10 @@ impl SessionManager {
 
     /// Pause the current session
     pub fn pause(&self) -> Result<(), String> {
-        let mut inner = self.inner.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| format!("Lock error: {}", e))?;
         if let Some(session) = inner.current.as_mut() {
             session.state = SessionState::Paused;
             Ok(())
@@ -104,7 +109,10 @@ impl SessionManager {
 
     /// Resume the current session
     pub fn resume(&self) -> Result<(), String> {
-        let mut inner = self.inner.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| format!("Lock error: {}", e))?;
         if let Some(session) = inner.current.as_mut() {
             session.state = SessionState::Recording;
             Ok(())
@@ -116,7 +124,10 @@ impl SessionManager {
     /// Add a transcript line
     #[allow(dead_code)]
     pub fn add_transcript(&self, text: &str) -> Result<(), String> {
-        let mut inner = self.inner.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| format!("Lock error: {}", e))?;
         if let Some(session) = inner.current.as_mut() {
             session.transcript.push(text.to_string());
             Ok(())
@@ -126,8 +137,17 @@ impl SessionManager {
     }
 
     /// Add a Q&A pair
-    pub fn add_qa(&self, question: &str, answer: &str, mode: &str, duration_ms: u64) -> Result<(), String> {
-        let mut inner = self.inner.lock().map_err(|e| format!("Lock error: {}", e))?;
+    pub fn add_qa(
+        &self,
+        question: &str,
+        answer: &str,
+        mode: &str,
+        duration_ms: u64,
+    ) -> Result<(), String> {
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| format!("Lock error: {}", e))?;
         if let Some(session) = inner.current.as_mut() {
             session.qa_pairs.push(QAPair {
                 question: question.to_string(),
@@ -144,10 +164,12 @@ impl SessionManager {
 
     /// End and save the current session
     pub fn end(&self) -> Result<SessionRecord, String> {
-        let mut inner = self.inner.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| format!("Lock error: {}", e))?;
 
-        let mut session = inner.current.take()
-            .ok_or("No active session")?;
+        let mut session = inner.current.take().ok_or("No active session")?;
 
         session.ended_at = Some(now_ms());
         session.state = SessionState::Idle;
@@ -175,14 +197,18 @@ impl SessionManager {
 
     /// Get current session state
     pub fn get_state(&self) -> SessionState {
-        self.inner.lock().ok()
+        self.inner
+            .lock()
+            .ok()
             .and_then(|inner| inner.current.as_ref().map(|s| s.state))
             .unwrap_or(SessionState::Idle)
     }
 
     /// Get sessions directory path
     pub fn sessions_dir(&self) -> String {
-        self.inner.lock().ok()
+        self.inner
+            .lock()
+            .ok()
             .map(|inner| inner.sessions_dir.clone())
             .unwrap_or_default()
     }
@@ -193,11 +219,21 @@ fn export_markdown(session: &SessionRecord) -> String {
     let mut md = String::new();
 
     md.push_str(&format!("# Interview Session: {}\n\n", session.id));
-    md.push_str(&format!("- **Mode:** {} ({})\n", session.interview_mode, session.ai_mode));
-    md.push_str(&format!("- **Started:** {}\n", format_timestamp(session.started_at)));
+    md.push_str(&format!(
+        "- **Mode:** {} ({})\n",
+        session.interview_mode, session.ai_mode
+    ));
+    md.push_str(&format!(
+        "- **Started:** {}\n",
+        format_timestamp(session.started_at)
+    ));
     if let Some(ended) = session.ended_at {
         let duration = (ended - session.started_at) / 1000;
-        md.push_str(&format!("- **Duration:** {}m {}s\n", duration / 60, duration % 60));
+        md.push_str(&format!(
+            "- **Duration:** {}m {}s\n",
+            duration / 60,
+            duration % 60
+        ));
     }
     md.push_str(&format!("- **Q&A Pairs:** {}\n\n", session.qa_pairs.len()));
 
@@ -218,7 +254,11 @@ fn export_markdown(session: &SessionRecord) -> String {
         for (i, qa) in session.qa_pairs.iter().enumerate() {
             md.push_str(&format!("### Q{}: {}\n\n", i + 1, qa.question));
             md.push_str(&format!("{}\n\n", qa.answer));
-            md.push_str(&format!("*Mode: {} | Time: {:.1}s*\n\n", qa.mode, qa.duration_ms as f64 / 1000.0));
+            md.push_str(&format!(
+                "*Mode: {} | Time: {:.1}s*\n\n",
+                qa.mode,
+                qa.duration_ms as f64 / 1000.0
+            ));
         }
     }
 

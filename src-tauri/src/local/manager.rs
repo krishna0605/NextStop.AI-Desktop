@@ -3,7 +3,6 @@
 ///
 /// Auto-detects if Ollama is installed and running.
 /// Can start the Ollama server and pull models automatically.
-
 use std::process::Command;
 
 /// Ollama server status
@@ -26,7 +25,9 @@ pub fn is_installed() -> bool {
 /// Start Ollama server in the background
 pub fn start_server() -> Result<(), String> {
     if !is_installed() {
-        return Err("Ollama is not installed. Install via: winget install Ollama.Ollama".to_string());
+        return Err(
+            "Ollama is not installed. Install via: winget install Ollama.Ollama".to_string(),
+        );
     }
 
     eprintln!("[NextStop Local] Starting Ollama server...");
@@ -113,7 +114,10 @@ pub async fn ensure_ready(model_name: &str) -> Result<(), String> {
 
     // Check if model is available
     if !client.has_model(model_name).await {
-        eprintln!("[NextStop Local] Model {} not found, pulling...", model_name);
+        eprintln!(
+            "[NextStop Local] Model {} not found, pulling...",
+            model_name
+        );
         client.pull_model(model_name).await?;
     }
 
