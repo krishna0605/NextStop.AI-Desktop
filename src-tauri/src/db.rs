@@ -8,6 +8,9 @@ pub struct Database {
 }
 
 impl Database {
+    const REMOTE_FALLBACK_SPEAKER_KEY: &'static str = "dg:remote:fallback";
+    const LEGACY_REMOTE_FALLBACK_SPEAKER_KEY: &'static str = "Others";
+
     fn has_column(conn: &Connection, table_name: &str, column_name: &str) -> Result<bool> {
         let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table_name))?;
         let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
@@ -19,6 +22,16 @@ impl Database {
         }
 
         Ok(false)
+    }
+
+    fn normalize_speaker_key(speaker_id: &str) -> String {
+        if speaker_id == Self::LEGACY_REMOTE_FALLBACK_SPEAKER_KEY
+            || speaker_id == Self::REMOTE_FALLBACK_SPEAKER_KEY
+        {
+            Self::REMOTE_FALLBACK_SPEAKER_KEY.to_string()
+        } else {
+            speaker_id.to_string()
+        }
     }
 
     pub fn new(app: &AppHandle) -> Result<Self> {
@@ -235,6 +248,27 @@ impl Database {
             [],
         )?;
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS scheduled_meetings (
+                id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                calendar_id TEXT NOT NULL,
+                external_event_id TEXT NOT NULL,
+                external_event_url TEXT,
+                external_meet_url TEXT,
+                title TEXT NOT NULL,
+                description TEXT,
+                start_time DATETIME NOT NULL,
+                end_time DATETIME NOT NULL,
+                time_zone TEXT NOT NULL,
+                attendees_json TEXT,
+                status TEXT NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL
+            )",
+            [],
+        )?;
+
         Ok(())
     }
 
@@ -257,13 +291,18 @@ impl Database {
         speaker_id: String,
     ) -> Result<serde_json::Value> {
         let conn = self.conn.lock().unwrap();
+        let normalized_speaker_id = Self::normalize_speaker_key(&speaker_id);
 
-        if let Some(existing) = conn
-            .query_row(
+        let existing = if normalized_speaker_id == Self::REMOTE_FALLBACK_SPEAKER_KEY {
+            conn.query_row(
                 "SELECT id, participant_index, default_label, display_name, source_type, is_owner
                  FROM meeting_participants
-                 WHERE meeting_id = ?1 AND source_key = ?2",
-                params![meeting_id, speaker_id],
+                 WHERE meeting_id = ?1 AND source_key IN (?2, ?3)",
+                params![
+                    meeting_id,
+                    Self::REMOTE_FALLBACK_SPEAKER_KEY,
+                    Self::LEGACY_REMOTE_FALLBACK_SPEAKER_KEY
+                ],
                 |row| {
                     Ok(serde_json::json!({
                         "id": row.get::<_, String>(0)?,
@@ -276,7 +315,27 @@ impl Database {
                 },
             )
             .optional()?
-        {
+        } else {
+            conn.query_row(
+                "SELECT id, participant_index, default_label, display_name, source_type, is_owner
+                 FROM meeting_participants
+                 WHERE meeting_id = ?1 AND source_key = ?2",
+                params![meeting_id, normalized_speaker_id],
+                |row| {
+                    Ok(serde_json::json!({
+                        "id": row.get::<_, String>(0)?,
+                        "participantIndex": row.get::<_, i32>(1)?,
+                        "defaultLabel": row.get::<_, String>(2)?,
+                        "displayName": row.get::<_, Option<String>>(3)?,
+                        "sourceType": row.get::<_, String>(4)?,
+                        "isOwner": row.get::<_, i32>(5)? == 1,
+                    }))
+                },
+            )
+            .optional()?
+        };
+
+        if let Some(existing) = existing {
             return Ok(existing);
         }
 
@@ -289,12 +348,14 @@ impl Database {
         let participant_index = participant_count + 1;
         let participant_id = format!("participant_{}_{}", meeting_id, participant_index);
         let default_label = format!("Person {}", participant_index);
-        let (source_type, is_owner) = if speaker_id == "You" {
+        let (source_type, is_owner) = if normalized_speaker_id == "You" {
             ("owner_mic", 1)
-        } else if speaker_id.starts_with("dg:remote:") {
+        } else if normalized_speaker_id.starts_with("dg:remote:")
+            && normalized_speaker_id != Self::REMOTE_FALLBACK_SPEAKER_KEY
+        {
             ("remote_diarized", 0)
-        } else if speaker_id == "Others" {
-            ("remote_mixed", 0)
+        } else if normalized_speaker_id == Self::REMOTE_FALLBACK_SPEAKER_KEY {
+            ("remote_fallback", 0)
         } else {
             ("remote_unknown", 0)
         };
@@ -311,7 +372,7 @@ impl Database {
                 participant_index,
                 default_label,
                 source_type,
-                speaker_id,
+                normalized_speaker_id,
                 is_owner,
                 now
             ],
@@ -336,7 +397,11 @@ impl Database {
         speaker_id: String,
         content: String,
     ) -> Result<()> {
-        let participant = self.ensure_participant_for_speaker(meeting_id.clone(), speaker_id.clone())?;
+        let normalized_speaker_id = Self::normalize_speaker_key(&speaker_id);
+        let participant = self.ensure_participant_for_speaker(
+            meeting_id.clone(),
+            normalized_speaker_id.clone(),
+        )?;
         let participant_id = participant["id"].as_str().unwrap_or_default().to_string();
         let speaker_origin = participant["sourceType"]
             .as_str()
@@ -352,7 +417,7 @@ impl Database {
                 &meeting_id,
                 &start_time_ms,
                 &end_time_ms,
-                &speaker_id,
+                &normalized_speaker_id,
                 &content,
                 &participant_id,
                 &speaker_origin,
@@ -415,6 +480,117 @@ impl Database {
             |row| row.get::<_, String>(0),
         )
         .optional()
+    }
+
+    pub fn insert_scheduled_meeting(
+        &self,
+        id: String,
+        provider: String,
+        calendar_id: String,
+        external_event_id: String,
+        external_event_url: Option<String>,
+        external_meet_url: Option<String>,
+        title: String,
+        description: Option<String>,
+        start_time: String,
+        end_time: String,
+        time_zone: String,
+        attendees_json: Option<String>,
+        status: String,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT OR REPLACE INTO scheduled_meetings (
+                id, provider, calendar_id, external_event_id, external_event_url, external_meet_url,
+                title, description, start_time, end_time, time_zone, attendees_json, status, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+            params![
+                id,
+                provider,
+                calendar_id,
+                external_event_id,
+                external_event_url,
+                external_meet_url,
+                title,
+                description,
+                start_time,
+                end_time,
+                time_zone,
+                attendees_json,
+                status,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_scheduled_meetings(&self, provider: Option<String>) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut items = Vec::new();
+
+        if let Some(provider) = provider {
+            let mut stmt = conn.prepare(
+                "SELECT id, provider, calendar_id, external_event_id, external_event_url, external_meet_url,
+                        title, description, start_time, end_time, time_zone, attendees_json, status
+                 FROM scheduled_meetings
+                 WHERE provider = ?1
+                 ORDER BY start_time ASC"
+            )?;
+
+            let rows = stmt.query_map(params![provider], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "provider": row.get::<_, String>(1)?,
+                    "calendarId": row.get::<_, String>(2)?,
+                    "externalEventId": row.get::<_, String>(3)?,
+                    "externalEventUrl": row.get::<_, Option<String>>(4)?,
+                    "externalMeetUrl": row.get::<_, Option<String>>(5)?,
+                    "title": row.get::<_, String>(6)?,
+                    "description": row.get::<_, Option<String>>(7)?,
+                    "startTime": row.get::<_, String>(8)?,
+                    "endTime": row.get::<_, String>(9)?,
+                    "timeZone": row.get::<_, String>(10)?,
+                    "attendeesJson": row.get::<_, Option<String>>(11)?,
+                    "status": row.get::<_, String>(12)?,
+                }))
+            })?;
+
+            for row in rows {
+                items.push(row?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, provider, calendar_id, external_event_id, external_event_url, external_meet_url,
+                        title, description, start_time, end_time, time_zone, attendees_json, status
+                 FROM scheduled_meetings
+                 ORDER BY start_time ASC"
+            )?;
+
+            let rows = stmt.query_map([], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "provider": row.get::<_, String>(1)?,
+                    "calendarId": row.get::<_, String>(2)?,
+                    "externalEventId": row.get::<_, String>(3)?,
+                    "externalEventUrl": row.get::<_, Option<String>>(4)?,
+                    "externalMeetUrl": row.get::<_, Option<String>>(5)?,
+                    "title": row.get::<_, String>(6)?,
+                    "description": row.get::<_, Option<String>>(7)?,
+                    "startTime": row.get::<_, String>(8)?,
+                    "endTime": row.get::<_, String>(9)?,
+                    "timeZone": row.get::<_, String>(10)?,
+                    "attendeesJson": row.get::<_, Option<String>>(11)?,
+                    "status": row.get::<_, String>(12)?,
+                }))
+            })?;
+
+            for row in rows {
+                items.push(row?);
+            }
+        }
+
+        Ok(items)
     }
 
     pub fn get_action_items(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {

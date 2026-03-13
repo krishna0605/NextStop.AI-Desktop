@@ -540,6 +540,11 @@ pub fn disconnect_google(db: State<'_, Database>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    open::that(url).map_err(|e| format!("Failed to open URL: {}", e))
+}
+
+#[tauri::command]
 pub async fn list_notion_databases(
     db: State<'_, Database>,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -664,15 +669,159 @@ pub async fn create_calendar_event(
         &description,
         &start_datetime,
         &end_datetime,
+        "UTC",
         attendees,
+        false,
     )
     .await?;
 
     Ok(serde_json::json!({
         "success": result.success,
-        "externalId": result.external_id,
+        "externalId": result.event_id,
         "message": result.message,
     }))
+}
+
+#[tauri::command]
+pub async fn list_google_calendars(
+    db: State<'_, Database>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let token = get_google_access_token(&db).await?;
+    let calendars = crate::integrations::calendar::list_calendars(&token).await?;
+
+    Ok(calendars
+        .into_iter()
+        .map(|calendar| {
+            serde_json::json!({
+                "id": calendar.id,
+                "summary": calendar.summary,
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn set_google_calendar_id(
+    db: State<'_, Database>,
+    calendar_id: String,
+) -> Result<(), String> {
+    db.set_setting("google_calendar_id".to_string(), calendar_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_google_calendar_id(db: State<'_, Database>) -> Result<Option<String>, String> {
+    db.get_setting("google_calendar_id".to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_google_meet_event(
+    app: AppHandle,
+    db: State<'_, Database>,
+    calendar_id: String,
+    title: String,
+    description: String,
+    start_datetime: String,
+    end_datetime: String,
+    time_zone: String,
+    attendees: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    let token = get_google_access_token(&db).await?;
+    let selected_calendar_id = if calendar_id.trim().is_empty() {
+        "primary".to_string()
+    } else {
+        calendar_id.trim().to_string()
+    };
+    let title_for_response = title.clone();
+    let description_for_response = description.clone();
+    let start_for_response = start_datetime.clone();
+    let end_for_response = end_datetime.clone();
+    let time_zone_for_response = time_zone.clone();
+
+    db.set_setting(
+        "google_calendar_id".to_string(),
+        selected_calendar_id.clone(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let result = crate::integrations::calendar::create_event(
+        &token,
+        &selected_calendar_id,
+        &title,
+        &description,
+        &start_datetime,
+        &end_datetime,
+        &time_zone,
+        attendees.clone(),
+        true,
+    )
+    .await?;
+
+    let local_id = uuid::Uuid::new_v4().to_string();
+    let attendees_json = attendees
+        .and_then(|items| serde_json::to_string(&items).ok());
+    let attendees_json_for_response = attendees_json.clone();
+
+    db.insert_scheduled_meeting(
+        local_id.clone(),
+        "google_calendar".to_string(),
+        selected_calendar_id.clone(),
+        result.event_id.clone(),
+        result.html_link.clone(),
+        result.meet_link.clone(),
+        title,
+        if description.trim().is_empty() {
+            None
+        } else {
+            Some(description)
+        },
+        start_datetime,
+        end_datetime,
+        time_zone,
+        attendees_json,
+        result
+            .status
+            .clone()
+            .unwrap_or_else(|| "confirmed".to_string()),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let _ = app.emit(
+        "scheduled_meetings_changed",
+        serde_json::json!({
+            "provider": "google_calendar",
+            "scheduledMeetingId": local_id,
+            "externalEventId": result.event_id,
+        }),
+    );
+
+    Ok(serde_json::json!({
+        "id": local_id,
+        "provider": "google_calendar",
+        "calendarId": selected_calendar_id,
+        "externalEventId": result.event_id,
+        "externalEventUrl": result.html_link,
+        "externalMeetUrl": result.meet_link,
+        "title": title_for_response,
+        "description": if description_for_response.trim().is_empty() { None::<String> } else { Some(description_for_response) },
+        "startTime": start_for_response,
+        "endTime": end_for_response,
+        "timeZone": time_zone_for_response,
+        "attendeesJson": attendees_json_for_response,
+        "message": result.message,
+        "status": result.status.unwrap_or_else(|| "confirmed".to_string()),
+        "success": result.success,
+    }))
+}
+
+#[tauri::command]
+pub fn get_scheduled_meetings(
+    db: State<'_, Database>,
+    provider: Option<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    db.get_scheduled_meetings(provider)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

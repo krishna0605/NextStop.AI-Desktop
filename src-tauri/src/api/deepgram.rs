@@ -52,10 +52,29 @@ struct TranscriptSegment {
     end_time_ms: f64,
 }
 
+const REMOTE_FALLBACK_SPEAKER_KEY: &str = "dg:remote:fallback";
+
 fn remote_speaker_key(speaker: Option<i32>) -> String {
     match speaker {
         Some(id) => format!("dg:remote:{}", id),
-        None => "Others".to_string(),
+        None => REMOTE_FALLBACK_SPEAKER_KEY.to_string(),
+    }
+}
+
+fn safe_speaker_label(participant: Option<&serde_json::Value>, speaker_key: &str) -> String {
+    if let Some(participant) = participant {
+        if let Some(label) = participant["displayName"]
+            .as_str()
+            .or_else(|| participant["defaultLabel"].as_str())
+        {
+            return label.to_string();
+        }
+    }
+
+    if speaker_key == "You" {
+        "Person 1".to_string()
+    } else {
+        "Person".to_string()
     }
 }
 
@@ -92,7 +111,7 @@ fn dominant_remote_speaker(words: &[DeepgramWord]) -> String {
         .into_iter()
         .max_by_key(|(_, count)| *count)
         .map(|(speaker_key, _)| speaker_key)
-        .unwrap_or_else(|| "Others".to_string())
+        .unwrap_or_else(|| REMOTE_FALLBACK_SPEAKER_KEY.to_string())
 }
 
 fn build_segments(
@@ -333,18 +352,10 @@ impl DeepgramClient {
                                                                         value["id"].as_str()
                                                                     })
                                                                     .map(|value| value.to_string());
-                                                                let speaker_label = participant
-                                                                    .as_ref()
-                                                                    .and_then(|value| {
-                                                                        value["displayName"]
-                                                                            .as_str()
-                                                                            .or_else(|| {
-                                                                                value["defaultLabel"]
-                                                                                    .as_str()
-                                                                            })
-                                                                    })
-                                                                    .unwrap_or(&segment.speaker_key)
-                                                                    .to_string();
+                                                                let speaker_label = safe_speaker_label(
+                                                                    participant.as_ref(),
+                                                                    &segment.speaker_key,
+                                                                );
 
                                                                 let chunk_id =
                                                                     Uuid::new_v4().to_string();
@@ -373,7 +384,7 @@ impl DeepgramClient {
                                                                 if is_final {
                                                                     let speaker_key = payload["speaker_id"]
                                                                         .as_str()
-                                                                        .unwrap_or("Others")
+                                                                        .unwrap_or(REMOTE_FALLBACK_SPEAKER_KEY)
                                                                         .to_string();
                                                                     let transcript = payload["content"]
                                                                         .as_str()

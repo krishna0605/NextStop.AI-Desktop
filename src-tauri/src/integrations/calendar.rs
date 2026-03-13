@@ -22,6 +22,17 @@ pub struct CalendarInfo {
     pub summary: String,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CalendarEventResult {
+    pub success: bool,
+    pub event_id: String,
+    pub calendar_id: String,
+    pub html_link: Option<String>,
+    pub meet_link: Option<String>,
+    pub status: Option<String>,
+    pub message: String,
+}
+
 fn encode_component(value: &str) -> String {
     value
         .replace('%', "%25")
@@ -160,15 +171,18 @@ pub async fn create_event(
     description: &str,
     start_datetime: &str,
     end_datetime: &str,
+    time_zone: &str,
     attendees: Option<Vec<String>>,
-) -> Result<super::ExportResult, String> {
+    create_meet: bool,
+) -> Result<CalendarEventResult, String> {
     let client = Client::new();
+    let encoded_calendar_id = encode_component(calendar_id);
 
     let mut event = serde_json::json!({
         "summary": title,
         "description": description,
-        "start": { "dateTime": start_datetime, "timeZone": "UTC" },
-        "end": { "dateTime": end_datetime, "timeZone": "UTC" },
+        "start": { "dateTime": start_datetime, "timeZone": time_zone },
+        "end": { "dateTime": end_datetime, "timeZone": time_zone },
     });
 
     if let Some(emails) = attendees {
@@ -179,10 +193,27 @@ pub async fn create_event(
         event["attendees"] = serde_json::json!(attendee_list);
     }
 
+    if create_meet {
+        event["conferenceData"] = serde_json::json!({
+            "createRequest": {
+                "requestId": format!("nextstop-{}", uuid::Uuid::new_v4()),
+                "conferenceSolutionKey": {
+                    "type": "hangoutsMeet"
+                }
+            }
+        });
+    }
+
     let resp = client
         .post(&format!(
-            "{}/calendars/{}/events",
-            CALENDAR_API_BASE, calendar_id
+            "{}/calendars/{}/events{}",
+            CALENDAR_API_BASE,
+            encoded_calendar_id,
+            if create_meet {
+                "?conferenceDataVersion=1"
+            } else {
+                ""
+            }
         ))
         .header("Authorization", format!("Bearer {}", access_token))
         .json(&event)
@@ -202,10 +233,37 @@ pub async fn create_event(
 
     let event_id = body["id"].as_str().unwrap_or("").to_string();
     let html_link = body["htmlLink"].as_str().unwrap_or("").to_string();
+    let meet_link = body["hangoutLink"]
+        .as_str()
+        .map(|value| value.to_string())
+        .or_else(|| {
+            body["conferenceData"]["entryPoints"]
+                .as_array()
+                .and_then(|entry_points| {
+                    entry_points.iter().find_map(|entry| {
+                        if entry["entryPointType"].as_str() == Some("video") {
+                            entry["uri"].as_str().map(|value| value.to_string())
+                        } else {
+                            None
+                        }
+                    })
+                })
+        });
+    let status = body["status"].as_str().map(|value| value.to_string());
 
-    Ok(super::ExportResult {
+    Ok(CalendarEventResult {
         success: true,
-        external_id: Some(event_id),
-        message: format!("Calendar event created: {}", html_link),
+        event_id,
+        calendar_id: calendar_id.to_string(),
+        html_link: if html_link.is_empty() {
+            None
+        } else {
+            Some(html_link.clone())
+        },
+        meet_link: meet_link.clone(),
+        status,
+        message: meet_link
+            .map(|link| format!("Google Meet created: {}", link))
+            .unwrap_or_else(|| format!("Calendar event created: {}", html_link)),
     })
 }

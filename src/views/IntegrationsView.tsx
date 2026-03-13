@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Input } from '@/components/ui/input';
 import {
   Calendar,
   CheckCircle2,
@@ -20,6 +21,7 @@ import {
   LoaderCircle,
   PlugZap,
   Settings,
+  Video,
 } from 'lucide-react';
 
 interface NotionDB {
@@ -31,6 +33,27 @@ interface IntegrationStatus {
   provider: 'notion' | 'google_calendar';
   connected: boolean;
   workspaceName?: string | null;
+}
+
+interface GoogleCalendarInfo {
+  id: string;
+  summary: string;
+}
+
+interface ScheduledMeeting {
+  id: string;
+  provider: string;
+  calendarId: string;
+  externalEventId: string;
+  externalEventUrl?: string | null;
+  externalMeetUrl?: string | null;
+  title: string;
+  description?: string | null;
+  startTime: string;
+  endTime: string;
+  timeZone: string;
+  attendeesJson?: string | null;
+  status: string;
 }
 
 type ProviderKey = 'notion' | 'google';
@@ -66,6 +89,17 @@ export const IntegrationsView: React.FC = () => {
   const [followUpEmails, setFollowUpEmails] = useState(true);
   const [osNotifications, setOsNotifications] = useState(false);
   const [syncInterval, setSyncInterval] = useState('15');
+  const [googleCalendars, setGoogleCalendars] = useState<GoogleCalendarInfo[]>([]);
+  const [selectedGoogleCalendarId, setSelectedGoogleCalendarId] = useState('primary');
+  const [scheduledMeetings, setScheduledMeetings] = useState<ScheduledMeeting[]>([]);
+  const [isCreatingGoogleMeet, setIsCreatingGoogleMeet] = useState(false);
+  const [meetingTitle, setMeetingTitle] = useState('');
+  const [meetingDescription, setMeetingDescription] = useState('');
+  const [meetingDate, setMeetingDate] = useState('');
+  const [meetingStartTime, setMeetingStartTime] = useState('');
+  const [meetingEndTime, setMeetingEndTime] = useState('');
+  const [meetingAttendees, setMeetingAttendees] = useState('');
+  const [latestCreatedMeeting, setLatestCreatedMeeting] = useState<ScheduledMeeting | null>(null);
 
   const loadStatuses = async () => {
     const statuses = await invoke<IntegrationStatus[]>('get_integration_status');
@@ -89,6 +123,40 @@ export const IntegrationsView: React.FC = () => {
     }
   };
 
+  const loadGoogleSchedulingData = async () => {
+    try {
+      const [calendars, persistedCalendarId, meetings] = await Promise.all([
+        invoke<GoogleCalendarInfo[]>('list_google_calendars'),
+        invoke<string | null>('get_google_calendar_id'),
+        invoke<ScheduledMeeting[]>('get_scheduled_meetings', {
+          provider: 'google_calendar',
+        }),
+      ]);
+
+      setGoogleCalendars(calendars);
+      setScheduledMeetings(meetings);
+
+      const nextCalendarId =
+        persistedCalendarId && persistedCalendarId.trim()
+          ? persistedCalendarId
+          : calendars[0]?.id || 'primary';
+      setSelectedGoogleCalendarId(nextCalendarId);
+    } catch (error) {
+      console.error('[IntegrationsView] Failed to load Google scheduling data:', error);
+      setGoogleCalendars([]);
+      setScheduledMeetings([]);
+    }
+  };
+
+  const persistGoogleCalendarSelection = async (calendarId: string) => {
+    setSelectedGoogleCalendarId(calendarId);
+    try {
+      await invoke('set_google_calendar_id', { calendarId });
+    } catch (error) {
+      console.error('[IntegrationsView] Failed to save Google calendar selection:', error);
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
 
@@ -99,6 +167,10 @@ export const IntegrationsView: React.FC = () => {
           const connected = await invoke<boolean>('is_notion_connected');
           if (connected) {
             await loadNotionDatabases();
+          }
+          const googleIsConnected = await invoke<boolean>('is_google_connected');
+          if (googleIsConnected) {
+            await loadGoogleSchedulingData();
           }
         }
       } catch (_) {
@@ -118,6 +190,7 @@ export const IntegrationsView: React.FC = () => {
         await loadNotionDatabases();
         toast.success('Notion connected successfully');
       } else {
+        await loadGoogleSchedulingData();
         toast.success('Google Calendar connected successfully');
       }
     };
@@ -178,6 +251,14 @@ export const IntegrationsView: React.FC = () => {
       }),
     );
 
+    subscriptions.push(
+      listen<{ provider?: string }>('scheduled_meetings_changed', (event) => {
+        if (event.payload?.provider === 'google_calendar') {
+          void loadGoogleSchedulingData();
+        }
+      }),
+    );
+
     return () => {
       mounted = false;
       subscriptions.forEach(async (unsubscribe) => (await unsubscribe)());
@@ -225,10 +306,103 @@ export const IntegrationsView: React.FC = () => {
     try {
       await invoke('disconnect_google');
       setGoogleConnected(false);
+      setGoogleCalendars([]);
+      setScheduledMeetings([]);
+      setSelectedGoogleCalendarId('primary');
+      setLatestCreatedMeeting(null);
       toast.info('Google Calendar disconnected');
     } catch (error) {
       toast.error(`Failed: ${error}`);
     }
+  };
+
+  const createGoogleMeet = async () => {
+    if (!googleConnected) {
+      toast.error('Connect Google Calendar first.');
+      return;
+    }
+
+    if (!meetingTitle.trim() || !meetingDate || !meetingStartTime || !meetingEndTime) {
+      toast.error('Title, date, start time, and end time are required.');
+      return;
+    }
+
+    const start = new Date(`${meetingDate}T${meetingStartTime}:00`);
+    const end = new Date(`${meetingDate}T${meetingEndTime}:00`);
+
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      toast.error('Enter a valid meeting date and time.');
+      return;
+    }
+
+    if (end <= start) {
+      toast.error('End time must be after start time.');
+      return;
+    }
+
+    const attendees = meetingAttendees
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+    try {
+      setIsCreatingGoogleMeet(true);
+      const result = await invoke<ScheduledMeeting>('create_google_meet_event', {
+        calendarId: selectedGoogleCalendarId,
+        title: meetingTitle.trim(),
+        description: meetingDescription.trim(),
+        startDatetime: start.toISOString(),
+        endDatetime: end.toISOString(),
+        timeZone,
+        attendees: attendees.length > 0 ? attendees : null,
+      });
+
+      setLatestCreatedMeeting(result);
+      setMeetingTitle('');
+      setMeetingDescription('');
+      setMeetingAttendees('');
+      toast.success('Google Meet created and saved to your calendar');
+      await loadGoogleSchedulingData();
+    } catch (error) {
+      toast.error(`Failed to create Google Meet: ${error}`);
+    } finally {
+      setIsCreatingGoogleMeet(false);
+    }
+  };
+
+  const openExternalUrl = async (url?: string | null) => {
+    if (!url) {
+      return;
+    }
+
+    try {
+      await invoke('open_external_url', { url });
+    } catch (error) {
+      toast.error(`Failed to open link: ${error}`);
+    }
+  };
+
+  const formatMeetingWindow = (startTime: string, endTime: string) => {
+    const start = new Date(startTime);
+    const end = new Date(endTime);
+
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return 'Scheduled time unavailable';
+    }
+
+    return `${start.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })} | ${start.toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+    })} - ${end.toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+    })}`;
   };
 
   const notionBusy = pendingProvider === 'notion';
@@ -400,6 +574,210 @@ export const IntegrationsView: React.FC = () => {
                       <p className="mt-1 text-xs text-emerald-100/75">
                         This unlocks scheduled meeting creation, reminders, and follow-up automation from the desktop app.
                       </p>
+                    </div>
+
+                    <div className="space-y-3 rounded-xl border border-white/[0.06] bg-[#111111] p-4">
+                      <div>
+                        <p className="text-sm font-semibold text-white">Create Google Meet</p>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          Schedule a calendar event and generate a Google Meet link directly from NextStop AI.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-zinc-500">Target Calendar</Label>
+                        <Select
+                          value={selectedGoogleCalendarId}
+                          onValueChange={(value) => {
+                            if (value) {
+                              void persistGoogleCalendarSelection(value);
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-9 bg-[#090909] border-white/[0.06] text-sm text-zinc-300">
+                            <SelectValue placeholder="Select a calendar" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {googleCalendars.map((calendar) => (
+                              <SelectItem key={calendar.id} value={calendar.id}>
+                                {calendar.summary}
+                              </SelectItem>
+                            ))}
+                            {googleCalendars.length === 0 && (
+                              <SelectItem value="primary">Primary Calendar</SelectItem>
+                            )}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-zinc-500">Meeting Title</Label>
+                        <Input
+                          value={meetingTitle}
+                          onChange={(event) => setMeetingTitle(event.target.value)}
+                          placeholder="Product Sync - Monday"
+                          className="h-9 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-zinc-500">Description</Label>
+                        <Input
+                          value={meetingDescription}
+                          onChange={(event) => setMeetingDescription(event.target.value)}
+                          placeholder="Weekly product review and blockers"
+                          className="h-9 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs text-zinc-500">Date</Label>
+                          <Input
+                            type="date"
+                            value={meetingDate}
+                            onChange={(event) => setMeetingDate(event.target.value)}
+                            className="h-9 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs text-zinc-500">Start Time</Label>
+                          <Input
+                            type="time"
+                            value={meetingStartTime}
+                            onChange={(event) => setMeetingStartTime(event.target.value)}
+                            className="h-9 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs text-zinc-500">End Time</Label>
+                          <Input
+                            type="time"
+                            value={meetingEndTime}
+                            onChange={(event) => setMeetingEndTime(event.target.value)}
+                            className="h-9 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-zinc-500">Attendees</Label>
+                        <Input
+                          value={meetingAttendees}
+                          onChange={(event) => setMeetingAttendees(event.target.value)}
+                          placeholder="krishna@example.com, manager@example.com"
+                          className="h-9 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
+                        />
+                        <p className="text-[11px] text-zinc-600">
+                          Separate email addresses with commas.
+                        </p>
+                      </div>
+
+                      <Button
+                        onClick={createGoogleMeet}
+                        disabled={isCreatingGoogleMeet || googleBusy}
+                        className="w-full bg-white text-black hover:bg-zinc-200 font-semibold cursor-pointer gap-2 disabled:opacity-60"
+                      >
+                        {isCreatingGoogleMeet ? (
+                          <LoaderCircle className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Video className="w-4 h-4" />
+                        )}
+                        {isCreatingGoogleMeet ? 'Creating Google Meet...' : 'Create Google Meet'}
+                      </Button>
+                    </div>
+
+                    {latestCreatedMeeting && (
+                      <div className="rounded-xl border border-sky-500/20 bg-sky-500/10 px-4 py-4">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-sky-200">
+                          <Video className="w-4 h-4" />
+                          Google Meet created
+                        </div>
+                        <p className="mt-2 text-sm text-white">{latestCreatedMeeting.title}</p>
+                        <p className="mt-1 text-xs text-sky-100/80">
+                          {formatMeetingWindow(
+                            latestCreatedMeeting.startTime,
+                            latestCreatedMeeting.endTime,
+                          )}
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <Button
+                            variant="outline"
+                            onClick={() => void openExternalUrl(latestCreatedMeeting.externalEventUrl)}
+                            className="border-white/[0.06] text-zinc-200 hover:text-white hover:bg-white/[0.04] cursor-pointer gap-2"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open Calendar Event
+                          </Button>
+                          <Button
+                            variant="outline"
+                            onClick={() => void openExternalUrl(latestCreatedMeeting.externalMeetUrl)}
+                            className="border-white/[0.06] text-zinc-200 hover:text-white hover:bg-white/[0.04] cursor-pointer gap-2"
+                          >
+                            <Video className="w-3.5 h-3.5" />
+                            Join Meet
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-3 rounded-xl border border-white/[0.06] bg-[#111111] p-4">
+                      <div>
+                        <p className="text-sm font-semibold text-white">Scheduled Google Meetings</p>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          Meetings created from NextStop AI are stored locally and visible here.
+                        </p>
+                      </div>
+
+                      {scheduledMeetings.length > 0 ? (
+                        <div className="space-y-3">
+                          {scheduledMeetings.map((meeting) => (
+                            <div
+                              key={meeting.id}
+                              className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-sm font-semibold text-white">{meeting.title}</p>
+                                  <p className="mt-1 text-xs text-zinc-500">
+                                    {formatMeetingWindow(meeting.startTime, meeting.endTime)}
+                                  </p>
+                                </div>
+                                <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
+                                  {meeting.status || 'confirmed'}
+                                </Badge>
+                              </div>
+
+                              <div className="mt-3 flex flex-wrap gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => void openExternalUrl(meeting.externalMeetUrl)}
+                                  className="border-white/[0.06] text-zinc-200 hover:text-white hover:bg-white/[0.04] cursor-pointer gap-2"
+                                >
+                                  <Video className="w-3.5 h-3.5" />
+                                  Join Meet
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => void openExternalUrl(meeting.externalEventUrl)}
+                                  className="border-white/[0.06] text-zinc-200 hover:text-white hover:bg-white/[0.04] cursor-pointer gap-2"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  Open Event
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-zinc-500">
+                          No Google meetings have been created from the desktop app yet.
+                        </p>
+                      )}
                     </div>
 
                     <Button

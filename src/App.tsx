@@ -249,6 +249,11 @@ function App() {
     }
   };
 
+  const openGoogleMeetFlow = () => {
+    setCurrentView('integrations');
+    toast.info('Use the Google Calendar section to create a Meet and schedule it in your calendar.');
+  };
+
   const handleNavigate = (view: string) => {
     if (view === 'review' && reviewMeetingId) {
       setCurrentView('review');
@@ -517,9 +522,9 @@ function App() {
               )}
 
               <Button
+                onClick={openGoogleMeetFlow}
                 variant="outline"
-                disabled
-                className="h-9 cursor-not-allowed gap-2 rounded-lg border-white/10 text-sm text-zinc-500 disabled:opacity-60"
+                className="h-9 cursor-pointer gap-2 rounded-lg border-white/10 text-sm text-zinc-300 hover:bg-white/[0.06]"
               >
                 <Mic className="h-3.5 w-3.5" />
                 Start Google Meet
