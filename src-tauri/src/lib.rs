@@ -106,6 +106,7 @@ pub fn run() {
             commands::get_notion_oauth_url,
             commands::get_notion_databases,
             commands::set_notion_config,
+            commands::get_notion_config,
             commands::export_to_notion,
             commands::get_google_oauth_url,
             commands::create_calendar_event,

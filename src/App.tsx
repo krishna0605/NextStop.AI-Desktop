@@ -11,6 +11,8 @@ import { InsightsPanel } from './components/InsightsPanel';
 import { HomeView } from './views/HomeView';
 import { ReviewView } from './views/ReviewView';
 import { IntegrationsView } from './views/IntegrationsView';
+import { GoogleView } from './views/GoogleView';
+import { NotionView } from './views/NotionView';
 import { Toaster } from './components/ui/sonner';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card';
 import { Button } from './components/ui/button';
@@ -250,8 +252,8 @@ function App() {
   };
 
   const openGoogleMeetFlow = () => {
-    setCurrentView('integrations');
-    toast.info('Use the Google Calendar section to create a Meet and schedule it in your calendar.');
+    setCurrentView('google');
+    toast.info('Use the Google workspace to create a Meet and schedule it in your calendar.');
   };
 
   const handleNavigate = (view: string) => {
@@ -291,7 +293,20 @@ function App() {
     }
 
     if (currentView === 'integrations') {
-      return <IntegrationsView />;
+      return (
+        <IntegrationsView
+          onOpenGoogle={() => setCurrentView('google')}
+          onOpenNotion={() => setCurrentView('notion')}
+        />
+      );
+    }
+
+    if (currentView === 'google') {
+      return <GoogleView onNavigateToIntegrations={() => setCurrentView('integrations')} />;
+    }
+
+    if (currentView === 'notion') {
+      return <NotionView onNavigateToIntegrations={() => setCurrentView('integrations')} />;
     }
 
     if (currentView === 'settings') {

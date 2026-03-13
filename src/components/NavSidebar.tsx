@@ -1,6 +1,8 @@
 import React from 'react';
 import {
   Award,
+  Chrome,
+  FileText,
   Home,
   MonitorPlay,
   Puzzle,
@@ -18,6 +20,8 @@ const navItems = [
   { id: 'home', icon: Home, label: 'Home' },
   { id: 'meetings', icon: MonitorPlay, label: 'Recordings' },
   { id: 'integrations', icon: Puzzle, label: 'Integrations' },
+  { id: 'google', icon: Chrome, label: 'Google' },
+  { id: 'notion', icon: FileText, label: 'Notion' },
   { id: 'settings', icon: Settings, label: 'Settings' },
 ];
 

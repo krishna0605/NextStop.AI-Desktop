@@ -600,6 +600,21 @@ pub fn set_notion_config(
 }
 
 #[tauri::command]
+pub fn get_notion_config(db: State<'_, Database>) -> Result<serde_json::Value, String> {
+    let meeting_db_id = db
+        .get_setting("notion_meeting_db".to_string())
+        .map_err(|e| e.to_string())?;
+    let tasks_db_id = db
+        .get_setting("notion_tasks_db".to_string())
+        .map_err(|e| e.to_string())?;
+
+    Ok(serde_json::json!({
+        "meetingDbId": meeting_db_id,
+        "tasksDbId": tasks_db_id,
+    }))
+}
+
+#[tauri::command]
 pub async fn export_to_notion(
     db: State<'_, Database>,
     meeting_id: String,
