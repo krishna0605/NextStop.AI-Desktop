@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { CheckSquare, Pencil, X, User, Calendar } from 'lucide-react';
 
 interface ActionItem {
   id: string;
@@ -15,9 +22,14 @@ interface TaskGridProps {
   onItemsChange?: () => void;
 }
 
+const statusBadgeClass: Record<string, string> = {
+  done:     'text-emerald-400 border-emerald-500/20 bg-emerald-500/10',
+  rejected: 'text-red-400 border-red-500/20 bg-red-500/10',
+  pending:  'text-amber-400 border-amber-500/20 bg-amber-500/10',
+};
+
 export const TaskGrid: React.FC<TaskGridProps> = ({ actionItems, onItemHover, onItemsChange }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<Partial<ActionItem>>({});
 
   const handleStatusToggle = async (item: ActionItem) => {
     const newStatus = item.status === 'done' ? 'pending' : 'done';
@@ -29,160 +41,99 @@ export const TaskGrid: React.FC<TaskGridProps> = ({ actionItems, onItemHover, on
     }
   };
 
-  const startEditing = (item: ActionItem) => {
-    setEditingId(item.id);
-    setEditDraft({ ...item });
-  };
-
-  const cancelEdit = () => {
-    setEditingId(null);
-    setEditDraft({});
-  };
-
-  const getPriorityColor = (status: string) => {
-    switch (status) {
-      case 'done': return { bg: 'rgba(46, 160, 67, 0.15)', text: '#3fb950' };
-      case 'rejected': return { bg: 'rgba(248, 81, 73, 0.15)', text: '#f85149' };
-      default: return { bg: 'rgba(244, 162, 97, 0.15)', text: '#f4a261' };
-    }
-  };
-
   return (
-    <div
-      style={{
-        background: 'rgba(255, 255, 255, 0.03)',
-        borderRadius: '12px',
-        border: '1px solid rgba(255, 255, 255, 0.06)',
-        padding: '16px',
-        height: '100%',
-        overflowY: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '8px',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-        <span style={{ fontSize: '14px', fontWeight: 600, color: '#8ab4f8' }}>✅ Action Items</span>
-        <span
-          style={{
-            fontSize: '11px',
-            color: '#666',
-            background: 'rgba(255, 255, 255, 0.05)',
-            padding: '2px 8px',
-            borderRadius: '10px',
-          }}
-        >
-          {actionItems.length}
-        </span>
-      </div>
+    <TooltipProvider delay={200}>
+      <Card className="glass-card border-white/[0.06] bg-white/[0.03] flex flex-col overflow-hidden">
+        <CardHeader className="py-3 px-4 shrink-0 border-b border-white/5">
+          <CardTitle className="text-sm font-semibold text-amber-400 flex items-center gap-2">
+            <CheckSquare className="w-4 h-4" />
+            Action Items
+            <Badge variant="outline" className="ml-auto text-xs text-zinc-500 border-white/10">
+              {actionItems.filter(i => i.status === 'done').length}/{actionItems.length}
+            </Badge>
+          </CardTitle>
+        </CardHeader>
 
-      {actionItems.length === 0 ? (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#444', fontSize: '13px' }}>
-          No action items detected
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          {actionItems.map((item) => {
-            const colors = getPriorityColor(item.status);
-            const isDone = item.status === 'done';
+        <CardContent className="p-2 flex-1 overflow-hidden">
+          {actionItems.length === 0 ? (
+            <div className="flex items-center justify-center h-full text-zinc-600 text-sm">
+              No action items detected
+            </div>
+          ) : (
+            <ScrollArea className="h-full">
+              <div className="flex flex-col gap-1.5 pr-2 py-1">
+                {actionItems.map((item) => {
+                  const isDone = item.status === 'done';
 
-            return (
-              <div
-                key={item.id}
-                onMouseEnter={() => onItemHover?.(item.id)}
-                onMouseLeave={() => onItemHover?.(null)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '10px',
-                  padding: '10px 12px',
-                  borderRadius: '8px',
-                  background: 'rgba(0, 0, 0, 0.15)',
-                  border: `1px solid ${editingId === item.id ? 'rgba(138, 180, 248, 0.3)' : 'rgba(255, 255, 255, 0.04)'}`,
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                {/* Checkbox */}
-                <button
-                  onClick={() => handleStatusToggle(item)}
-                  style={{
-                    width: '20px',
-                    height: '20px',
-                    borderRadius: '4px',
-                    border: `2px solid ${isDone ? '#3fb950' : '#555'}`,
-                    background: isDone ? 'rgba(46, 160, 67, 0.2)' : 'transparent',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '12px',
-                    color: '#3fb950',
-                    flexShrink: 0,
-                    marginTop: '2px',
-                  }}
-                >
-                  {isDone ? '✓' : ''}
-                </button>
-
-                {/* Content */}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '13px',
-                      color: isDone ? '#666' : '#ddd',
-                      textDecoration: isDone ? 'line-through' : 'none',
-                      marginBottom: '4px',
-                      lineHeight: '1.4',
-                    }}
-                  >
-                    {item.description}
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    {item.assignee && (
-                      <span style={{ fontSize: '10px', color: '#8ab4f8', background: 'rgba(138, 180, 248, 0.1)', padding: '2px 6px', borderRadius: '4px' }}>
-                        👤 {item.assignee}
-                      </span>
-                    )}
-                    {item.dueDate && (
-                      <span style={{ fontSize: '10px', color: '#f4a261', background: 'rgba(244, 162, 97, 0.1)', padding: '2px 6px', borderRadius: '4px' }}>
-                        📅 {item.dueDate}
-                      </span>
-                    )}
-                    <span
-                      style={{
-                        fontSize: '10px',
-                        color: colors.text,
-                        background: colors.bg,
-                        padding: '2px 6px',
-                        borderRadius: '4px',
-                        fontWeight: 600,
-                      }}
+                  return (
+                    <div
+                      key={item.id}
+                      onMouseEnter={() => onItemHover?.(item.id)}
+                      onMouseLeave={() => onItemHover?.(null)}
+                      className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border transition-all ${
+                        editingId === item.id
+                          ? 'border-blue-500/30 bg-blue-500/5'
+                          : 'border-white/5 bg-black/15 hover:border-white/10'
+                      }`}
                     >
-                      {item.status}
-                    </span>
-                  </div>
-                </div>
+                      {/* Checkbox */}
+                      <Checkbox
+                        checked={isDone}
+                        onCheckedChange={() => handleStatusToggle(item)}
+                        className="mt-0.5 shrink-0 border-zinc-600 data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600 cursor-pointer"
+                      />
 
-                {/* Edit button */}
-                <button
-                  onClick={() => editingId === item.id ? cancelEdit() : startEditing(item)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#555',
-                    cursor: 'pointer',
-                    fontSize: '12px',
-                    padding: '4px',
-                    flexShrink: 0,
-                  }}
-                >
-                  {editingId === item.id ? '✕' : '✎'}
-                </button>
+                      {/* Content */}
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-sm leading-relaxed ${isDone ? 'line-through text-zinc-600' : 'text-zinc-300'}`}>
+                          {item.description}
+                        </p>
+                        <div className="flex gap-2 mt-1.5 flex-wrap items-center">
+                          {item.assignee && (
+                            <span className="text-xs text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded flex items-center gap-1">
+                              <User className="w-3 h-3" />
+                              {item.assignee}
+                            </span>
+                          )}
+                          {item.dueDate && (
+                            <span className="text-xs text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded flex items-center gap-1">
+                              <Calendar className="w-3 h-3" />
+                              {item.dueDate}
+                            </span>
+                          )}
+                          <Badge
+                            variant="outline"
+                            className={`text-xs font-semibold capitalize ${statusBadgeClass[item.status] || statusBadgeClass.pending}`}
+                          >
+                            {item.status}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      {/* Edit toggle */}
+                      <Tooltip>
+                        <TooltipTrigger>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 p-0 text-zinc-600 hover:text-zinc-300 shrink-0 cursor-pointer"
+                            onClick={() => setEditingId(editingId === item.id ? null : item.id)}
+                          >
+                            {editingId === item.id ? <X className="w-3 h-3" /> : <Pencil className="w-3 h-3" />}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{editingId === item.id ? 'Cancel edit' : 'Edit item'}</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+            </ScrollArea>
+          )}
+        </CardContent>
+      </Card>
+    </TooltipProvider>
   );
 };
+
+

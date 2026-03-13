@@ -3,9 +3,11 @@ use serde::{Deserialize, Serialize};
 use crate::db::Database;
 
 const NOTION_AUTH_URL: &str = "https://api.notion.com/v1/oauth/authorize";
-const NOTION_TOKEN_URL: &str = "https://api.notion.com/v1/oauth/token";
 const NOTION_API_BASE: &str = "https://api.notion.com/v1";
 const NOTION_API_VERSION: &str = "2022-06-28";
+
+// Supabase Edge Function URL for secure token exchange
+const SUPABASE_URL: &str = "https://eudvkatlqfxpcqmdrwju.supabase.co";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NotionTokenResponse {
@@ -13,7 +15,6 @@ pub struct NotionTokenResponse {
     pub workspace_name: Option<String>,
     pub workspace_id: Option<String>,
     pub bot_id: Option<String>,
-    pub owner: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -22,28 +23,27 @@ pub struct NotionDatabase {
     pub title: String,
 }
 
+/// The Notion Client ID — this is PUBLIC and safe to embed
+pub const NOTION_CLIENT_ID: &str = "321d872b-594c-81e1-b8f8-00370a9c72cc";
+
 /// Build the OAuth authorization URL for Notion
-pub fn build_notion_oauth_url(client_id: &str, redirect_uri: &str) -> String {
+pub fn build_notion_oauth_url(redirect_uri: &str) -> String {
     format!(
         "{}?client_id={}&response_type=code&owner=user&redirect_uri={}",
-        NOTION_AUTH_URL, client_id, redirect_uri
+        NOTION_AUTH_URL, NOTION_CLIENT_ID, redirect_uri
     )
 }
 
-/// Exchange an OAuth authorization code for an access token
+/// Exchange an OAuth authorization code via Supabase Edge Function proxy
 pub async fn exchange_notion_code(
-    client_id: &str,
-    client_secret: &str,
     code: &str,
     redirect_uri: &str,
 ) -> Result<NotionTokenResponse, String> {
     let client = Client::new();
     
     let resp = client
-        .post(NOTION_TOKEN_URL)
-        .basic_auth(client_id, Some(client_secret))
+        .post(&format!("{}/functions/v1/notion-oauth", SUPABASE_URL))
         .json(&serde_json::json!({
-            "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": redirect_uri,
         }))
@@ -107,7 +107,6 @@ pub async fn export_to_notion(
     
     let meeting = &detail["meeting"];
     let title = meeting["title"].as_str().unwrap_or("Meeting");
-    let date = meeting["startTime"].as_str().unwrap_or("");
     let summaries = detail["summaries"].as_array();
     let action_items = detail["actionItems"].as_array();
     
@@ -192,7 +191,6 @@ pub async fn export_to_notion(
     if let Some(items) = action_items {
         for item in items {
             let desc = item["description"].as_str().unwrap_or("Task");
-            let assignee = item["assignee"].as_str();
             let due = item["dueDate"].as_str();
 
             let mut properties = serde_json::json!({

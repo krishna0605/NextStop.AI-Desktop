@@ -1,118 +1,67 @@
 import React from 'react';
+import {
+  Award,
+  Home,
+  MonitorPlay,
+  Puzzle,
+  Settings,
+  SquareTerminal,
+} from 'lucide-react';
 
 interface NavSidebarProps {
   currentView: string;
   onNavigate: (view: string) => void;
-  isRecording: boolean;
+  isRecording?: boolean;
 }
 
 const navItems = [
-  { id: 'home', icon: '🏠', label: 'Home' },
-  { id: 'live', icon: '🎤', label: 'Live Meeting' },
-  { id: 'integrations', icon: '🔗', label: 'Integrations' },
-  { id: 'settings', icon: '⚙️', label: 'Settings' },
+  { id: 'home', icon: Home, label: 'Home' },
+  { id: 'meetings', icon: MonitorPlay, label: 'Recordings' },
+  { id: 'integrations', icon: Puzzle, label: 'Integrations' },
+  { id: 'settings', icon: Settings, label: 'Settings' },
 ];
 
-export const NavSidebar: React.FC<NavSidebarProps> = ({ currentView, onNavigate, isRecording }) => {
+export const NavSidebar: React.FC<NavSidebarProps> = ({ currentView, onNavigate }) => {
   return (
-    <nav
-      style={{
-        width: '64px',
-        background: 'linear-gradient(180deg, #0d1117 0%, #161b22 100%)',
-        borderRight: '1px solid rgba(255, 255, 255, 0.06)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        paddingTop: '16px',
-        gap: '4px',
-        flexShrink: 0,
-      }}
-    >
-      {/* Logo */}
-      <div
-        style={{
-          width: '36px',
-          height: '36px',
-          borderRadius: '10px',
-          background: 'linear-gradient(135deg, #8ab4f8, #bb86fc)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: '18px',
-          fontWeight: 700,
-          color: '#fff',
-          marginBottom: '20px',
-          cursor: 'pointer',
-        }}
+    <nav className="flex h-full w-[78px] shrink-0 flex-col items-center border-r border-white/[0.08] bg-black py-6">
+      <button
         onClick={() => onNavigate('home')}
-        title="Dory AI"
+        className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-white text-black transition-transform hover:scale-[1.02]"
+        aria-label="Open home"
       >
-        D
+        <SquareTerminal className="h-6 w-6" />
+      </button>
+
+      <div className="mt-14 flex flex-1 flex-col items-center gap-5">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = currentView === item.id;
+
+          return (
+            <button
+              key={item.id}
+              onClick={() => onNavigate(item.id)}
+              title={item.label}
+              className={`flex h-12 w-12 items-center justify-center rounded-[17px] transition-colors ${
+                isActive
+                  ? 'bg-white/[0.12] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
+                  : 'text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-300'
+              }`}
+            >
+              <Icon className="h-[18px] w-[18px]" />
+            </button>
+          );
+        })}
       </div>
 
-      {navItems.map((item) => {
-        const isActive = currentView === item.id || 
-          (item.id === 'live' && currentView === 'live') ||
-          (item.id === 'home' && currentView.startsWith('review'));
-        
-        return (
-          <button
-            key={item.id}
-            onClick={() => onNavigate(item.id)}
-            title={item.label}
-            style={{
-              width: '44px',
-              height: '44px',
-              borderRadius: '12px',
-              border: 'none',
-              background: isActive
-                ? 'rgba(138, 180, 248, 0.15)'
-                : 'transparent',
-              color: isActive ? '#8ab4f8' : '#666',
-              fontSize: '18px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transition: 'all 0.2s ease',
-              position: 'relative',
-            }}
-          >
-            {item.icon}
-            {/* Live indicator */}
-            {item.id === 'live' && isRecording && (
-              <span
-                style={{
-                  position: 'absolute',
-                  top: '6px',
-                  right: '6px',
-                  width: '8px',
-                  height: '8px',
-                  borderRadius: '50%',
-                  background: '#ff4444',
-                  animation: 'pulse 1.5s infinite',
-                }}
-              />
-            )}
-          </button>
-        );
-      })}
+      <div className="mt-6 flex flex-col items-center gap-5">
+        <button className="flex h-8 w-8 items-center justify-center rounded-full bg-[#facc15] text-black transition-colors hover:bg-[#fde047]">
+          <Award className="h-4 w-4" fill="currentColor" strokeWidth={1} />
+        </button>
 
-      {/* Spacer */}
-      <div style={{ flex: 1 }} />
-
-      {/* Status indicator */}
-      <div
-        style={{
-          marginBottom: '16px',
-          fontSize: '10px',
-          color: isRecording ? '#ff4444' : '#444',
-          fontWeight: 600,
-          textAlign: 'center',
-          letterSpacing: '0.5px',
-        }}
-      >
-        {isRecording ? 'LIVE' : 'IDLE'}
+        <button className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-white/[0.08] bg-[radial-gradient(circle_at_30%_30%,#fef3c7,transparent_25%),linear-gradient(135deg,#9ca3af,#e5e7eb)] text-[11px] font-semibold text-zinc-700">
+          A
+        </button>
       </div>
     </nav>
   );

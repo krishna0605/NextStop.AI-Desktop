@@ -14,8 +14,10 @@
       {
         "label": "main",
         "title": "NextStop AI",
-        "width": 800,
-        "height": 600,
+        "width": 1440,
+        "height": 920,
+        "minWidth": 1180,
+        "minHeight": 760,
         "resizable": true,
         "decorations": true,
         "transparent": false,

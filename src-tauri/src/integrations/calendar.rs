@@ -2,8 +2,13 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const CALENDAR_API_BASE: &str = "https://www.googleapis.com/calendar/v3";
+
+// Supabase Edge Function URL for secure token exchange
+const SUPABASE_URL: &str = "https://eudvkatlqfxpcqmdrwju.supabase.co";
+
+/// The Google Client ID — this is PUBLIC and safe to embed
+pub const GOOGLE_CLIENT_ID: &str = "278621367105-89g6icvhp7m2530oti6hltl0s44efknk.apps.googleusercontent.com";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GoogleTokenResponse {
@@ -20,32 +25,28 @@ pub struct CalendarInfo {
 }
 
 /// Build the OAuth authorization URL for Google
-pub fn build_google_oauth_url(client_id: &str, redirect_uri: &str) -> String {
+pub fn build_google_oauth_url(redirect_uri: &str) -> String {
     let scopes = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly";
     format!(
         "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent",
-        GOOGLE_AUTH_URL, client_id, redirect_uri, scopes
+        GOOGLE_AUTH_URL, GOOGLE_CLIENT_ID, redirect_uri, scopes
     )
 }
 
-/// Exchange authorization code for access token
+/// Exchange authorization code via Supabase Edge Function proxy
 pub async fn exchange_google_code(
-    client_id: &str,
-    client_secret: &str,
     code: &str,
     redirect_uri: &str,
 ) -> Result<GoogleTokenResponse, String> {
     let client = Client::new();
     
     let resp = client
-        .post(GOOGLE_TOKEN_URL)
-        .form(&[
-            ("client_id", client_id),
-            ("client_secret", client_secret),
-            ("code", code),
-            ("redirect_uri", redirect_uri),
-            ("grant_type", "authorization_code"),
-        ])
+        .post(&format!("{}/functions/v1/google-oauth", SUPABASE_URL))
+        .json(&serde_json::json!({
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        }))
         .send()
         .await
         .map_err(|e| format!("Google token exchange failed: {}", e))?;
@@ -60,22 +61,18 @@ pub async fn exchange_google_code(
         .map_err(|e| format!("Failed to parse Google token response: {}", e))
 }
 
-/// Refresh an expired access token
+/// Refresh an expired access token via Supabase Edge Function proxy
 pub async fn refresh_google_token(
-    client_id: &str,
-    client_secret: &str,
     refresh_token: &str,
 ) -> Result<GoogleTokenResponse, String> {
     let client = Client::new();
     
     let resp = client
-        .post(GOOGLE_TOKEN_URL)
-        .form(&[
-            ("client_id", client_id),
-            ("client_secret", client_secret),
-            ("refresh_token", refresh_token),
-            ("grant_type", "refresh_token"),
-        ])
+        .post(&format!("{}/functions/v1/google-oauth", SUPABASE_URL))
+        .json(&serde_json::json!({
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        }))
         .send()
         .await
         .map_err(|e| format!("Google token refresh failed: {}", e))?;

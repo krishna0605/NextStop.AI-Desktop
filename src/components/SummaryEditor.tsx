@@ -1,4 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
+import { PenLine, Check, Calendar } from 'lucide-react';
 
 interface SummaryEditorProps {
   meetingTitle: string;
@@ -44,115 +49,72 @@ export const SummaryEditor: React.FC<SummaryEditorProps> = ({
   const combinedSummary = summaries.map((s) => s.summary).join(' ') || 'No AI summary generated yet.';
 
   return (
-    <div
-      style={{
-        background: 'rgba(255, 255, 255, 0.03)',
-        borderRadius: '12px',
-        border: '1px solid rgba(255, 255, 255, 0.06)',
-        padding: '16px',
-        height: '100%',
-        overflowY: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px',
-      }}
-    >
-      {/* Header */}
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: '#8ab4f8' }}>📝 Meeting Summary</span>
-          <button
+    <Card className="bg-[#1C1C1C] border-white/[0.06] h-full flex flex-col">
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between">
+          <CardTitle className="text-sm font-semibold text-white flex items-center gap-2">
+            <PenLine className="w-4 h-4 text-zinc-400" /> Meeting Summary
+          </CardTitle>
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => setIsEditing(!isEditing)}
-            style={{
-              marginLeft: 'auto',
-              fontSize: '11px',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              border: '1px solid rgba(138, 180, 248, 0.3)',
-              background: isEditing ? 'rgba(138, 180, 248, 0.15)' : 'transparent',
-              color: '#8ab4f8',
-              cursor: 'pointer',
-            }}
+            className="h-7 px-3 text-xs text-zinc-400 hover:text-white border border-white/[0.06] rounded-md cursor-pointer gap-1.5"
           >
-            {isEditing ? '✓ Save' : '✎ Edit'}
-          </button>
+            {isEditing ? <><Check className="w-3 h-3" /> Save</> : <><PenLine className="w-3 h-3" /> Edit</>}
+          </Button>
         </div>
+      </CardHeader>
 
+      <CardContent className="flex-1 flex flex-col gap-3 overflow-auto">
         {/* Meeting info */}
-        <h2 style={{ margin: '0 0 4px 0', fontSize: '16px', fontWeight: 600, color: '#e0e0e0' }}>
-          {meetingTitle}
-        </h2>
-        <div style={{ fontSize: '12px', color: '#666' }}>
-          📅 {new Date(meetingDate).toLocaleString()}
+        <div>
+          <h2 className="text-base font-semibold text-zinc-200 mb-1">{meetingTitle}</h2>
+          <p className="text-xs text-zinc-600 flex items-center gap-1.5">
+            <Calendar className="w-3 h-3" />
+            {new Date(meetingDate).toLocaleString()}
+          </p>
         </div>
-      </div>
 
-      {/* Summary content */}
-      <div style={{ flex: 1 }}>
-        {isEditing ? (
-          <textarea
-            ref={textareaRef}
-            value={draft || combinedSummary}
-            onChange={(e) => handleDraftChange(e.target.value)}
-            style={{
-              width: '100%',
-              minHeight: '120px',
-              background: 'rgba(0, 0, 0, 0.2)',
-              border: '1px solid rgba(138, 180, 248, 0.2)',
-              borderRadius: '8px',
-              color: '#e0e0e0',
-              fontSize: '13px',
-              lineHeight: '1.6',
-              padding: '12px',
-              resize: 'vertical',
-              outline: 'none',
-              fontFamily: 'inherit',
-              boxSizing: 'border-box',
-            }}
-            placeholder="Edit the meeting summary..."
-          />
-        ) : (
-          <div
-            style={{
-              fontSize: '13px',
-              lineHeight: '1.6',
-              color: '#bbb',
-              padding: '12px',
-              background: 'rgba(0, 0, 0, 0.1)',
-              borderRadius: '8px',
-              minHeight: '80px',
-            }}
-          >
-            {draft || combinedSummary}
+        {/* Summary content */}
+        <div className="flex-1">
+          {isEditing ? (
+            <Textarea
+              ref={textareaRef}
+              value={draft || combinedSummary}
+              onChange={(e) => handleDraftChange(e.target.value)}
+              placeholder="Edit the meeting summary..."
+              className="min-h-[120px] bg-black/20 border-white/[0.06] text-zinc-300 text-sm leading-relaxed resize-y"
+            />
+          ) : (
+            <div className="text-sm leading-relaxed text-zinc-400 p-3 bg-black/10 rounded-lg min-h-[80px]">
+              {draft || combinedSummary}
+            </div>
+          )}
+        </div>
+
+        {/* AI-generated chunk summaries */}
+        {summaries.length > 1 && (
+          <div>
+            <p className="text-[11px] text-zinc-600 mb-2 font-semibold uppercase tracking-wider">
+              AI Chunk Summaries ({summaries.length}):
+            </p>
+            <div className="flex flex-col gap-1.5">
+              {summaries.map((s, i) => (
+                <div
+                  key={i}
+                  className="text-xs text-zinc-500 py-1.5 px-3 bg-black/10 rounded-md border-l-2 border-white/[0.06]"
+                >
+                  <Badge variant="outline" className="text-[10px] text-zinc-600 border-white/[0.06] mr-2 px-1.5 py-0">
+                    #{s.chunkIndex + 1}
+                  </Badge>
+                  {s.summary}
+                </div>
+              ))}
+            </div>
           </div>
         )}
-      </div>
-
-      {/* AI-generated chunk summaries */}
-      {summaries.length > 1 && (
-        <div>
-          <div style={{ fontSize: '11px', color: '#555', marginBottom: '6px', fontWeight: 600 }}>
-            AI Chunk Summaries ({summaries.length}):
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            {summaries.map((s, i) => (
-              <div
-                key={i}
-                style={{
-                  fontSize: '11px',
-                  color: '#777',
-                  padding: '6px 10px',
-                  background: 'rgba(0, 0, 0, 0.1)',
-                  borderRadius: '6px',
-                  borderLeft: '2px solid rgba(138, 180, 248, 0.3)',
-                }}
-              >
-                <span style={{ color: '#555', fontWeight: 600 }}>#{s.chunkIndex + 1}</span> {s.summary}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+      </CardContent>
+    </Card>
   );
 };

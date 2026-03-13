@@ -296,27 +296,21 @@ pub fn get_integration_status(
 
 #[tauri::command]
 pub fn save_integration_credentials(
-    db: State<'_, Database>,
-    provider: String,
-    client_id: String,
-    client_secret: String,
+    _db: State<'_, Database>,
+    _provider: String,
+    _client_id: String,
+    _client_secret: String,
 ) -> Result<(), String> {
-    db.set_setting(format!("{}_client_id", provider), client_id)
-        .map_err(|e| e.to_string())?;
-    db.set_setting(format!("{}_client_secret", provider), client_secret)
-        .map_err(|e| e.to_string())?;
+    // No longer needed — credentials are embedded in the app
+    // and secrets are stored in Supabase Edge Function env vars.
     Ok(())
 }
 
 #[tauri::command]
 pub fn get_notion_oauth_url(
-    db: State<'_, Database>,
 ) -> Result<String, String> {
-    let client_id = db.get_setting("notion_client_id".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Notion client ID not configured")?;
     let redirect_uri = "http://localhost:1420/oauth/notion/callback";
-    Ok(crate::integrations::notion::build_notion_oauth_url(&client_id, redirect_uri))
+    Ok(crate::integrations::notion::build_notion_oauth_url(redirect_uri))
 }
 
 #[tauri::command]
@@ -324,16 +318,10 @@ pub async fn notion_oauth_callback(
     db: State<'_, Database>,
     code: String,
 ) -> Result<serde_json::Value, String> {
-    let client_id = db.get_setting("notion_client_id".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Notion client ID not configured")?;
-    let client_secret = db.get_setting("notion_client_secret".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Notion client secret not configured")?;
     let redirect_uri = "http://localhost:1420/oauth/notion/callback";
 
     let token = crate::integrations::notion::exchange_notion_code(
-        &client_id, &client_secret, &code, redirect_uri
+        &code, redirect_uri
     ).await?;
 
     db.set_setting("notion_access_token".to_string(), token.access_token.clone())
@@ -406,13 +394,9 @@ pub async fn export_to_notion(
 
 #[tauri::command]
 pub fn get_google_oauth_url(
-    db: State<'_, Database>,
 ) -> Result<String, String> {
-    let client_id = db.get_setting("google_client_id".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Google client ID not configured")?;
     let redirect_uri = "http://localhost:1420/oauth/google/callback";
-    Ok(crate::integrations::calendar::build_google_oauth_url(&client_id, redirect_uri))
+    Ok(crate::integrations::calendar::build_google_oauth_url(redirect_uri))
 }
 
 #[tauri::command]
@@ -420,16 +404,10 @@ pub async fn google_oauth_callback(
     db: State<'_, Database>,
     code: String,
 ) -> Result<serde_json::Value, String> {
-    let client_id = db.get_setting("google_client_id".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Google client ID not configured")?;
-    let client_secret = db.get_setting("google_client_secret".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Google client secret not configured")?;
     let redirect_uri = "http://localhost:1420/oauth/google/callback";
 
     let token = crate::integrations::calendar::exchange_google_code(
-        &client_id, &client_secret, &code, redirect_uri
+        &code, redirect_uri
     ).await?;
 
     db.set_setting("google_access_token".to_string(), token.access_token.clone())

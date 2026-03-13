@@ -6,6 +6,10 @@ import { SyncTranscript } from '../components/SyncTranscript';
 import { SummaryEditor } from '../components/SummaryEditor';
 import { TaskGrid } from '../components/TaskGrid';
 import { ExportBar } from '../components/ExportBar';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
+import { ArrowLeft, Radio, CheckCircle2 } from 'lucide-react';
 
 interface ReviewViewProps {
   meetingId: string;
@@ -18,7 +22,6 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const [currentTime, setCurrentTime] = useState(0);
   const [highlightedChunkId, setHighlightedChunkId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
@@ -54,17 +57,22 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
     setCurrentTime(timeMs / 1000);
   };
 
-  const showToast = (message: string) => {
-    setToast(message);
-    setTimeout(() => setToast(null), 3000);
-  };
-
+  // ── Loading State ──
   if (isLoading) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#666' }}>
-        <div style={{ textAlign: 'center' }}>
-          <div style={{ fontSize: '32px', marginBottom: '12px', animation: 'pulse 1.5s infinite' }}>📊</div>
-          Loading meeting data...
+      <div className="h-full flex flex-col p-4 sm:p-6 gap-3 overflow-hidden">
+        {/* Top bar skeleton */}
+        <div className="flex items-center gap-3 shrink-0">
+          <Skeleton className="h-9 w-20 bg-white/5 rounded-lg" />
+          <Skeleton className="h-5 w-40 bg-white/5 rounded" />
+          <Skeleton className="h-6 w-16 bg-white/5 rounded-full ml-auto" />
+        </div>
+        {/* Grid skeleton */}
+        <div className="grid grid-cols-1 gap-3 flex-1 min-h-0 xl:grid-cols-2">
+          <Skeleton className="bg-white/5 rounded-xl" />
+          <Skeleton className="bg-white/5 rounded-xl" />
+          <Skeleton className="bg-white/5 rounded-xl" />
+          <Skeleton className="bg-white/5 rounded-xl" />
         </div>
       </div>
     );
@@ -72,61 +80,40 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
 
   if (!meetingData) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#666' }}>
+      <div className="flex items-center justify-center h-full text-zinc-600 text-sm">
         Meeting not found
       </div>
     );
   }
 
+  const isActive = meetingData.meeting.status === 'active';
+
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: '16px', gap: '12px', overflow: 'hidden' }}>
+    <div className="h-full flex flex-col p-4 sm:p-6 gap-3 overflow-hidden">
       {/* Top bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
-        <button
-          onClick={onBack}
-          style={{
-            background: 'rgba(255, 255, 255, 0.05)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: '8px',
-            padding: '6px 12px',
-            color: '#888',
-            cursor: 'pointer',
-            fontSize: '13px',
-          }}
-        >
-          ← Back
-        </button>
-        <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: '#e0e0e0', flex: 1 }}>
+      <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <Button variant="ghost" size="sm" onClick={onBack} className="text-zinc-400 hover:text-white gap-1.5 cursor-pointer">
+          <ArrowLeft className="w-4 h-4" />
+          Back
+        </Button>
+        <h2 className="text-base font-semibold text-zinc-200 flex-1 truncate">
           Meeting Review
         </h2>
-        <span
-          style={{
-            fontSize: '11px',
-            color: meetingData.meeting.status === 'active' ? '#ff4444' : '#3fb950',
-            background: meetingData.meeting.status === 'active'
-              ? 'rgba(255, 68, 68, 0.1)'
-              : 'rgba(46, 160, 67, 0.1)',
-            padding: '4px 10px',
-            borderRadius: '6px',
-            fontWeight: 600,
-          }}
-        >
-          {meetingData.meeting.status === 'active' ? '● LIVE' : '✓ Complete'}
-        </span>
+        {isActive ? (
+          <Badge className="bg-red-500/10 text-red-400 border-red-500/20 gap-1.5 rounded-full px-3 text-xs font-semibold animate-pulse">
+            <Radio className="w-3 h-3" />
+            LIVE
+          </Badge>
+        ) : (
+          <Badge className="bg-emerald-500/10 text-emerald-400 border-emerald-500/20 gap-1.5 rounded-full px-3 text-xs font-semibold">
+            <CheckCircle2 className="w-3 h-3" />
+            Complete
+          </Badge>
+        )}
       </div>
 
       {/* 4-quadrant grid */}
-      <div
-        style={{
-          flex: 1,
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gridTemplateRows: '1fr 1fr',
-          gap: '12px',
-          minHeight: 0,
-          overflow: 'hidden',
-        }}
-      >
+      <div className="grid grid-cols-1 gap-3 flex-1 min-h-0 overflow-y-auto xl:grid-cols-2 xl:overflow-hidden">
         {/* Top Left: Audio Player */}
         <AudioScrubber
           audioPath={audioPath}
@@ -160,31 +147,11 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
       </div>
 
       {/* Export Bar */}
-      <div style={{ flexShrink: 0 }}>
-        <ExportBar meetingId={meetingId} onExportSuccess={showToast} />
+      <div className="shrink-0">
+        <ExportBar meetingId={meetingId} hasNotion={false} hasGoogle={false} />
       </div>
-
-      {/* Toast notification */}
-      {toast && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            background: 'rgba(46, 160, 67, 0.9)',
-            color: '#fff',
-            padding: '12px 20px',
-            borderRadius: '10px',
-            fontSize: '13px',
-            fontWeight: 500,
-            boxShadow: '0 4px 20px rgba(0, 0, 0, 0.3)',
-            zIndex: 1000,
-            animation: 'slideUp 0.3s ease',
-          }}
-        >
-          {toast}
-        </div>
-      )}
     </div>
   );
 };
+
+

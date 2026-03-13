@@ -1,4 +1,8 @@
 import React, { useRef, useEffect, useState } from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Slider } from '@/components/ui/slider';
+import { Music, Play, Pause } from 'lucide-react';
 
 interface AudioScrubberProps {
   audioPath: string | null;
@@ -19,13 +23,12 @@ export const AudioScrubber: React.FC<AudioScrubberProps> = ({
   const [duration, setDuration] = useState(0);
   const [waveformData, setWaveformData] = useState<number[]>([]);
 
-  // Generate a fake waveform from audio metadata (real waveform would require decoding)
+  // Generate a fake waveform from audio metadata
   useEffect(() => {
     if (duration > 0) {
       const bars = 200;
       const data: number[] = [];
       for (let i = 0; i < bars; i++) {
-        // Pseudo-random but deterministic waveform
         data.push(0.15 + Math.abs(Math.sin(i * 0.3) * Math.cos(i * 0.17)) * 0.85);
       }
       setWaveformData(data);
@@ -60,14 +63,14 @@ export const AudioScrubber: React.FC<AudioScrubberProps> = ({
       const isPlayed = i / waveformData.length <= progress;
 
       ctx.fillStyle = isPlayed
-        ? 'rgba(138, 180, 248, 0.8)'
-        : 'rgba(255, 255, 255, 0.15)';
+        ? 'rgba(255, 255, 255, 0.6)'
+        : 'rgba(255, 255, 255, 0.1)';
       ctx.fillRect(x + 0.5, y, Math.max(barWidth - 1, 1), barH);
     });
 
     // Playhead line
     const playheadX = progress * width;
-    ctx.strokeStyle = '#8ab4f8';
+    ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(playheadX, 0);
@@ -106,116 +109,80 @@ export const AudioScrubber: React.FC<AudioScrubberProps> = ({
     return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
+  const sliderValue = duration > 0 ? [(currentTime / duration) * 100] : [0];
+
   return (
-    <div
-      style={{
-        background: 'rgba(255, 255, 255, 0.03)',
-        borderRadius: '12px',
-        border: '1px solid rgba(255, 255, 255, 0.06)',
-        padding: '16px',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <span style={{ fontSize: '14px', fontWeight: 600, color: '#8ab4f8' }}>🎵 Audio Player</span>
-      </div>
+    <Card className="bg-[#1C1C1C] border-white/[0.06] h-full flex flex-col">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-sm font-semibold text-white flex items-center gap-2">
+          <Music className="w-4 h-4 text-zinc-400" /> Audio Player
+        </CardTitle>
+      </CardHeader>
 
-      {audioPath ? (
-        <>
-          <audio
-            ref={audioRef}
-            src={audioPath}
-            onLoadedMetadata={() => {
-              const audio = audioRef.current;
-              if (audio) setDuration(audio.duration);
-            }}
-            onTimeUpdate={() => {
-              const audio = audioRef.current;
-              if (audio) onTimeUpdate(audio.currentTime);
-            }}
-            onEnded={() => {
-              setIsPlaying(false);
-              onPlayStateChange?.(false);
-            }}
-          />
-
-          {/* Waveform */}
-          <canvas
-            ref={canvasRef}
-            onClick={handleCanvasClick}
-            style={{
-              width: '100%',
-              height: '80px',
-              cursor: 'pointer',
-              borderRadius: '8px',
-              background: 'rgba(0, 0, 0, 0.2)',
-            }}
-          />
-
-          {/* Controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <button
-              onClick={togglePlay}
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '50%',
-                border: 'none',
-                background: 'linear-gradient(135deg, #8ab4f8, #bb86fc)',
-                color: '#fff',
-                fontSize: '14px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              {isPlaying ? '⏸' : '▶'}
-            </button>
-
-            <span style={{ fontSize: '12px', color: '#888', fontFamily: 'monospace' }}>
-              {formatTime(currentTime)} / {formatTime(duration)}
-            </span>
-
-            {/* Progress bar */}
-            <div
-              style={{
-                flex: 1,
-                height: '4px',
-                background: 'rgba(255, 255, 255, 0.08)',
-                borderRadius: '2px',
-                overflow: 'hidden',
-                cursor: 'pointer',
-              }}
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
+      <CardContent className="flex-1 flex flex-col gap-3">
+        {audioPath ? (
+          <>
+            <audio
+              ref={audioRef}
+              src={audioPath}
+              onLoadedMetadata={() => {
                 const audio = audioRef.current;
-                if (!audio || !duration) return;
-                const seekTime = ((e.clientX - rect.left) / rect.width) * duration;
-                audio.currentTime = seekTime;
-                onTimeUpdate(seekTime);
+                if (audio) setDuration(audio.duration);
               }}
-            >
-              <div
-                style={{
-                  width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%`,
-                  height: '100%',
-                  background: 'linear-gradient(90deg, #8ab4f8, #bb86fc)',
-                  borderRadius: '2px',
-                  transition: 'width 0.1s linear',
-                }}
-              />
+              onTimeUpdate={() => {
+                const audio = audioRef.current;
+                if (audio) onTimeUpdate(audio.currentTime);
+              }}
+              onEnded={() => {
+                setIsPlaying(false);
+                onPlayStateChange?.(false);
+              }}
+            />
+
+            {/* Waveform Canvas */}
+            <canvas
+              ref={canvasRef}
+              onClick={handleCanvasClick}
+              className="w-full h-20 cursor-pointer rounded-lg bg-black/30"
+            />
+
+            {/* Controls */}
+            <div className="flex items-center gap-3">
+              <Button
+                onClick={togglePlay}
+                size="icon"
+                className="w-9 h-9 rounded-full bg-white text-black hover:bg-zinc-200 cursor-pointer shrink-0"
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+              </Button>
+
+              <span className="text-xs text-zinc-500 font-mono shrink-0 w-20">
+                {formatTime(currentTime)} / {formatTime(duration)}
+              </span>
+
+              <div className="flex-1">
+                <Slider
+                  value={sliderValue}
+                  onValueChange={(val) => {
+                    if (Array.isArray(val) && audioRef.current && duration) {
+                      const seekTime = (val[0] / 100) * duration;
+                      audioRef.current.currentTime = seekTime;
+                      onTimeUpdate(seekTime);
+                    }
+                  }}
+                  max={100}
+                  step={0.1}
+                  className="cursor-pointer"
+                />
+              </div>
             </div>
+          </>
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-zinc-600">
+            <span className="text-sm">No audio recording available</span>
           </div>
-        </>
-      ) : (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#444' }}>
-          <span>No audio recording available</span>
-        </div>
-      )}
-    </div>
+        )}
+      </CardContent>
+    </Card>
   );
 };

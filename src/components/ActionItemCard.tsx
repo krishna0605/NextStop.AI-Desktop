@@ -1,4 +1,8 @@
 import React from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { User, Calendar } from 'lucide-react';
 
 interface ActionItemCardProps {
   id: string;
@@ -10,120 +14,51 @@ interface ActionItemCardProps {
   onStatusChange: (id: string, status: string) => void;
 }
 
-const priorityColors: Record<string, string> = {
-  High: '#ff4444',
-  Medium: '#ffaa33',
-  Low: '#44cc44',
+const priorityStyles: Record<string, string> = {
+  High:   'text-red-400 border-red-500/20 bg-red-500/10',
+  Medium: 'text-amber-400 border-amber-500/20 bg-amber-500/10',
+  Low:    'text-emerald-400 border-emerald-500/20 bg-emerald-500/10',
 };
 
 export const ActionItemCard: React.FC<ActionItemCardProps> = ({
-  id,
-  description,
-  assignee,
-  priority,
-  dueDate,
-  status,
-  onStatusChange,
+  id, description, assignee, priority, dueDate, status, onStatusChange,
 }) => {
   const isDone = status === 'done';
-  const priorityColor = priorityColors[priority || 'Medium'] || '#888';
 
   return (
-    <div
-      style={{
-        background: isDone ? 'rgba(68, 204, 68, 0.08)' : 'rgba(255, 255, 255, 0.04)',
-        border: `1px solid ${isDone ? 'rgba(68, 204, 68, 0.2)' : 'rgba(255, 255, 255, 0.08)'}`,
-        borderRadius: '8px',
-        padding: '12px',
-        marginBottom: '8px',
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: '10px',
-        transition: 'all 0.2s ease',
-        opacity: isDone ? 0.6 : 1,
-      }}
-    >
-      {/* Checkbox */}
-      <input
-        type="checkbox"
+    <div className={`glass-card p-3.5 mb-2 flex items-start gap-3 transition-all ${isDone ? 'opacity-50' : ''}`}>
+      <Checkbox
         checked={isDone}
-        onChange={() => onStatusChange(id, isDone ? 'pending' : 'done')}
-        style={{
-          marginTop: '3px',
-          width: '16px',
-          height: '16px',
-          accentColor: '#4CAF50',
-          cursor: 'pointer',
-          flexShrink: 0,
-        }}
+        onCheckedChange={() => onStatusChange(id, isDone ? 'pending' : 'done')}
+        className="mt-0.5 shrink-0 border-zinc-600 data-[state=checked]:bg-purple-600 data-[state=checked]:border-purple-600 cursor-pointer"
       />
-
-      <div style={{ flex: 1, minWidth: 0 }}>
-        {/* Description */}
-        <div
-          style={{
-            fontSize: '13px',
-            color: '#e0e0e0',
-            textDecoration: isDone ? 'line-through' : 'none',
-            lineHeight: '1.4',
-            wordBreak: 'break-word',
-          }}
-        >
+      <div className="flex-1 min-w-0">
+        <p className={`text-sm text-zinc-300 leading-relaxed break-words ${isDone ? 'line-through text-zinc-600' : ''}`}>
           {description}
-        </div>
-
-        {/* Meta row */}
-        <div
-          style={{
-            display: 'flex',
-            gap: '8px',
-            marginTop: '6px',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-          }}
-        >
-          {/* Priority badge */}
+        </p>
+        <div className="flex gap-2 mt-2 flex-wrap items-center">
           {priority && (
-            <span
-              style={{
-                fontSize: '10px',
-                fontWeight: 700,
-                color: priorityColor,
-                background: `${priorityColor}18`,
-                padding: '2px 6px',
-                borderRadius: '4px',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px',
-              }}
-            >
+            <Badge variant="outline" className={`text-xs font-semibold ${priorityStyles[priority] || 'text-zinc-500 border-white/5'}`}>
               {priority}
-            </span>
+            </Badge>
           )}
-
-          {/* Assignee */}
           {assignee && (
-            <span
-              style={{
-                fontSize: '11px',
-                color: '#8ab4f8',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '3px',
-              }}
-            >
-              👤 {assignee}
-            </span>
+            <TooltipProvider delay={200}>
+              <Tooltip>
+                <TooltipTrigger>
+                  <Badge variant="outline" className="text-xs text-purple-400 border-purple-500/20 bg-purple-500/10 gap-1 cursor-default">
+                    <User className="w-3 h-3" />
+                    {assignee}
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent>Assigned to {assignee}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           )}
-
-          {/* Due date */}
           {dueDate && (
-            <span
-              style={{
-                fontSize: '11px',
-                color: '#aaa',
-              }}
-            >
-              📅 {dueDate}
+            <span className="text-xs text-zinc-500 flex items-center gap-1">
+              <Calendar className="w-3 h-3" />
+              {dueDate}
             </span>
           )}
         </div>
@@ -131,3 +66,5 @@ export const ActionItemCard: React.FC<ActionItemCardProps> = ({
     </div>
   );
 };
+
+
