@@ -21,6 +21,7 @@ output.txt
 output.log
 error.txt
 error2.txt
+docs/
 
 # ===== Secrets / Environment =====
 .env

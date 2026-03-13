@@ -127,6 +127,48 @@ pub fn get_meeting_participants(
 }
 
 #[tauri::command]
+pub fn rename_meeting_participant(
+    app: AppHandle,
+    db: State<'_, Database>,
+    meeting_id: String,
+    participant_id: String,
+    display_name: String,
+) -> Result<(), String> {
+    let trimmed = display_name.trim().to_string();
+    let next_name = if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    };
+
+    let resolved_label = db
+        .rename_meeting_participant(
+            meeting_id.clone(),
+            participant_id.clone(),
+            next_name,
+        )
+        .map_err(|e| e.to_string())?;
+
+    let _ = app.emit(
+        "participants_changed",
+        serde_json::json!({
+            "meetingId": meeting_id.clone(),
+            "participantId": participant_id,
+            "label": resolved_label,
+        }),
+    );
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": "participants_updated",
+        }),
+    );
+
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_api_key(db: State<'_, Database>, provider: String, key: String) -> Result<(), String> {
     db.set_setting(format!("{}_api_key", provider), key)
         .map_err(|e| e.to_string())

@@ -42,7 +42,7 @@ function getUniqueSpeakerIds(speakerIds: string[]) {
 export function buildParticipantVisuals(speakerIds: string[]): ParticipantVisual[] {
   return getUniqueSpeakerIds(speakerIds).map((speakerId, index) => ({
     rawSpeakerId: speakerId,
-    label: `Person ${index + 1}`,
+    label: speakerId,
     index,
     gradient: PARTICIPANT_GRADIENTS[index % PARTICIPANT_GRADIENTS.length],
     badgeClassName: PARTICIPANT_BADGES[index % PARTICIPANT_BADGES.length],
@@ -59,5 +59,5 @@ export function buildParticipantVisualMap(speakerIds: string[]) {
 }
 
 export function getParticipantLabel(rawSpeakerId: string, speakerIds: string[]) {
-  return buildParticipantVisualMap(speakerIds)[rawSpeakerId]?.label ?? 'Person';
+  return buildParticipantVisualMap(speakerIds)[rawSpeakerId]?.label ?? rawSpeakerId;
 }

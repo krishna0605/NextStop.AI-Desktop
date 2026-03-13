@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { toast } from 'sonner';
 import { AudioScrubber } from '../components/AudioScrubber';
 import { SyncTranscript } from '../components/SyncTranscript';
 import { SummaryEditor } from '../components/SummaryEditor';
@@ -8,26 +10,79 @@ import { TaskGrid } from '../components/TaskGrid';
 import { ExportBar } from '../components/ExportBar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ArrowLeft, Radio, CheckCircle2 } from 'lucide-react';
+import { buildParticipantVisualMap } from '@/lib/participantLabels';
+import { ArrowLeft, Check, CheckCircle2, PencilLine, Radio, Users, X } from 'lucide-react';
 
 interface ReviewViewProps {
   meetingId: string;
   onBack: () => void;
 }
 
+interface MeetingParticipant {
+  id: string;
+  participantIndex: number;
+  defaultLabel: string;
+  displayName?: string | null;
+  label: string;
+  sourceType: string;
+  isOwner: boolean;
+}
+
+interface MeetingDetail {
+  meeting: {
+    id: string;
+    title: string;
+    startTime: string;
+    endTime?: string | null;
+    status: string;
+    summary?: string | null;
+  };
+  participants: MeetingParticipant[];
+  transcriptChunks: Array<{
+    id: string;
+    startTimeMs: number;
+    endTimeMs: number;
+    speakerId: string;
+    participantId?: string | null;
+    content: string;
+  }>;
+  actionItems: any[];
+  summaries: any[];
+}
+
 export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => {
-  const [meetingData, setMeetingData] = useState<any>(null);
+  const [meetingData, setMeetingData] = useState<MeetingDetail | null>(null);
   const [audioPath, setAudioPath] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [highlightedChunkId, setHighlightedChunkId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasNotion, setHasNotion] = useState(false);
   const [_hasGoogle, setHasGoogle] = useState(false);
+  const [editingParticipantId, setEditingParticipantId] = useState<string | null>(null);
+  const [participantDraft, setParticipantDraft] = useState('');
 
   useEffect(() => {
-    loadData();
-    loadIntegrationStatus();
+    void loadData();
+    void loadIntegrationStatus();
+  }, [meetingId]);
+
+  useEffect(() => {
+    let isActive = true;
+
+    const unlistenPromise = listen<{ meetingId?: string }>('participants_changed', (event) => {
+      if (!isActive || event.payload?.meetingId !== meetingId) {
+        return;
+      }
+
+      void loadData();
+    });
+
+    return () => {
+      isActive = false;
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
   }, [meetingId]);
 
   const loadIntegrationStatus = async () => {
@@ -46,7 +101,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
     try {
       setIsLoading(true);
       const [detail, path] = await Promise.all([
-        invoke<any>('get_meeting_detail', { meetingId }),
+        invoke<MeetingDetail>('get_meeting_detail', { meetingId }),
         invoke<string | null>('get_meeting_audio_path', { meetingId }),
       ]);
       setMeetingData(detail);
@@ -70,6 +125,32 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
 
   const handleSeek = (timeMs: number) => {
     setCurrentTime(timeMs / 1000);
+  };
+
+  const beginParticipantEdit = (participant: MeetingParticipant) => {
+    setEditingParticipantId(participant.id);
+    setParticipantDraft(participant.displayName ?? participant.defaultLabel);
+  };
+
+  const cancelParticipantEdit = () => {
+    setEditingParticipantId(null);
+    setParticipantDraft('');
+  };
+
+  const saveParticipantName = async (participantId: string) => {
+    try {
+      await invoke('rename_meeting_participant', {
+        meetingId,
+        participantId,
+        displayName: participantDraft,
+      });
+      await loadData();
+      setEditingParticipantId(null);
+      setParticipantDraft('');
+      toast.success('Participant name updated');
+    } catch (error) {
+      toast.error(`Failed to update participant: ${error}`);
+    }
   };
 
   // ── Loading State ──
@@ -102,6 +183,10 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   }
 
   const isActive = meetingData.meeting.status === 'active';
+  const participants = meetingData.participants || [];
+  const participantVisualMap = buildParticipantVisualMap(
+    participants.map((participant) => participant.id),
+  );
 
   return (
     <div className="h-full flex flex-col p-4 sm:p-6 gap-3 overflow-hidden">
@@ -125,6 +210,84 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
             Complete
           </Badge>
         )}
+      </div>
+
+      <div className="shrink-0 rounded-xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-zinc-200">
+          <Users className="h-4 w-4 text-zinc-500" />
+          Participants
+          <span className="text-xs font-normal text-zinc-500">
+            {participants.length} detected in this meeting
+          </span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-3">
+          {participants.length > 0 ? (
+            participants.map((participant) => {
+              const visual = participantVisualMap[participant.id];
+              const badgeClassName =
+                visual?.badgeClassName ?? 'border-zinc-700 bg-zinc-800 text-zinc-200';
+
+              if (editingParticipantId === participant.id) {
+                return (
+                  <div
+                    key={participant.id}
+                    className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2"
+                  >
+                    <Input
+                      value={participantDraft}
+                      onChange={(event) => setParticipantDraft(event.target.value)}
+                      placeholder={participant.defaultLabel}
+                      className="h-8 w-[180px] border-white/[0.08] bg-zinc-950 text-sm text-zinc-200"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() => saveParticipantName(participant.id)}
+                      className="h-8 gap-1 bg-white text-black hover:bg-zinc-200"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Save
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={cancelParticipantEdit}
+                      className="h-8 gap-1 text-zinc-400 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Cancel
+                    </Button>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={participant.id}
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2"
+                >
+                  <Badge className={`border ${badgeClassName}`}>
+                    {participant.label}
+                  </Badge>
+                  <span className="text-[11px] uppercase tracking-[0.18em] text-zinc-500">
+                    {participant.isOwner ? 'Owner Mic' : 'Remote'}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => beginParticipantEdit(participant)}
+                    className="h-8 gap-1 text-zinc-400 hover:text-white"
+                  >
+                    <PencilLine className="h-3.5 w-3.5" />
+                    Rename
+                  </Button>
+                </div>
+              );
+            })
+          ) : (
+            <p className="text-sm text-zinc-500">Participants will appear once transcript data is available.</p>
+          )}
+        </div>
       </div>
 
       {/* 4-quadrant grid */}

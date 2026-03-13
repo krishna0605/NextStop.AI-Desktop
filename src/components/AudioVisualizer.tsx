@@ -46,12 +46,12 @@ export function AudioVisualizer() {
       <h3 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#ccc' }}>Live Audio Visualizer</h3>
       
       <div style={{ marginBottom: '10px' }}>
-        <p style={{ margin: '0 0 5px 0', fontSize: '12px' }}>Microphone (You)</p>
+        <p style={{ margin: '0 0 5px 0', fontSize: '12px' }}>Owner Microphone</p>
         {renderBar(micLevel, '#4CAF50')}
       </div>
       
       <div>
-        <p style={{ margin: '0 0 5px 0', fontSize: '12px' }}>System Output (Others)</p>
+        <p style={{ margin: '0 0 5px 0', fontSize: '12px' }}>Remote Audio</p>
         {renderBar(loopbackLevel, '#2196F3')}
       </div>
     </div>

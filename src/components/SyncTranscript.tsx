@@ -3,24 +3,15 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { buildParticipantVisualMap } from '@/lib/participantLabels';
 import { FileText } from 'lucide-react';
-
-const SPEAKER_PALETTE: Record<string, { bg: string; text: string }> = {
-  'You':       { bg: 'bg-blue-500',    text: 'text-white' },
-  'Others':    { bg: 'bg-purple-500',  text: 'text-white' },
-  'Speaker 1': { bg: 'bg-orange-500',  text: 'text-white' },
-  'Speaker 2': { bg: 'bg-teal-500',    text: 'text-white' },
-  'Speaker 3': { bg: 'bg-rose-500',    text: 'text-white' },
-};
-
-const getSpeakerStyle = (speakerId: string) =>
-  SPEAKER_PALETTE[speakerId] || { bg: 'bg-zinc-500', text: 'text-white' };
 
 interface TranscriptChunk {
   id: string;
   startTimeMs: number;
   endTimeMs: number;
   speakerId: string;
+  participantId?: string | null;
   content: string;
 }
 
@@ -45,6 +36,9 @@ export const SyncTranscript: React.FC<SyncTranscriptProps> = ({
   highlightedChunkId,
 }) => {
   const activeRef = useRef<HTMLDivElement>(null);
+  const participantVisualMap = buildParticipantVisualMap(
+    chunks.map((chunk) => chunk.participantId || chunk.speakerId),
+  );
 
   useEffect(() => {
     if (activeRef.current) {
@@ -74,7 +68,9 @@ export const SyncTranscript: React.FC<SyncTranscriptProps> = ({
                 {chunks.map((chunk) => {
                   const isActive = currentTimeMs >= chunk.startTimeMs && currentTimeMs <= chunk.endTimeMs;
                   const isHighlighted = chunk.id === highlightedChunkId;
-                  const speakerStyle = getSpeakerStyle(chunk.speakerId);
+                  const participantKey = chunk.participantId || chunk.speakerId;
+                  const participant = participantVisualMap[participantKey];
+                  const gradient = participant?.gradient ?? 'from-zinc-500 to-zinc-400';
 
                   return (
                     <div
@@ -91,7 +87,9 @@ export const SyncTranscript: React.FC<SyncTranscriptProps> = ({
                     >
                       {/* Speaker Avatar */}
                       <Avatar className="w-6 h-6 shrink-0 mt-0.5">
-                        <AvatarFallback className={`${speakerStyle.bg} ${speakerStyle.text} text-[10px] font-bold`}>
+                        <AvatarFallback
+                          className={`bg-gradient-to-br ${gradient} text-[10px] font-bold text-white`}
+                        >
                           {chunk.speakerId.charAt(0).toUpperCase()}
                         </AvatarFallback>
                       </Avatar>

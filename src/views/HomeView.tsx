@@ -480,7 +480,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
                       <span className="h-1 w-1 rounded-full bg-zinc-700" />
                       <span>{formatDurationLabel(getMeetingDurationMs(meeting))}</span>
                       <span className="h-1 w-1 rounded-full bg-zinc-700" />
-                      <span>{meeting.speakerCount} speakers</span>
+                      <span>{meeting.speakerCount} participant{meeting.speakerCount === 1 ? '' : 's'}</span>
                     </p>
                   </div>
                 </div>

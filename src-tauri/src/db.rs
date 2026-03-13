@@ -392,6 +392,31 @@ impl Database {
         Ok(participants)
     }
 
+    pub fn rename_meeting_participant(
+        &self,
+        meeting_id: String,
+        participant_id: String,
+        display_name: Option<String>,
+    ) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE meeting_participants
+             SET display_name = ?1, updated_at = ?2
+             WHERE meeting_id = ?3 AND id = ?4",
+            params![display_name, now, meeting_id, participant_id],
+        )?;
+
+        conn.query_row(
+            "SELECT COALESCE(display_name, default_label)
+             FROM meeting_participants
+             WHERE meeting_id = ?1 AND id = ?2",
+            params![meeting_id, participant_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+    }
+
     pub fn get_action_items(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT id, description, assignee, due_date, status FROM action_items WHERE meeting_id = ?1")?;

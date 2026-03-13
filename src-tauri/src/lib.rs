@@ -76,6 +76,7 @@ pub fn run() {
             commands::append_transcript_chunk,
             commands::get_action_items,
             commands::get_meeting_participants,
+            commands::rename_meeting_participant,
             commands::set_api_key,
             commands::get_api_key,
             commands::set_audio_input_device,
