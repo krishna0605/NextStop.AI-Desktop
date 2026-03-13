@@ -54,6 +54,12 @@ interface LiveParticipant {
   label: string;
 }
 
+interface ParticipantRenamePayload {
+  meetingId: string;
+  participantId: string;
+  label?: string | null;
+}
+
 const PARTICIPANT_BADGES = [
   'border-blue-500/20 bg-blue-500/15 text-blue-200',
   'border-emerald-500/20 bg-emerald-500/15 text-emerald-200',
@@ -134,9 +140,33 @@ function App() {
       });
     });
 
+    const renameUnlistenPromise = listen<ParticipantRenamePayload>(
+      'participants_changed',
+      (event) => {
+        const payload = event.payload;
+        if (
+          !isActive ||
+          !payload ||
+          payload.meetingId !== meetingId ||
+          !payload.label
+        ) {
+          return;
+        }
+
+        setLiveParticipants((prev) =>
+          prev.map((participant) =>
+            participant.id === payload.participantId
+              ? { ...participant, label: payload.label ?? participant.label }
+              : participant,
+          ),
+        );
+      },
+    );
+
     return () => {
       isActive = false;
       void unlistenPromise.then((unlisten) => unlisten());
+      void renameUnlistenPromise.then((unlisten) => unlisten());
     };
   }, [meetingId]);
 

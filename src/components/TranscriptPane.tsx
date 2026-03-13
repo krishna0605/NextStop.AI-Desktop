@@ -14,6 +14,12 @@ export interface TranscriptChunk {
   is_final: boolean;
 }
 
+interface ParticipantRenamePayload {
+  meetingId: string;
+  participantId: string;
+  label?: string | null;
+}
+
 interface TranscriptPaneProps {
   meetingId?: string | null;
 }
@@ -33,6 +39,7 @@ export function TranscriptPane({ meetingId }: TranscriptPaneProps) {
     }
 
     let unlisten: () => void;
+    let unlistenParticipantRename: () => void;
 
     async function setupListener() {
       unlisten = await listen<TranscriptChunk>('live_transcript_update', (event) => {
@@ -66,12 +73,33 @@ export function TranscriptPane({ meetingId }: TranscriptPaneProps) {
           return [...prev, newChunk];
         });
       });
+
+      unlistenParticipantRename = await listen<ParticipantRenamePayload>(
+        'participants_changed',
+        (event) => {
+          const payload = event.payload;
+          if (!payload || payload.meetingId !== meetingId || !payload.label) {
+            return;
+          }
+
+          setChunks((prev) =>
+            prev.map((chunk) =>
+              chunk.participant_id === payload.participantId
+                ? { ...chunk, speaker_label: payload.label ?? chunk.speaker_label }
+                : chunk,
+            ),
+          );
+        },
+      );
     }
 
     setupListener();
     return () => {
       if (unlisten) {
         unlisten();
+      }
+      if (unlistenParticipantRename) {
+        unlistenParticipantRename();
       }
     };
   }, [meetingId]);

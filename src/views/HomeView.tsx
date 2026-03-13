@@ -66,6 +66,12 @@ interface HomeViewProps {
   onNavigateToReview: (meetingId: string) => void;
 }
 
+interface ParticipantRenamePayload {
+  meetingId: string;
+  participantId: string;
+  label?: string | null;
+}
+
 function formatMeetingDate(isoDate: string) {
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) {
@@ -241,6 +247,38 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
 
     return () => {
       cancelled = true;
+    };
+  }, [featuredMeeting?.id]);
+
+  useEffect(() => {
+    if (!featuredMeeting) {
+      return;
+    }
+
+    let isActive = true;
+
+    const unlistenPromise = listen<ParticipantRenamePayload>('participants_changed', (event) => {
+      const payload = event.payload;
+      if (!isActive || !payload || payload.meetingId !== featuredMeeting.id) {
+        return;
+      }
+
+      void invoke<MeetingDetail>('get_meeting_detail', {
+        meetingId: featuredMeeting.id,
+      })
+        .then((detail) => {
+          if (isActive) {
+            setFeaturedMeetingDetail(detail);
+          }
+        })
+        .catch((error) => {
+          console.error('[HomeView] Failed to refresh participant labels:', error);
+        });
+    });
+
+    return () => {
+      isActive = false;
+      void unlistenPromise.then((unlisten) => unlisten());
     };
   }, [featuredMeeting?.id]);
 
