@@ -3,7 +3,7 @@ use crate::db::Database;
 use crate::engine::intelligence::IntelligenceEngine;
 use cpal::traits::{DeviceTrait, HostTrait};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 // Legacy type stubs for backward-compatibility with engine::router and engine::transcriber
 pub struct AuthState;
@@ -71,8 +71,21 @@ async fn get_google_access_token(db: &Database) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn create_meeting(db: State<'_, Database>, id: String, title: String) -> Result<(), String> {
-    db.create_meeting(id, title).map_err(|e| e.to_string())
+pub fn create_meeting(
+    app: AppHandle,
+    db: State<'_, Database>,
+    id: String,
+    title: String,
+) -> Result<(), String> {
+    db.create_meeting(id.clone(), title).map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": id,
+            "reason": "created",
+        }),
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -242,12 +255,20 @@ pub fn get_meeting_insights(
 
 #[tauri::command]
 pub fn update_action_item(
+    app: AppHandle,
     db: State<'_, Database>,
     id: String,
     status: String,
 ) -> Result<(), String> {
     db.update_action_item_status(id, status)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "reason": "action_item_updated",
+        }),
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -303,6 +324,14 @@ pub fn update_meeting_summary_cmd(
         }
     }
 
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": "summary_updated",
+        }),
+    );
+
     Ok(())
 }
 
@@ -335,6 +364,14 @@ pub fn end_meeting(
             }
         }
     }
+
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": "completed",
+        }),
+    );
 
     Ok(())
 }

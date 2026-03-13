@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { buildParticipantVisualMap } from '@/lib/participantLabels';
 
 export interface TranscriptChunk {
   id: string;
@@ -10,19 +11,6 @@ export interface TranscriptChunk {
   content: string;
   is_final: boolean;
 }
-
-const SPEAKER_COLORS: Record<string, string> = {
-  'You': 'from-purple-500 to-pink-500',
-  'Others': 'from-amber-500 to-orange-500',
-  'Speaker 1': 'from-blue-500 to-cyan-500',
-  'Speaker 2': 'from-emerald-500 to-teal-500',
-  'Speaker 3': 'from-rose-500 to-red-500',
-};
-
-const getSpeakerGradient = (speakerId: string) =>
-  SPEAKER_COLORS[speakerId] || 'from-zinc-500 to-zinc-400';
-
-const isSelf = (speakerId: string) => speakerId === 'You';
 
 export function TranscriptPane() {
   const [chunks, setChunks] = useState<TranscriptChunk[]>([]);
@@ -53,7 +41,11 @@ export function TranscriptPane() {
     }
 
     setupListener();
-    return () => { if (unlisten) unlisten(); };
+    return () => {
+      if (unlisten) {
+        unlisten();
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -64,46 +56,47 @@ export function TranscriptPane() {
 
   if (chunks.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center h-full text-center gap-3">
-        <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center">
-          <span className="text-zinc-600 text-lg">🎤</span>
+      <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/5">
+          <span className="text-xs font-semibold uppercase tracking-[0.22em] text-zinc-600">
+            Mic
+          </span>
         </div>
-        <p className="text-sm text-zinc-600 italic">Waiting for speech...</p>
+        <p className="text-sm italic text-zinc-600">Waiting for participants to speak...</p>
       </div>
     );
   }
+
+  const participantVisualMap = buildParticipantVisualMap(
+    chunks.map((chunk) => chunk.speaker_id),
+  );
 
   return (
     <ScrollArea className="h-full pr-2">
       <div ref={scrollRef} className="flex flex-col gap-3 pb-2">
         {chunks.map((chunk, idx) => {
-          const self = isSelf(chunk.speaker_id);
-          const gradient = getSpeakerGradient(chunk.speaker_id);
-          const initials = chunk.speaker_id.charAt(0).toUpperCase();
+          const participant = participantVisualMap[chunk.speaker_id];
+          const gradient = participant?.gradient ?? 'from-zinc-500 to-zinc-400';
+          const initials = participant?.label.replace('Person ', 'P') ?? 'P';
 
           return (
-            <div
-              key={`${chunk.id}-${idx}`}
-              className={`flex gap-2.5 items-end ${self ? 'flex-row-reverse' : 'flex-row'}`}
-            >
-              {/* Speaker avatar */}
-              <Avatar className="w-7 h-7 shrink-0">
-                <AvatarFallback className={`bg-gradient-to-br ${gradient} text-white text-xs font-bold`}>
+            <div key={`${chunk.id}-${idx}`} className="flex items-end gap-2.5">
+              <Avatar className="h-7 w-7 shrink-0">
+                <AvatarFallback
+                  className={`bg-gradient-to-br ${gradient} text-xs font-bold text-white`}
+                >
                   {initials}
                 </AvatarFallback>
               </Avatar>
 
-              {/* Bubble */}
-              <div className={`max-w-[80%] flex flex-col gap-0.5 ${self ? 'items-end' : 'items-start'}`}>
-                <span className="text-[10px] text-zinc-600 px-1 font-medium">
-                  {chunk.speaker_id}
+              <div className="flex max-w-[80%] flex-col items-start gap-0.5">
+                <span className="px-1 text-[10px] font-medium text-zinc-600">
+                  {participant?.label ?? 'Person'}
                 </span>
                 <div
-                  className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
-                    self
-                      ? 'bg-purple-500/20 text-purple-100 rounded-br-sm'
-                      : 'bg-zinc-800/80 text-zinc-200 rounded-bl-sm'
-                  } ${!chunk.is_final ? 'opacity-60 italic' : ''}`}
+                  className={`rounded-2xl rounded-bl-sm bg-zinc-800/80 px-4 py-2.5 text-sm leading-relaxed text-zinc-200 ${
+                    !chunk.is_final ? 'italic opacity-60' : ''
+                  }`}
                 >
                   {chunk.content}
                 </div>
@@ -115,5 +108,3 @@ export function TranscriptPane() {
     </ScrollArea>
   );
 }
-
-
