@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,6 +21,19 @@ interface NotionPreview {
   markdownPath: string;
   syncMode: string;
   destinationSummary: string;
+  structuredSummary: string;
+  stats: {
+    metadata_count: number;
+    highlight_count: number;
+    decision_count: number;
+    action_item_count: number;
+  };
+  sectionPresence: {
+    metadata: boolean;
+    highlights: boolean;
+    decisions: boolean;
+    actionItems: boolean;
+  };
   warnings: string[];
   readyToSync: boolean;
 }
@@ -205,9 +219,66 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                 <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3">
                   <p className="text-sm font-semibold text-white">{notionPreview.meetingTitle}</p>
                   <p className="mt-1 text-xs text-zinc-500">{notionPreview.destinationSummary}</p>
+                  <p className="mt-2 text-xs text-zinc-300">{notionPreview.structuredSummary}</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                      Metadata {notionPreview.stats.metadata_count}
+                    </Badge>
+                    <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
+                      Highlights {notionPreview.stats.highlight_count}
+                    </Badge>
+                    <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">
+                      Decisions {notionPreview.stats.decision_count}
+                    </Badge>
+                    <Badge className="border-fuchsia-500/20 bg-fuchsia-500/10 text-fuchsia-200">
+                      Action Items {notionPreview.stats.action_item_count}
+                    </Badge>
+                  </div>
                   <p className="mt-1 text-[11px] text-zinc-600">
                     Markdown artifact: {notionPreview.markdownPath}
                   </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-zinc-900/70 px-4 py-3">
+                  <p className="text-sm font-semibold text-white">Structured Sections</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Badge
+                      className={
+                        notionPreview.sectionPresence.metadata
+                          ? 'border-sky-500/20 bg-sky-500/10 text-sky-200'
+                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
+                      }
+                    >
+                      Metadata
+                    </Badge>
+                    <Badge
+                      className={
+                        notionPreview.sectionPresence.highlights
+                          ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200'
+                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
+                      }
+                    >
+                      Highlights
+                    </Badge>
+                    <Badge
+                      className={
+                        notionPreview.sectionPresence.decisions
+                          ? 'border-amber-500/20 bg-amber-500/10 text-amber-200'
+                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
+                      }
+                    >
+                      Decisions
+                    </Badge>
+                    <Badge
+                      className={
+                        notionPreview.sectionPresence.actionItems
+                          ? 'border-fuchsia-500/20 bg-fuchsia-500/10 text-fuchsia-200'
+                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
+                      }
+                    >
+                      Action Items
+                    </Badge>
+                  </div>
                 </div>
 
                 {notionPreview.warnings.length > 0 && (

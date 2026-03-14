@@ -891,6 +891,9 @@ pub async fn export_to_notion(
                 "markdownPath": markdown_path,
                 "syncMode": config.sync_mode,
                 "destinationSummary": preview["destinationSummary"],
+                "structuredSummary": preview["structuredSummary"],
+                "stats": preview["stats"],
+                "sectionPresence": preview["sectionPresence"],
                 "externalUrl": result.external_url,
             });
 
@@ -920,6 +923,9 @@ pub async fn export_to_notion(
                 "markdownPath": markdown_path,
                 "syncMode": config.sync_mode,
                 "destinationSummary": preview["destinationSummary"],
+                "structuredSummary": preview["structuredSummary"],
+                "stats": preview["stats"],
+                "sectionPresence": preview["sectionPresence"],
                 "error": error,
             });
 

@@ -44,6 +44,13 @@ interface NotionSyncHistoryItem {
     meetingTitle?: string | null;
     syncMode?: string | null;
     destinationSummary?: string | null;
+    structuredSummary?: string | null;
+    stats?: {
+      metadata_count?: number;
+      highlight_count?: number;
+      decision_count?: number;
+      action_item_count?: number;
+    } | null;
     externalUrl?: string | null;
     markdownPath?: string | null;
   } | null;
@@ -216,8 +223,8 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-white">Notion</h1>
             <p className="mt-1.5 bg-gradient-to-r from-sky-400 to-emerald-300 bg-clip-text text-sm text-transparent">
-              Configure destination routing, markdown-first sync previews, and recent export history
-              for your Notion workspace.
+              Configure destination routing, structured meeting intelligence previews, and recent
+              export history for your Notion workspace.
             </p>
           </div>
 
@@ -287,8 +294,8 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       Connected to {notionWorkspace || 'your Notion workspace'}
                     </div>
                     <p className="mt-1 text-xs text-emerald-100/75">
-                      Phase 1 supports parent-page routing, database routing, markdown preview, and
-                      sync history.
+                      Phase 2 now adds structured meeting metadata, smarter highlights, decisions,
+                      and enriched action items on top of the Phase 1 foundation.
                     </p>
                   </div>
 
@@ -446,11 +453,12 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
 
                     <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                        Markdown-first Export
+                        Structured Export
                       </p>
                       <p className="mt-2 text-sm text-zinc-300">
-                        Use the Notion button in Meeting Review to preview the generated markdown
-                        before syncing it into the configured destination.
+                        Use the Notion button in Meeting Review to preview metadata, highlights,
+                        decisions, and action items before syncing them into the configured
+                        destination.
                       </p>
                     </div>
                   </div>
@@ -472,6 +480,11 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                               <p className="mt-1 text-xs text-zinc-500">
                                 {item.payload?.destinationSummary || 'Destination summary unavailable'}
                               </p>
+                              {item.payload?.structuredSummary && (
+                                <p className="mt-1 text-[11px] text-zinc-400">
+                                  {item.payload.structuredSummary}
+                                </p>
+                              )}
                               <p className="mt-1 text-[11px] text-zinc-600">
                                 {new Date(item.createdAt).toLocaleString()}
                               </p>
@@ -482,6 +495,22 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                           </div>
 
                           <div className="mt-3 flex flex-wrap gap-2">
+                            {item.payload?.stats && (
+                              <>
+                                <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                                  M {item.payload.stats.metadata_count ?? 0}
+                                </Badge>
+                                <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
+                                  H {item.payload.stats.highlight_count ?? 0}
+                                </Badge>
+                                <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">
+                                  D {item.payload.stats.decision_count ?? 0}
+                                </Badge>
+                                <Badge className="border-fuchsia-500/20 bg-fuchsia-500/10 text-fuchsia-200">
+                                  A {item.payload.stats.action_item_count ?? 0}
+                                </Badge>
+                              </>
+                            )}
                             {item.payload?.externalUrl && (
                               <Button
                                 variant="outline"

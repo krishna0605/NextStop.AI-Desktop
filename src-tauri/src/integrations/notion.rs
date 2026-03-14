@@ -1,4 +1,8 @@
 use crate::db::Database;
+use crate::integrations::notion_formatter::{
+    build_markdown, build_notion_blocks, build_stats, build_structured_export,
+    StructuredActionItem, StructuredMeetingStats,
+};
 use base64::Engine;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -56,21 +60,6 @@ fn encode_component(value: &str) -> String {
         .replace('+', "%2B")
 }
 
-fn make_rich_text(content: &str) -> serde_json::Value {
-    serde_json::json!([{ "text": { "content": content } }])
-}
-
-fn extract_plain_text_list(items: Option<&Vec<serde_json::Value>>, key: &str) -> String {
-    items.map(|values| {
-        values
-            .iter()
-            .filter_map(|value| value[key].as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    })
-    .unwrap_or_default()
-}
-
 fn extract_notion_page_title(page: &serde_json::Value) -> String {
     if let Some(properties) = page["properties"].as_object() {
         for property in properties.values() {
@@ -92,132 +81,6 @@ fn extract_notion_page_title(page: &serde_json::Value) -> String {
         .as_str()
         .map(|_| "Untitled page".to_string())
         .unwrap_or_else(|| "Untitled".to_string())
-}
-
-fn build_meeting_children(detail: &serde_json::Value) -> Vec<serde_json::Value> {
-    let meeting = &detail["meeting"];
-    let summaries = detail["summaries"].as_array();
-    let action_items = detail["actionItems"].as_array();
-    let highlights = detail["highlights"].as_array();
-    let participants = detail["participants"].as_array();
-
-    let combined_summary = extract_plain_text_list(summaries, "summary");
-
-    let participant_list = participants
-        .map(|items| {
-            items.iter()
-                .filter_map(|participant| {
-                    participant["displayName"]
-                        .as_str()
-                        .or_else(|| participant["label"].as_str())
-                        .or_else(|| participant["defaultLabel"].as_str())
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default();
-
-    let mut blocks = vec![
-        serde_json::json!({
-            "object": "block",
-            "type": "heading_2",
-            "heading_2": { "rich_text": make_rich_text("Meeting Metadata") }
-        }),
-        serde_json::json!({
-            "object": "block",
-            "type": "bulleted_list_item",
-            "bulleted_list_item": {
-                "rich_text": make_rich_text(&format!("Date: {}", meeting["startTime"].as_str().unwrap_or("")))
-            }
-        }),
-    ];
-
-    if !participant_list.is_empty() {
-        blocks.push(serde_json::json!({
-            "object": "block",
-            "type": "bulleted_list_item",
-            "bulleted_list_item": {
-                "rich_text": make_rich_text(&format!("Participants: {}", participant_list))
-            }
-        }));
-    }
-
-    blocks.extend(vec![
-        serde_json::json!({
-            "object": "block",
-            "type": "heading_2",
-            "heading_2": { "rich_text": make_rich_text("AI Summary") }
-        }),
-        serde_json::json!({
-            "object": "block",
-            "type": "paragraph",
-            "paragraph": {
-                "rich_text": make_rich_text(if combined_summary.is_empty() {
-                    "No summary generated."
-                } else {
-                    &combined_summary
-                })
-            }
-        }),
-    ]);
-
-    if let Some(highlights) = highlights {
-        if !highlights.is_empty() {
-            blocks.push(serde_json::json!({
-                "object": "block",
-                "type": "heading_2",
-                "heading_2": { "rich_text": make_rich_text("Smart Highlights") }
-            }));
-
-            for highlight in highlights {
-                blocks.push(serde_json::json!({
-                    "object": "block",
-                    "type": "callout",
-                    "callout": {
-                        "rich_text": make_rich_text(highlight["content"].as_str().unwrap_or("")),
-                        "icon": { "emoji": "💡" }
-                    }
-                }));
-            }
-        }
-    }
-
-    if let Some(items) = action_items {
-        if !items.is_empty() {
-            blocks.push(serde_json::json!({
-                "object": "block",
-                "type": "heading_2",
-                "heading_2": { "rich_text": make_rich_text("Action Items") }
-            }));
-
-            for item in items {
-                let mut content = item["description"].as_str().unwrap_or("Task").to_string();
-
-                if let Some(assignee) = item["assignee"].as_str() {
-                    if !assignee.trim().is_empty() {
-                        content.push_str(&format!(" (Owner: {})", assignee));
-                    }
-                }
-
-                if let Some(due) = item["dueDate"].as_str() {
-                    if !due.trim().is_empty() {
-                        content.push_str(&format!(" (Due: {})", due));
-                    }
-                }
-
-                blocks.push(serde_json::json!({
-                    "object": "block",
-                    "type": "to_do",
-                    "to_do": {
-                        "checked": item["status"].as_str() == Some("done"),
-                        "rich_text": make_rich_text(&content)
-                    }
-                }));
-            }
-        }
-    }
-
-    blocks
 }
 
 fn build_destination_summary(config: &NotionSyncConfig) -> String {
@@ -284,43 +147,54 @@ async fn create_task_pages(
     client: &Client,
     access_token: &str,
     tasks_db_id: &str,
-    action_items: Option<&Vec<serde_json::Value>>,
+    action_items: &[StructuredActionItem],
 ) -> usize {
     let mut task_count = 0;
 
-    if let Some(items) = action_items {
-        for item in items {
-            let desc = item["description"].as_str().unwrap_or("Task");
-            let due = item["dueDate"].as_str();
+    for item in action_items {
+        let mut properties = serde_json::json!({
+            "Name": { "title": [{ "text": { "content": item.description } }] },
+        });
 
-            let mut properties = serde_json::json!({
-                "Name": { "title": [{ "text": { "content": desc } }] },
-            });
-
-            if let Some(due_date) = due {
-                if !due_date.trim().is_empty() {
-                    properties["Due Date"] = serde_json::json!({ "date": { "start": due_date } });
-                }
+        if let Some(due_date) = &item.due_date {
+            if !due_date.trim().is_empty() {
+                properties["Due Date"] = serde_json::json!({ "date": { "start": due_date } });
             }
-
-            let task_payload = serde_json::json!({
-                "parent": { "database_id": tasks_db_id },
-                "properties": properties,
-            });
-
-            let _ = client
-                .post(format!("{}/pages", NOTION_API_BASE))
-                .header("Authorization", format!("Bearer {}", access_token))
-                .header("Notion-Version", NOTION_API_VERSION)
-                .json(&task_payload)
-                .send()
-                .await;
-
-            task_count += 1;
         }
+
+        let task_payload = serde_json::json!({
+            "parent": { "database_id": tasks_db_id },
+            "properties": properties,
+        });
+
+        let _ = client
+            .post(format!("{}/pages", NOTION_API_BASE))
+            .header("Authorization", format!("Bearer {}", access_token))
+            .header("Notion-Version", NOTION_API_VERSION)
+            .json(&task_payload)
+            .send()
+            .await;
+
+        task_count += 1;
     }
 
     task_count
+}
+
+fn preview_summary_label(stats: &StructuredMeetingStats) -> String {
+    format!(
+        "Metadata: {} | Highlights: {} | Decisions: {} | Action Items: {}",
+        stats.metadata_count, stats.highlight_count, stats.decision_count, stats.action_item_count
+    )
+}
+
+fn section_presence(stats: &StructuredMeetingStats) -> serde_json::Value {
+    serde_json::json!({
+        "metadata": stats.metadata_count > 0,
+        "highlights": stats.highlight_count > 0,
+        "decisions": stats.decision_count > 0,
+        "actionItems": stats.action_item_count > 0,
+    })
 }
 
 fn slugify(value: &str) -> String {
@@ -370,24 +244,22 @@ pub fn build_export_preview(
     let detail = db
         .get_meeting_detail(meeting_id.to_string())
         .map_err(|e| format!("Failed to load meeting detail: {}", e))?;
-    let meeting_title = detail["meeting"]["title"]
-        .as_str()
-        .unwrap_or("Meeting")
-        .to_string();
+    let export = build_structured_export(&detail);
+    let markdown = build_markdown(&export);
+    let stats = build_stats(&export);
 
-    let markdown = db
-        .export_meeting_markdown(meeting_id.to_string())
-        .map_err(|e| format!("Failed to build meeting markdown: {}", e))?;
-
-    let markdown_path = save_markdown_artifact(app, meeting_id, &meeting_title, &markdown)?;
+    let markdown_path = save_markdown_artifact(app, meeting_id, &export.meeting_title, &markdown)?;
     let warnings = validate_config(config);
 
     Ok(serde_json::json!({
-        "meetingTitle": meeting_title,
+        "meetingTitle": export.meeting_title,
         "markdown": markdown,
         "markdownPath": markdown_path,
         "syncMode": config.sync_mode,
         "destinationSummary": build_destination_summary(config),
+        "structuredSummary": preview_summary_label(&stats),
+        "stats": stats,
+        "sectionPresence": section_presence(&stats),
         "warnings": warnings,
         "readyToSync": warnings.is_empty(),
     }))
@@ -538,8 +410,7 @@ pub async fn list_notion_destinations(
             continue;
         };
 
-        let object_type = result["object"].as_str().unwrap_or_default();
-        match object_type {
+        match result["object"].as_str().unwrap_or_default() {
             "database" => {
                 let title = result["title"]
                     .as_array()
@@ -586,13 +457,11 @@ pub async fn export_to_notion(
     }
 
     let detail = db
-        .get_meeting_detail(meeting_id.clone())
+        .get_meeting_detail(meeting_id)
         .map_err(|e| format!("Failed to load meeting: {}", e))?;
-
-    let meeting = &detail["meeting"];
-    let title = meeting["title"].as_str().unwrap_or("Meeting");
-    let action_items = detail["actionItems"].as_array();
-    let children_blocks = build_meeting_children(&detail);
+    let export = build_structured_export(&detail);
+    let title = export.meeting_title.as_str();
+    let children_blocks = build_notion_blocks(&export);
 
     let client = Client::new();
     let (created_external_id, created_external_url) = match config.sync_mode.as_str() {
@@ -681,18 +550,20 @@ pub async fn export_to_notion(
             .tasks_db_id
             .as_deref()
             .ok_or("Tasks database is required for task sync")?;
-        create_task_pages(&client, access_token, tasks_db_id, action_items).await
+        create_task_pages(&client, access_token, tasks_db_id, &export.action_items).await
     } else {
         0
     };
 
+    let stats = build_stats(&export);
     Ok(super::ExportResult {
         success: true,
         external_id: created_external_id,
         external_url: created_external_url,
         message: format!(
-            "Created Notion export in {} mode with {} task{}",
-            config.sync_mode,
+            "Created Notion export with {} highlights, {} decisions, and {} task{}",
+            stats.highlight_count,
+            stats.decision_count,
             task_count,
             if task_count == 1 { "" } else { "s" }
         ),
