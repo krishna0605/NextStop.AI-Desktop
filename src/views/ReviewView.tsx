@@ -226,39 +226,39 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   );
 
   return (
-    <div className="h-full flex flex-col p-4 sm:p-6 gap-3 overflow-hidden">
+    <div className="flex h-full flex-col gap-4 overflow-hidden p-5 pb-24 sm:p-7 sm:pb-28">
       {/* Top bar */}
       <div className="flex flex-wrap items-center gap-3 shrink-0">
         <Button variant="ghost" size="sm" onClick={onBack} className="text-zinc-400 hover:text-white gap-1.5 cursor-pointer">
           <ArrowLeft className="w-4 h-4" />
           Back
         </Button>
-        <h2 className="text-base font-semibold text-zinc-200 flex-1 truncate">
+        <h2 className="flex-1 truncate text-xl font-semibold text-zinc-100 sm:text-2xl">
           Meeting Review
         </h2>
         {isActive ? (
-          <Badge className="bg-red-500/10 text-red-400 border-red-500/20 gap-1.5 rounded-full px-3 text-xs font-semibold animate-pulse">
+          <Badge className="gap-1.5 rounded-full border-red-500/20 bg-red-500/10 px-4 py-1.5 text-sm font-semibold text-red-400 animate-pulse">
             <Radio className="w-3 h-3" />
             LIVE
           </Badge>
         ) : (
-          <Badge className="bg-emerald-500/10 text-emerald-400 border-emerald-500/20 gap-1.5 rounded-full px-3 text-xs font-semibold">
+          <Badge className="gap-1.5 rounded-full border-emerald-500/20 bg-emerald-500/10 px-4 py-1.5 text-sm font-semibold text-emerald-400">
             <CheckCircle2 className="w-3 h-3" />
             Complete
           </Badge>
         )}
       </div>
 
-      <div className="shrink-0 rounded-xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-zinc-200">
-          <Users className="h-4 w-4 text-zinc-500" />
+      <div className="shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+        <div className="flex flex-wrap items-center gap-2 text-base font-semibold text-zinc-100">
+          <Users className="h-5 w-5 text-zinc-500" />
           Participants
-          <span className="text-xs font-normal text-zinc-500">
+          <span className="text-sm font-normal text-zinc-500">
             {participants.length} detected in this meeting
           </span>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-3">
+        <div className="mt-4 flex flex-wrap gap-3">
           {participants.length > 0 ? (
             participants.map((participant) => {
               const visual = participantVisualMap[participant.id];
@@ -301,19 +301,19 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
               return (
                 <div
                   key={participant.id}
-                  className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2"
+                  className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-3"
                 >
-                  <Badge className={`border ${badgeClassName}`}>
+                  <Badge className={`border px-3 py-1 text-sm ${badgeClassName}`}>
                     {participant.label}
                   </Badge>
-                  <span className="text-[11px] uppercase tracking-[0.18em] text-zinc-500">
+                  <span className="text-xs uppercase tracking-[0.18em] text-zinc-500">
                     {participant.isOwner ? 'Owner Mic' : 'Remote'}
                   </span>
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => beginParticipantEdit(participant)}
-                    className="h-8 gap-1 text-zinc-400 hover:text-white"
+                    className="h-9 gap-1 px-3 text-sm text-zinc-400 hover:text-white"
                   >
                     <PencilLine className="h-3.5 w-3.5" />
                     Rename
@@ -322,34 +322,33 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
               );
             })
           ) : (
-            <p className="text-sm text-zinc-500">Participants will appear once transcript data is available.</p>
+            <p className="text-base text-zinc-500">Participants will appear once transcript data is available.</p>
           )}
         </div>
       </div>
 
-      <div className="shrink-0 rounded-xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
+      <div className="shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold text-zinc-200">Meeting Tags</p>
-            <p className="mt-1 text-xs text-zinc-500">
+            <p className="text-base font-semibold text-zinc-100">Meeting Tags</p>
+            <p className="mt-1 text-sm text-zinc-500">
               Tags help you route meetings to the right Notion page and give exported pages useful context.
             </p>
           </div>
-          <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+          <Badge className="border-sky-500/20 bg-sky-500/10 px-3 py-1 text-sm text-sky-200">
             {currentTags.length} tag{currentTags.length === 1 ? '' : 's'}
           </Badge>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-3">
           {suggestedTags.map((tag) => {
             const active = currentTags.includes(tag);
             return (
               <Button
                 key={tag}
                 variant="outline"
-                size="sm"
                 onClick={() => void toggleTag(tag)}
-                className={`cursor-pointer border-white/[0.08] ${
+                className={`h-11 cursor-pointer rounded-full border-white/[0.08] px-4 text-sm ${
                   active
                     ? 'bg-sky-500/10 text-sky-200 hover:bg-sky-500/15'
                     : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
@@ -361,32 +360,31 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
           })}
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-3">
           {currentTags.map((tag) => (
             <Badge
               key={`selected-${tag}`}
-              className="border-sky-500/20 bg-sky-500/10 text-sky-200"
+              className="border-sky-500/20 bg-sky-500/10 px-3 py-1.5 text-sm text-sky-200"
             >
               {tag}
             </Badge>
           ))}
           {currentTags.length === 0 && (
-            <p className="text-sm text-zinc-500">No tags added yet.</p>
+            <p className="text-base text-zinc-500">No tags added yet.</p>
           )}
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-3">
           <Input
             value={tagDraft}
             onChange={(event) => setTagDraft(event.target.value)}
             placeholder="Add custom tag"
-            className="h-9 max-w-[220px] border-white/[0.08] bg-zinc-950 text-sm text-zinc-200"
+            className="h-11 max-w-[240px] border-white/[0.08] bg-zinc-950 text-sm text-zinc-200"
           />
           <Button
             variant="outline"
-            size="sm"
             onClick={() => void addCustomTag()}
-            className="cursor-pointer border-white/[0.08] text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            className="h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
           >
             Add Tag
           </Button>
@@ -427,10 +425,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
         />
       </div>
 
-      {/* Export Bar */}
-      <div className="shrink-0">
-        <ExportBar meetingId={meetingId} hasNotion={hasNotion} />
-      </div>
+      <ExportBar meetingId={meetingId} hasNotion={hasNotion} />
     </div>
   );
 };

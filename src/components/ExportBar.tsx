@@ -2,13 +2,11 @@ import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { BookOpen, Copy, ExternalLink, Loader2, Mail } from 'lucide-react';
 
 interface ExportBarProps {
@@ -185,86 +183,59 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
   };
 
   return (
-    <TooltipProvider delay={300}>
+    <>
+      <div className="pointer-events-none fixed bottom-6 right-6 z-40 flex flex-col gap-3 sm:flex-row">
+        <Button
+          variant="outline"
+          onClick={loadNotionPreview}
+          disabled={!hasNotion || exporting === 'Notion'}
+          className="pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          title={
+            !hasNotion
+              ? 'Connect Notion in Integrations first'
+              : 'Preview the meeting page before syncing it to Notion'
+          }
+        >
+          {exporting === 'Notion' ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <BookOpen className="h-4 w-4" />
+          )}
+          Notion
+        </Button>
+
+        <Button
+          variant="outline"
+          onClick={openEmailDraft}
+          disabled={exporting === 'Email'}
+          className="pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          title="Generate and send a follow-up email"
+        >
+          {exporting === 'Email' ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Mail className="h-4 w-4" />
+          )}
+          Email
+        </Button>
+
+        <Button
+          variant="outline"
+          onClick={copyMarkdown}
+          disabled={exporting === 'Copy'}
+          className="pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          title="Copy meeting notes as Markdown to clipboard"
+        >
+          {exporting === 'Copy' ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Copy className="h-4 w-4" />
+          )}
+          Copy
+        </Button>
+      </div>
+
       <>
-        <Card className="glass-card border-white/[0.06] bg-white/[0.03]">
-          <div className="h-px bg-gradient-to-r from-transparent via-purple-500/30 to-transparent" />
-
-          <CardHeader className="px-5 py-3">
-            <CardTitle className="bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-sm font-semibold text-transparent">
-              Export & Share
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent className="px-5 pb-4">
-            <div className="flex flex-wrap gap-2">
-              <Tooltip>
-                <TooltipTrigger>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={loadNotionPreview}
-                    disabled={!hasNotion || exporting === 'Notion'}
-                    className="cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white disabled:opacity-40"
-                  >
-                    {exporting === 'Notion' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <BookOpen className="h-3.5 w-3.5" />
-                    )}
-                    Notion
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {!hasNotion
-                    ? 'Connect Notion in Integrations first'
-                    : 'Preview the meeting page before syncing it to Notion'}
-                </TooltipContent>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={openEmailDraft}
-                    disabled={exporting === 'Email'}
-                    className="cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white disabled:opacity-40"
-                  >
-                    {exporting === 'Email' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Mail className="h-3.5 w-3.5" />
-                    )}
-                    Email
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Generate and send a follow-up email</TooltipContent>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={copyMarkdown}
-                    disabled={exporting === 'Copy'}
-                    className="cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white disabled:opacity-40"
-                  >
-                    {exporting === 'Copy' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    Copy
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Copy meeting notes as Markdown to clipboard</TooltipContent>
-              </Tooltip>
-            </div>
-          </CardContent>
-        </Card>
-
         <Dialog open={notionPreviewOpen} onOpenChange={setNotionPreviewOpen}>
           <DialogContent className="max-w-[calc(100%-2rem)] border-white/10 bg-zinc-950 sm:max-w-3xl">
             <div className="mb-2 -mt-6 h-px bg-gradient-to-r from-transparent via-purple-500/30 to-transparent" />
@@ -511,6 +482,6 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
           </DialogContent>
         </Dialog>
       </>
-    </TooltipProvider>
+    </>
   );
 };

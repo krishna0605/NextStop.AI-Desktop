@@ -1092,26 +1092,12 @@ function App() {
                 </CardHeader>
                 <CardContent className="space-y-5">
                   <div className="flex flex-wrap items-center gap-3">
-                    {!isRecording ? (
-                      <Button
-                        onClick={() => void openSessionLauncher()}
-                        disabled={!apiKeyReady}
-                        variant="outline"
-                        className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-white hover:bg-white/[0.06]"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        Start Session
-                      </Button>
-                    ) : (
-                      <Button
-                        onClick={stopMeeting}
-                        variant="outline"
-                        className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-white hover:bg-white/[0.06]"
-                      >
-                        <Square className="h-3.5 w-3.5" />
-                        End Meeting
-                      </Button>
-                    )}
+                    <Badge
+                      variant="outline"
+                      className="h-10 rounded-xl border-white/10 bg-white/[0.03] px-4 text-sm text-zinc-300"
+                    >
+                      {isRecording ? 'Live controls are in the bottom island' : 'Use the floating Start Session button'}
+                    </Badge>
 
                     <Button
                       onClick={openGoogleWorkspace}
@@ -1704,6 +1690,19 @@ function App() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {authViewState === 'authenticated' && currentView === 'meetings' && !isRecording && (
+        <div className="pointer-events-none fixed bottom-6 right-6 z-30">
+          <Button
+            onClick={() => void openSessionLauncher()}
+            disabled={!apiKeyReady}
+            className="pointer-events-auto h-14 cursor-pointer gap-2 rounded-2xl bg-white px-6 text-sm font-semibold text-black shadow-[0_20px_60px_rgba(0,0,0,0.35)] hover:bg-zinc-200 disabled:opacity-50"
+          >
+            <Play className="h-4 w-4" />
+            Start Session
+          </Button>
         </div>
       )}
 
