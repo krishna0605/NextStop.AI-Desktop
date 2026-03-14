@@ -1,5 +1,6 @@
 pub mod calendar;
 pub mod email;
+pub mod google_auth;
 pub mod notifier;
 pub mod notion;
 

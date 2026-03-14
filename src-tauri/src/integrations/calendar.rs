@@ -4,10 +4,6 @@ use serde::{Deserialize, Serialize};
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const CALENDAR_API_BASE: &str = "https://www.googleapis.com/calendar/v3";
 
-/// The Google Client ID — this is PUBLIC and safe to embed
-pub const GOOGLE_CLIENT_ID: &str =
-    "278621367105-cuu31012obai2hi5hesdc1hqhgtrpups.apps.googleusercontent.com";
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GoogleTokenResponse {
     pub access_token: String,
@@ -48,10 +44,11 @@ fn encode_component(value: &str) -> String {
 /// Build the OAuth authorization URL for Google
 pub fn build_google_oauth_url(redirect_uri: &str, state: &str, code_challenge: &str) -> String {
     let scopes = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly";
+    let client_id = crate::integrations::google_auth::google_client_id();
     format!(
-        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}&code_challenge={}&code_challenge_method=S256",
+        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&include_granted_scopes=true&prompt=consent&state={}&code_challenge={}&code_challenge_method=S256",
         GOOGLE_AUTH_URL,
-        GOOGLE_CLIENT_ID,
+        encode_component(&client_id),
         encode_component(redirect_uri),
         encode_component(scopes),
         encode_component(state),
@@ -67,10 +64,11 @@ pub async fn exchange_google_code(
     client_secret: Option<&str>,
 ) -> Result<GoogleTokenResponse, String> {
     let client = Client::new();
+    let client_id = crate::integrations::google_auth::google_client_id();
 
     let mut params: Vec<(&str, &str)> = vec![
         ("code", code),
-        ("client_id", GOOGLE_CLIENT_ID),
+        ("client_id", &client_id),
         ("redirect_uri", redirect_uri),
         ("grant_type", "authorization_code"),
         ("code_verifier", code_verifier),
@@ -104,10 +102,11 @@ pub async fn exchange_google_code(
 /// Refresh an expired access token directly
 pub async fn refresh_google_token(refresh_token: &str, client_secret: Option<&str>) -> Result<GoogleTokenResponse, String> {
     let client = Client::new();
+    let client_id = crate::integrations::google_auth::google_client_id();
 
     let mut params: Vec<(&str, &str)> = vec![
         ("refresh_token", refresh_token),
-        ("client_id", GOOGLE_CLIENT_ID),
+        ("client_id", &client_id),
         ("grant_type", "refresh_token"),
     ];
 

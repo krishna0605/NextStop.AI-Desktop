@@ -25,10 +25,6 @@ fn as_non_empty(value: Option<String>) -> Option<String> {
     })
 }
 
-fn has_google_refresh_token() -> bool {
-    crate::auth::store::load_secret("google_refresh_token").is_ok()
-}
-
 fn get_google_warning(db: &Database) -> Result<Option<String>, String> {
     Ok(as_non_empty(
         db.get_setting("google_connection_warning".to_string())
@@ -81,7 +77,7 @@ fn has_valid_google_access_token(db: &Database) -> Result<bool, String> {
 fn get_google_connection_state(
     db: &Database,
 ) -> Result<(bool, bool, Option<String>), String> {
-    let has_refresh_token = has_google_refresh_token();
+    let has_refresh_token = crate::integrations::google_auth::has_google_refresh_token(db)?;
     let has_valid_access_token = has_valid_google_access_token(db)?;
     let warning = get_google_warning(db)?;
     let connected = has_refresh_token || has_valid_access_token;
@@ -109,7 +105,8 @@ async fn get_google_access_token(db: &Database) -> Result<String, String> {
         }
     }
 
-    let refresh_token = crate::auth::store::load_secret("google_refresh_token").map_err(|_| {
+    let refresh_token =
+        crate::integrations::google_auth::load_google_refresh_token(db).map_err(|_| {
         let _ = clear_google_access_token_cache(db);
         "Google Calendar needs to be reconnected. The current Google session expired and no saved refresh token was found.".to_string()
     })?;
@@ -132,7 +129,7 @@ async fn get_google_access_token(db: &Database) -> Result<String, String> {
     }
 
     if let Some(refresh_token) = refreshed.refresh_token.as_deref() {
-        let _ = crate::auth::store::save_secret("google_refresh_token", refresh_token);
+        let _ = crate::integrations::google_auth::save_google_refresh_token(db, refresh_token);
     }
     let _ = set_google_warning(db, None);
 
@@ -1041,13 +1038,13 @@ pub fn disconnect_integration(db: State<'_, Database>, provider: String) -> Resu
             "notion_tasks_db",
         ],
         "google_calendar" => vec![
-        "google_access_token",
-        "google_access_token_expires_at",
-        "google_refresh_token",
-        "google_connection_warning",
-        "google_client_id",
-        "google_client_secret",
-        "google_calendar_id",
+            "google_access_token",
+            "google_access_token_expires_at",
+            "google_refresh_token_backup",
+            "google_connection_warning",
+            "google_client_id",
+            "google_client_secret",
+            "google_calendar_id",
         ],
         _ => return Err(format!("Unknown provider: {}", provider)),
     };
@@ -1058,7 +1055,7 @@ pub fn disconnect_integration(db: State<'_, Database>, provider: String) -> Resu
     }
 
     if provider == "google_calendar" {
-        let _ = crate::auth::store::delete_secret("google_refresh_token");
+        let _ = crate::integrations::google_auth::delete_google_refresh_token(&db);
     }
 
     Ok(())
