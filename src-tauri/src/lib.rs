@@ -103,6 +103,7 @@ pub fn run() {
             commands::end_meeting,
             commands::get_meeting_audio_path,
             commands::export_meeting_markdown,
+            commands::get_recording_dashboard_stats,
             commands::get_integration_status,
             commands::save_integration_credentials,
             commands::is_notion_connected,

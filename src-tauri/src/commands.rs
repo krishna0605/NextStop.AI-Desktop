@@ -2,6 +2,7 @@ use crate::audio::AudioPipeline;
 use crate::db::Database;
 use crate::engine::intelligence::IntelligenceEngine;
 use cpal::traits::{DeviceTrait, HostTrait};
+use std::path::Path;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -30,6 +31,58 @@ fn get_google_warning(db: &Database) -> Result<Option<String>, String> {
         db.get_setting("google_connection_warning".to_string())
             .map_err(|e| e.to_string())?,
     ))
+}
+
+fn directory_size_bytes(path: &Path) -> u64 {
+    let mut total = 0;
+
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            if let Ok(metadata) = entry.metadata() {
+                if metadata.is_file() {
+                    total += metadata.len();
+                } else if metadata.is_dir() {
+                    total += directory_size_bytes(&entry_path);
+                }
+            }
+        }
+    }
+
+    total
+}
+
+#[cfg(target_os = "windows")]
+fn drive_space_bytes(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let mut free_bytes_available = 0u64;
+    let mut total_number_of_bytes = 0u64;
+    let mut total_number_of_free_bytes = 0u64;
+    let wide_path: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR(wide_path.as_ptr()),
+            Some(&mut free_bytes_available),
+            Some(&mut total_number_of_bytes),
+            Some(&mut total_number_of_free_bytes),
+        )
+        .ok()?;
+    }
+
+    Some((total_number_of_bytes, total_number_of_free_bytes))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn drive_space_bytes(_path: &Path) -> Option<(u64, u64)> {
+    None
 }
 
 fn set_google_warning(db: &Database, warning: Option<&str>) -> Result<(), String> {
@@ -663,6 +716,87 @@ pub fn export_meeting_markdown(
 ) -> Result<String, String> {
     db.export_meeting_markdown(meeting_id)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_recording_dashboard_stats(
+    app: AppHandle,
+    db: State<'_, Database>,
+) -> Result<serde_json::Value, String> {
+    let meetings = db.get_all_meetings().map_err(|e| e.to_string())?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data directory: {}", e))?;
+    let temp_dir = app_data_dir.join("temp");
+    let export_dir = app_data_dir.join("exports");
+    let notion_export_dir = export_dir.join("notion");
+    let local_storage_bytes = directory_size_bytes(&app_data_dir);
+    let audio_storage_bytes = directory_size_bytes(&temp_dir);
+    let export_storage_bytes = directory_size_bytes(&export_dir);
+    let notion_export_bytes = directory_size_bytes(&notion_export_dir);
+    let database_bytes = app_data_dir
+        .join("nextstop_ai.sqlite")
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+
+    let total_duration_hours = meetings
+        .iter()
+        .map(|meeting| {
+            let start = meeting["startTime"]
+                .as_str()
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&chrono::Utc));
+            let end = meeting["endTime"]
+                .as_str()
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&chrono::Utc));
+
+            match (start, end) {
+                (Some(start), Some(end)) if end > start => {
+                    (end - start).num_seconds() as f64 / 3600.0
+                }
+                _ => 0.0,
+            }
+        })
+        .sum::<f64>();
+
+    let latest_meeting_at = meetings
+        .iter()
+        .filter_map(|meeting| meeting["startTime"].as_str())
+        .max()
+        .map(|value| value.to_string());
+
+    let notion_connected = as_non_empty(
+        db.get_setting("notion_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    )
+    .is_some();
+    let (google_connected, _, _) = get_google_connection_state(&db)?;
+    let connected_apps = usize::from(notion_connected) + usize::from(google_connected);
+    let audio_input_device = as_non_empty(
+        db.get_setting("audio_input_device".to_string())
+            .map_err(|e| e.to_string())?,
+    );
+    let (total_storage_bytes, free_storage_bytes) = drive_space_bytes(&app_data_dir)
+        .map(|(total, free)| (Some(total), Some(free)))
+        .unwrap_or((None, None));
+
+    Ok(serde_json::json!({
+        "localStorageBytes": local_storage_bytes,
+        "audioStorageBytes": audio_storage_bytes,
+        "exportStorageBytes": export_storage_bytes,
+        "notionExportBytes": notion_export_bytes,
+        "databaseBytes": database_bytes,
+        "totalStorageBytes": total_storage_bytes,
+        "freeStorageBytes": free_storage_bytes,
+        "recordingsStored": meetings.len(),
+        "hoursCaptured": total_duration_hours,
+        "lastSessionAt": latest_meeting_at,
+        "connectedApps": connected_apps,
+        "audioInputDevice": audio_input_device,
+    }))
 }
 
 fn remove_meeting_local_files(app: &AppHandle, meeting_id: &str) -> Result<(), String> {

@@ -99,6 +99,42 @@ interface GoogleMeetLaunchResult {
   message?: string;
 }
 
+interface RecordingDashboardStats {
+  localStorageBytes: number;
+  audioStorageBytes: number;
+  exportStorageBytes: number;
+  notionExportBytes: number;
+  databaseBytes: number;
+  totalStorageBytes?: number | null;
+  freeStorageBytes?: number | null;
+  recordingsStored: number;
+  hoursCaptured: number;
+  lastSessionAt?: string | null;
+  connectedApps: number;
+  audioInputDevice?: string | null;
+}
+
+interface RecordingListItem {
+  id: string;
+  title: string;
+  startTime: string;
+  endTime?: string | null;
+  status: string;
+  summary?: string | null;
+  tags?: string[];
+  taskCount: number;
+  speakerCount: number;
+  chunkCount: number;
+}
+
+interface SessionTemplatePreset {
+  id: string;
+  label: string;
+  title: string;
+  tag: string;
+  mode: SessionMode;
+}
+
 type SessionMode = 'record_existing' | 'instant_google_meet' | 'quick_local_notes';
 
 interface ActiveSessionMeta {
@@ -124,6 +160,13 @@ const SESSION_MODE_LABELS: Record<SessionMode, string> = {
   instant_google_meet: 'Instant Google Meet',
   quick_local_notes: 'Quick Local Notes',
 };
+const SESSION_TEMPLATE_PRESETS: SessionTemplatePreset[] = [
+  { id: 'engineering', label: 'Engineering Sync', title: 'Engineering Sync', tag: 'Engineering', mode: 'record_existing' },
+  { id: 'product', label: 'Product Review', title: 'Product Review', tag: 'Product', mode: 'record_existing' },
+  { id: 'client', label: 'Client Call', title: 'Client Call', tag: 'Sales', mode: 'instant_google_meet' },
+  { id: 'one-on-one', label: '1:1', title: '1:1 Check-in', tag: 'Leadership', mode: 'record_existing' },
+  { id: 'quick-notes', label: 'Quick Notes', title: 'Quick Notes', tag: 'Research', mode: 'quick_local_notes' },
+];
 const NONE_VALUE = '__none__';
 
 function App() {
@@ -157,6 +200,9 @@ function App() {
   const [isLoadingSessionOptions, setIsLoadingSessionOptions] = useState(false);
   const [notionConnected, setNotionConnected] = useState(false);
   const [googleConnected, setGoogleConnected] = useState(false);
+  const [dashboardStats, setDashboardStats] = useState<RecordingDashboardStats | null>(null);
+  const [dashboardSessions, setDashboardSessions] = useState<RecordingListItem[]>([]);
+  const [isDashboardLoading, setIsDashboardLoading] = useState(false);
   const accountProfile = toAccountProfile(authStatus);
 
   useEffect(() => {
@@ -240,6 +286,83 @@ function App() {
     return `${h}:${m}:${s}`;
   };
 
+  const formatBytes = (bytes?: number | null) => {
+    if (!bytes || bytes <= 0) {
+      return '0 B';
+    }
+
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = bytes;
+    let unitIndex = 0;
+
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
+    }
+
+    return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
+  };
+
+  const formatSessionDate = (value?: string | null) => {
+    if (!value) {
+      return 'No sessions yet';
+    }
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return 'No sessions yet';
+    }
+
+    return date.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  };
+
+  const getMeetingDurationMs = (meeting: Pick<RecordingListItem, 'startTime' | 'endTime' | 'status'>) => {
+    const start = new Date(meeting.startTime).getTime();
+    const end = meeting.endTime ? new Date(meeting.endTime).getTime() : null;
+
+    if (Number.isNaN(start)) {
+      return 0;
+    }
+
+    if (end && !Number.isNaN(end)) {
+      return Math.max(0, end - start);
+    }
+
+    if (meeting.status === 'active') {
+      return Math.max(0, Date.now() - start);
+    }
+
+    return 0;
+  };
+
+  const formatDurationLabel = (durationMs: number) => {
+    if (durationMs <= 0) {
+      return '0 mins';
+    }
+
+    const totalMinutes = Math.max(1, Math.round(durationMs / 60000));
+    if (totalMinutes < 60) {
+      return `${totalMinutes} mins`;
+    }
+
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+
+    if (minutes === 0) {
+      return `${hours} hr${hours === 1 ? '' : 's'}`;
+    }
+
+    return `${hours} hr ${minutes} min`;
+  };
+
+  const formatShortDuration = (meeting: Pick<RecordingListItem, 'startTime' | 'endTime' | 'status'>) =>
+    formatDurationLabel(getMeetingDurationMs(meeting));
+
   useEffect(() => {
     if (authViewState !== 'authenticated') {
       return;
@@ -252,6 +375,28 @@ function App() {
       }
     });
   }, [authViewState]);
+
+  useEffect(() => {
+    if (authViewState === 'authenticated' && currentView === 'meetings') {
+      void loadRecordingDashboard();
+    }
+  }, [authViewState, currentView]);
+
+  useEffect(() => {
+    if (authViewState !== 'authenticated') {
+      return;
+    }
+
+    const unlistenPromise = listen('meetings_changed', () => {
+      if (currentView === 'meetings') {
+        void loadRecordingDashboard();
+      }
+    });
+
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [authViewState, currentView]);
 
   useEffect(() => {
     if (!meetingId) {
@@ -379,16 +524,38 @@ function App() {
   const findNotionPageTitle = (pageId: string) =>
     availableNotionPages.find((page) => page.id === pageId)?.title ?? '';
 
-  const openSessionLauncher = async () => {
+  const loadRecordingDashboard = async () => {
+    try {
+      setIsDashboardLoading(true);
+      const [stats, meetings, statuses] = await Promise.all([
+        invoke<RecordingDashboardStats>('get_recording_dashboard_stats'),
+        invoke<RecordingListItem[]>('get_all_meetings'),
+        invoke<IntegrationStatus[]>('get_integration_status'),
+      ]);
+
+      setDashboardStats(stats);
+      setDashboardSessions(meetings.slice(0, 5));
+      setNotionConnected(Boolean(statuses.find((status) => status.provider === 'notion')?.connected));
+      setGoogleConnected(Boolean(statuses.find((status) => status.provider === 'google_calendar')?.connected));
+    } catch (error) {
+      console.error('[RecordingDashboard] Failed to load:', error);
+      setDashboardStats(null);
+      setDashboardSessions([]);
+    } finally {
+      setIsDashboardLoading(false);
+    }
+  };
+
+  const openSessionLauncher = async (preset?: Partial<SessionTemplatePreset>) => {
     const defaultTitle = `Meeting - ${new Date().toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
     })}`;
 
-    setSessionTitleDraft(defaultTitle);
-    setSelectedSessionTag('');
+    setSessionTitleDraft(preset?.title || defaultTitle);
+    setSelectedSessionTag(preset?.tag || '');
     setCustomSessionTag('');
-    setSessionMode('record_existing');
+    setSessionMode(preset?.mode || 'record_existing');
     setAutoSyncToNotion(true);
     setOpenReviewAfterFinish(true);
     setSessionLauncherOpen(true);
@@ -871,74 +1038,305 @@ function App() {
               </p>
             </div>
 
-            <div className="mb-6 flex flex-wrap items-center gap-3">
-              {!isRecording ? (
-                <Button
-                  onClick={openSessionLauncher}
-                  disabled={!apiKeyReady}
-                  variant="outline"
-                  className="h-9 cursor-pointer gap-2 rounded-lg border-white/10 text-sm text-white hover:bg-white/[0.06]"
+            <div className="mb-6 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+              {[
+                {
+                  label: 'Local Storage Used',
+                  value: dashboardStats
+                    ? dashboardStats.totalStorageBytes
+                      ? `${formatBytes(dashboardStats.localStorageBytes)} / ${formatBytes(dashboardStats.totalStorageBytes)}`
+                      : formatBytes(dashboardStats.localStorageBytes)
+                    : isDashboardLoading
+                      ? 'Loading...'
+                      : '0 B',
+                  helper: 'App data footprint',
+                },
+                {
+                  label: 'Saved Recordings',
+                  value: dashboardStats ? `${dashboardStats.recordingsStored}` : isDashboardLoading ? 'Loading...' : '0',
+                  helper: 'Stored on this desktop',
+                },
+                {
+                  label: 'Hours Captured',
+                  value: dashboardStats ? `${dashboardStats.hoursCaptured.toFixed(1)} hrs` : isDashboardLoading ? 'Loading...' : '0 hrs',
+                  helper: 'Across local meetings',
+                },
+                {
+                  label: 'Last Session',
+                  value: dashboardStats ? formatSessionDate(dashboardStats.lastSessionAt) : isDashboardLoading ? 'Loading...' : 'No sessions yet',
+                  helper: 'Most recent recording',
+                },
+                {
+                  label: 'Connected Apps',
+                  value: dashboardStats ? `${dashboardStats.connectedApps} / 2 ready` : isDashboardLoading ? 'Loading...' : '0 / 2 ready',
+                  helper: 'Google and Notion',
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-2xl border border-white/[0.06] bg-[#111111] px-4 py-4"
                 >
-                  <Play className="h-3.5 w-3.5" />
-                  Start Session
-                </Button>
-              ) : (
-                <Button
-                  onClick={stopMeeting}
-                  variant="outline"
-                  className="h-9 cursor-pointer gap-2 rounded-lg border-white/10 text-sm text-white hover:bg-white/[0.06]"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                  End Meeting
-                </Button>
-              )}
-
-              <Button
-                onClick={openGoogleWorkspace}
-                variant="outline"
-                className="h-9 cursor-pointer gap-2 rounded-lg border-white/10 text-sm text-zinc-300 hover:bg-white/[0.06]"
-              >
-                <Chrome className="h-3.5 w-3.5" />
-                Google Workspace
-              </Button>
-
-              <Button
-                onClick={highlightLast30s}
-                disabled={!isRecording}
-                variant="outline"
-                className="h-9 cursor-pointer gap-2 rounded-lg border-white/10 text-sm text-zinc-400 hover:bg-white/[0.06] disabled:opacity-30"
-              >
-                <Lightbulb className="h-3.5 w-3.5" />
-                Smart Highlight
-              </Button>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                    {item.label}
+                  </p>
+                  <p className="mt-3 text-xl font-semibold text-white">{item.value}</p>
+                  <p className="mt-1 text-xs text-zinc-600">{item.helper}</p>
+                </div>
+              ))}
             </div>
 
-            <div className="mb-6 rounded-2xl border border-white/[0.06] bg-[#111111] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-zinc-500">
-                    Participants
-                  </p>
-                  <p className="mt-1 text-sm text-zinc-300">
-                    {liveParticipants.length > 0
-                      ? `${liveParticipants.length} people detected in this session`
-                      : 'Participants will appear here once voices are detected'}
-                  </p>
-                </div>
+            <div className="mb-6 grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
+              <Card className="border-white/[0.06] bg-[#111111]">
+                <CardHeader className="pb-4">
+                  <CardTitle className="text-base font-semibold text-white">Session Control</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!isRecording ? (
+                      <Button
+                        onClick={() => void openSessionLauncher()}
+                        disabled={!apiKeyReady}
+                        variant="outline"
+                        className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-white hover:bg-white/[0.06]"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        Start Session
+                      </Button>
+                    ) : (
+                      <Button
+                        onClick={stopMeeting}
+                        variant="outline"
+                        className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-white hover:bg-white/[0.06]"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        End Meeting
+                      </Button>
+                    )}
 
-                <div className="flex flex-wrap gap-2">
-                  {liveParticipants.map((participant, index) => (
-                    <span
-                      key={participant.id}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                        PARTICIPANT_BADGES[index % PARTICIPANT_BADGES.length]
-                      }`}
+                    <Button
+                      onClick={openGoogleWorkspace}
+                      variant="outline"
+                      className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-300 hover:bg-white/[0.06]"
                     >
-                      {participant.label}
-                    </span>
-                  ))}
-                </div>
+                      <Chrome className="h-3.5 w-3.5" />
+                      Google Workspace
+                    </Button>
+
+                    <Button
+                      onClick={highlightLast30s}
+                      disabled={!isRecording}
+                      variant="outline"
+                      className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-400 hover:bg-white/[0.06] disabled:opacity-30"
+                    >
+                      <Lightbulb className="h-3.5 w-3.5" />
+                      Smart Highlight
+                    </Button>
+                  </div>
+
+                  <div className="rounded-2xl border border-white/[0.06] bg-black/20 p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                      Quick Templates
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {SESSION_TEMPLATE_PRESETS.map((template) => (
+                        <Button
+                          key={template.id}
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void openSessionLauncher(template)}
+                          className="cursor-pointer rounded-full border-white/[0.06] bg-[#121212] text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+                        >
+                          {template.label}
+                        </Button>
+                      ))}
+                    </div>
+                    <p className="mt-3 text-xs text-zinc-600">
+                      Use a template to prefill the title, tag, and meeting mode before you launch the session.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-white/[0.06] bg-black/20 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                          Participants
+                        </p>
+                        <p className="mt-1 text-sm text-zinc-300">
+                          {liveParticipants.length > 0
+                            ? `${liveParticipants.length} people detected in this session`
+                            : 'Participants will appear here once voices are detected'}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {liveParticipants.map((participant, index) => (
+                          <span
+                            key={participant.id}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                              PARTICIPANT_BADGES[index % PARTICIPANT_BADGES.length]
+                            }`}
+                          >
+                            {participant.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="space-y-6">
+                <Card className="border-white/[0.06] bg-[#111111]">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base font-semibold text-white">System Health</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    {[
+                      { label: 'Mic Device', value: dashboardStats?.audioInputDevice || 'Not configured', ready: Boolean(dashboardStats?.audioInputDevice) },
+                      { label: 'Deepgram', value: apiKeyReady ? 'Ready' : 'Needs API key', ready: apiKeyReady },
+                      { label: 'Notion', value: notionConnected ? 'Connected' : 'Not connected', ready: notionConnected },
+                      { label: 'Google Meet', value: googleConnected ? 'Connected' : 'Not connected', ready: googleConnected },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-white">{item.label}</p>
+                          <p className="mt-1 text-xs text-zinc-500">{item.value}</p>
+                        </div>
+                        <Badge
+                          className={
+                            item.ready
+                              ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
+                              : 'border-amber-500/20 bg-amber-500/10 text-amber-200'
+                          }
+                        >
+                          {item.ready ? 'Ready' : 'Attention'}
+                        </Badge>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+
+                <Card className="border-white/[0.06] bg-[#111111]">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base font-semibold text-white">Storage Breakdown</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="rounded-full bg-white/[0.06] p-1">
+                      <div
+                        className="h-2 rounded-full bg-gradient-to-r from-sky-400 to-emerald-300"
+                        style={{
+                          width: `${
+                            dashboardStats?.totalStorageBytes
+                              ? Math.min(100, (dashboardStats.localStorageBytes / dashboardStats.totalStorageBytes) * 100)
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Audio Files</p>
+                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.audioStorageBytes)}</p>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Markdown Exports</p>
+                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.notionExportBytes)}</p>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Database</p>
+                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.databaseBytes)}</p>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Free Disk</p>
+                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.freeStorageBytes)}</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
               </div>
+            </div>
+
+            <div className="mb-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
+              <Card className="border-white/[0.06] bg-[#111111]">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base font-semibold text-white">Recent Sessions</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {dashboardSessions.length > 0 ? (
+                    dashboardSessions.slice(0, 4).map((session) => (
+                      <button
+                        key={session.id}
+                        onClick={() => handleNavigateToReview(session.id)}
+                        className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3 text-left transition-colors hover:bg-white/[0.03]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-white">{session.title}</p>
+                          <p className="mt-1 text-xs text-zinc-500">
+                            {formatSessionDate(session.startTime)} · {formatShortDuration(session)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {!!session.tags?.length && (
+                            <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                              {session.tags[0]}
+                            </Badge>
+                          )}
+                          <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                            {session.status}
+                          </Badge>
+                        </div>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-white/[0.08] bg-black/20 px-4 py-6 text-center">
+                      <p className="text-sm text-zinc-400">
+                        {isDashboardLoading ? 'Loading recent sessions...' : 'No recorded sessions yet.'}
+                      </p>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="border-white/[0.06] bg-[#111111]">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base font-semibold text-white">Workspace Snapshot</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                      Current Session
+                    </p>
+                    <p className="mt-2 text-sm text-zinc-300">
+                      {isRecording
+                        ? `Recording ${sessionLabel} with ${currentSessionTags.length || 0} tag${currentSessionTags.length === 1 ? '' : 's'}`
+                        : 'No active recording. Use Start Session or one of the templates above.'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                      Auto-sync Readiness
+                    </p>
+                    <p className="mt-2 text-sm text-zinc-300">
+                      {notionConnected
+                        ? 'Notion is ready for page-first export after the meeting ends.'
+                        : 'Connect Notion if you want sessions to land directly in your workspace.'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                      Google Meet Launch
+                    </p>
+                    <p className="mt-2 text-sm text-zinc-300">
+                      {googleConnected
+                        ? 'Instant Google Meet can launch a browser meeting and local recording together.'
+                        : 'Connect Google if you want one-click instant Meet sessions.'}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
             </div>
 
             {!apiKeyReady && (
@@ -1242,7 +1640,7 @@ function App() {
       </Dialog>
 
       {isRecording && meetingId && (
-        <div className="pointer-events-none fixed left-1/2 top-12 z-40 w-full max-w-[720px] -translate-x-1/2 px-4">
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 w-full max-w-[720px] -translate-x-1/2 px-4">
           <div className="pointer-events-auto rounded-[24px] border border-white/[0.08] bg-black/85 px-5 py-4 shadow-[0_20px_80px_rgba(0,0,0,0.45)] backdrop-blur-xl">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0">
