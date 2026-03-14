@@ -127,6 +127,10 @@ interface RecordingListItem {
   chunkCount: number;
 }
 
+interface TrayActionPayload {
+  action?: string;
+}
+
 interface SessionTemplatePreset {
   id: string;
   label: string;
@@ -1011,6 +1015,79 @@ function App() {
     toast.info('Use the Google workspace to create a Meet and schedule it in your calendar.');
   };
 
+  useEffect(() => {
+    const trayActionPromise = listen<TrayActionPayload>('tray_action', async (event) => {
+      const action = event.payload?.action;
+      if (!action) {
+        return;
+      }
+
+      if (action === 'open_settings') {
+        openSettingsWorkspace();
+        return;
+      }
+
+      if (action === 'open_google') {
+        setCurrentView('google');
+        return;
+      }
+
+      if (action === 'open_notion') {
+        openNotionWorkspace();
+        return;
+      }
+
+      if (action === 'open_review_latest') {
+        if (authViewState !== 'authenticated') {
+          toast.info('Sign in to open meeting review from the tray.');
+          return;
+        }
+
+        try {
+          const meetings = await invoke<RecordingListItem[]>('get_all_meetings');
+          if (meetings.length > 0) {
+            handleNavigateToReview(meetings[0].id);
+          } else {
+            setCurrentView('home');
+            toast.info('No meetings available yet.');
+          }
+        } catch (error) {
+          toast.error(`Failed to load meetings: ${error}`);
+        }
+        return;
+      }
+
+      if (action === 'start_session' || action === 'start_instant_google_meet') {
+        if (authViewState !== 'authenticated') {
+          toast.info('Sign in to start a session from the tray.');
+          return;
+        }
+
+        setCurrentView('meetings');
+
+        if (isRecording) {
+          toast.info('A meeting is already recording.');
+          return;
+        }
+
+        if (action === 'start_instant_google_meet') {
+          await openSessionLauncher({
+            mode: 'instant_google_meet',
+            title: 'Instant Google Meet',
+            tag: recordingDefaults.defaultTag,
+          });
+          return;
+        }
+
+        await openSessionLauncher();
+      }
+    });
+
+    return () => {
+      void trayActionPromise.then((unlisten) => unlisten());
+    };
+  }, [authViewState, isRecording, recordingDefaults.defaultTag]);
+
   const handleNavigate = (view: string) => {
     if (view === 'review' && reviewMeetingId) {
       setCurrentView('review');
@@ -1026,6 +1103,14 @@ function App() {
   const handleNavigateToReview = (nextMeetingId: string) => {
     setReviewMeetingId(nextMeetingId);
     setCurrentView('review');
+  };
+
+  const openNotionWorkspace = () => {
+    setCurrentView('notion');
+  };
+
+  const openSettingsWorkspace = () => {
+    setCurrentView('settings');
   };
 
   const sessionLabel = meetingTitle || (meetingId ? 'Active Meeting' : 'No Active Meeting');

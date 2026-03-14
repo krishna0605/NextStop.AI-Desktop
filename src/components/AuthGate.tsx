@@ -90,7 +90,13 @@ export function AuthGate({ loading, onSignIn, onSignUp, onGoogleSignIn }: AuthGa
           className="flex flex-col justify-between rounded-[32px] border border-white/[0.08] bg-white/[0.03] p-8 backdrop-blur-xl lg:p-10"
         >
           <div>
-            <div className="inline-flex items-center gap-3 rounded-full border border-sky-500/20 bg-sky-500/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.24em] text-sky-200">
+            <img
+              src="/branding/nextstop-wordmark.svg"
+              alt="NextStop AI"
+              className="h-12 w-auto object-contain"
+            />
+
+            <div className="mt-6 inline-flex items-center gap-3 rounded-full border border-sky-500/20 bg-sky-500/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.24em] text-sky-200">
               <ShieldCheck className="h-4 w-4" />
               Secure Desktop Access
             </div>

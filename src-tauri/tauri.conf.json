@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RuntimeBroker",
+  "productName": "NextStop AI",
   "version": "1.0.0",
   "identifier": "com.nextstop.ai",
   "build": {

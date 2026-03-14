@@ -19,7 +19,7 @@ pub mod stealth;
 pub mod tray;
 
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -69,7 +69,20 @@ pub fn run() {
                 app.manage(Mutex::new(me));
             }
 
+            crate::tray::create_tray(&handle)?;
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                let _ = window.app_handle().emit("tray_hidden_to_background", ());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_auth_status,

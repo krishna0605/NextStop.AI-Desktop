@@ -7,7 +7,6 @@ import {
   MonitorPlay,
   Puzzle,
   Settings,
-  SquareTerminal,
 } from 'lucide-react';
 
 interface NavSidebarProps {
@@ -30,10 +29,14 @@ export const NavSidebar: React.FC<NavSidebarProps> = ({ currentView, onNavigate 
     <nav className="flex h-full w-[78px] shrink-0 flex-col items-center border-r border-white/[0.08] bg-black py-6">
       <button
         onClick={() => onNavigate('home')}
-        className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-white text-black transition-transform hover:scale-[1.02]"
+        className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-[16px] transition-transform hover:scale-[1.02]"
         aria-label="Open home"
       >
-        <SquareTerminal className="h-6 w-6" />
+        <img
+          src="/branding/nextstop-icon-1024.png"
+          alt="NextStop AI"
+          className="h-12 w-12 object-contain"
+        />
       </button>
 
       <div className="mt-14 flex flex-1 flex-col items-center gap-5">
