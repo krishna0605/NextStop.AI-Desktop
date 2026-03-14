@@ -135,6 +135,26 @@ interface SessionTemplatePreset {
   mode: SessionMode;
 }
 
+type AiProviderId =
+  | 'deepgram'
+  | 'openai'
+  | 'openrouter'
+  | 'anthropic'
+  | 'gemini'
+  | 'groq'
+  | 'mistral'
+  | 'perplexity';
+
+interface AiProviderDefinition {
+  id: AiProviderId;
+  label: string;
+  description: string;
+  placeholder: string;
+  defaultModel: string;
+  keyLabel: string;
+  supportsFallback?: boolean;
+}
+
 type SessionMode = 'record_existing' | 'instant_google_meet' | 'quick_local_notes';
 
 interface ActiveSessionMeta {
@@ -167,6 +187,111 @@ const SESSION_TEMPLATE_PRESETS: SessionTemplatePreset[] = [
   { id: 'one-on-one', label: '1:1', title: '1:1 Check-in', tag: 'Leadership', mode: 'record_existing' },
   { id: 'quick-notes', label: 'Quick Notes', title: 'Quick Notes', tag: 'Research', mode: 'quick_local_notes' },
 ];
+const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
+  {
+    id: 'deepgram',
+    label: 'Deepgram',
+    description: 'Used for live transcription and real-time meeting intelligence.',
+    placeholder: 'dg-...',
+    defaultModel: 'nova-3',
+    keyLabel: 'Transcription',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    description: 'Best for polished final summaries and flexible downstream workflows.',
+    placeholder: 'sk-...',
+    defaultModel: 'gpt-4.1-mini',
+    keyLabel: 'LLM',
+    supportsFallback: true,
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    description: 'Route across multiple models from one API key and use it as a fallback hub.',
+    placeholder: 'sk-or-...',
+    defaultModel: 'openai/gpt-4.1-mini',
+    keyLabel: 'Router',
+    supportsFallback: true,
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    description: 'Great for long-form reasoning, decisions, and careful post-meeting writing.',
+    placeholder: 'sk-ant-...',
+    defaultModel: 'claude-3-5-sonnet-latest',
+    keyLabel: 'LLM',
+    supportsFallback: true,
+  },
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    description: 'Useful if your team already relies on Google-first workflows.',
+    placeholder: 'AIza...',
+    defaultModel: 'gemini-1.5-pro',
+    keyLabel: 'LLM',
+    supportsFallback: true,
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    description: 'Fast inference for lightweight follow-ups and quick action extraction.',
+    placeholder: 'gsk_...',
+    defaultModel: 'llama-3.1-70b-versatile',
+    keyLabel: 'LLM',
+    supportsFallback: true,
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    description: 'Useful as an alternative open-model provider for summaries and drafting.',
+    placeholder: 'mistral-...',
+    defaultModel: 'mistral-large-latest',
+    keyLabel: 'LLM',
+    supportsFallback: true,
+  },
+  {
+    id: 'perplexity',
+    label: 'Perplexity',
+    description: 'Good future option for search-aware drafting and research workflows.',
+    placeholder: 'pplx-...',
+    defaultModel: 'sonar-small-online',
+    keyLabel: 'Research',
+    supportsFallback: true,
+  },
+];
+const DEFAULT_PROVIDER_KEYS = AI_PROVIDER_DEFINITIONS.reduce(
+  (acc, provider) => {
+    acc[provider.id] = '';
+    return acc;
+  },
+  {} as Record<AiProviderId, string>,
+);
+const DEFAULT_PROVIDER_MODELS = AI_PROVIDER_DEFINITIONS.reduce(
+  (acc, provider) => {
+    acc[provider.id] = provider.defaultModel;
+    return acc;
+  },
+  {} as Record<AiProviderId, string>,
+);
+const DEFAULT_PROVIDER_VISIBILITY = AI_PROVIDER_DEFINITIONS.reduce(
+  (acc, provider) => {
+    acc[provider.id] = false;
+    return acc;
+  },
+  {} as Record<AiProviderId, boolean>,
+);
+const DEFAULT_MODEL_ROUTING = {
+  liveIntelligence: 'deepgram / nova-3',
+  finalSummary: 'openai / gpt-4.1-mini',
+  actionItems: 'openrouter / openai/gpt-4.1-mini',
+  emailDrafts: 'anthropic / claude-3-5-sonnet-latest',
+};
+const DEFAULT_RECORDING_DEFAULTS = {
+  defaultTag: 'Engineering',
+  autoOpenReview: true,
+  autoSyncToNotion: false,
+};
 const NONE_VALUE = '__none__';
 
 function App() {
@@ -181,9 +306,15 @@ function App() {
   const [_setupComplete, setSetupComplete] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [activeSessionMeta, setActiveSessionMeta] = useState<ActiveSessionMeta | null>(null);
-  const [apiKey, setApiKey] = useState('');
   const [apiKeyReady, setApiKeyReady] = useState(false);
-  const [showApiKey, setShowApiKey] = useState(false);
+  const [providerKeys, setProviderKeys] = useState<Record<AiProviderId, string>>(DEFAULT_PROVIDER_KEYS);
+  const [providerModels, setProviderModels] = useState<Record<AiProviderId, string>>(DEFAULT_PROVIDER_MODELS);
+  const [showProviderKeys, setShowProviderKeys] = useState<Record<AiProviderId, boolean>>(DEFAULT_PROVIDER_VISIBILITY);
+  const [selectedSettingsProvider, setSelectedSettingsProvider] = useState<AiProviderId>('openrouter');
+  const [fallbackProvider, setFallbackProvider] = useState<AiProviderId>('openrouter');
+  const [modelRouting, setModelRouting] = useState(DEFAULT_MODEL_ROUTING);
+  const [recordingDefaults, setRecordingDefaults] = useState(DEFAULT_RECORDING_DEFAULTS);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [liveParticipants, setLiveParticipants] = useState<LiveParticipant[]>([]);
   const [sessionLauncherOpen, setSessionLauncherOpen] = useState(false);
@@ -368,16 +499,11 @@ function App() {
       return;
     }
 
-    invoke<string | null>('get_api_key', { provider: 'deepgram' }).then((key) => {
-      if (key) {
-        setApiKey(key);
-        setApiKeyReady(true);
-      }
-    });
+    void loadSettingsWorkspace();
   }, [authViewState]);
 
   useEffect(() => {
-    if (authViewState === 'authenticated' && currentView === 'meetings') {
+    if (authViewState === 'authenticated' && (currentView === 'meetings' || currentView === 'settings')) {
       void loadRecordingDashboard();
     }
   }, [authViewState, currentView]);
@@ -388,7 +514,7 @@ function App() {
     }
 
     const unlistenPromise = listen('meetings_changed', () => {
-      if (currentView === 'meetings') {
+      if (currentView === 'meetings' || currentView === 'settings') {
         void loadRecordingDashboard();
       }
     });
@@ -458,17 +584,146 @@ function App() {
     };
   }, [meetingId]);
 
-  const saveApiKey = async () => {
-    if (!apiKey) {
-      return;
-    }
-
+  const loadSettingsWorkspace = async () => {
     try {
-      await invoke('set_api_key', { provider: 'deepgram', key: apiKey });
-      setApiKeyReady(true);
-      toast.success('Deepgram API key saved');
+      const [
+        providerKeyPairs,
+        providerModelPairs,
+        nextFallbackProvider,
+        nextLiveIntelligence,
+        nextFinalSummary,
+        nextActionItems,
+        nextEmailDrafts,
+        nextDefaultTag,
+        nextAutoOpenReview,
+        nextAutoSyncToNotion,
+      ] = await Promise.all([
+        Promise.all(
+          AI_PROVIDER_DEFINITIONS.map(async (provider) => [
+            provider.id,
+            (await invoke<string | null>('get_api_key', { provider: provider.id })) ?? '',
+          ] as const),
+        ),
+        Promise.all(
+          AI_PROVIDER_DEFINITIONS.map(async (provider) => [
+            provider.id,
+            (await invoke<string | null>('get_app_preference', {
+              key: `ai_provider_model_${provider.id}`,
+            })) ?? provider.defaultModel,
+          ] as const),
+        ),
+        invoke<string | null>('get_app_preference', { key: 'ai_fallback_provider' }),
+        invoke<string | null>('get_app_preference', { key: 'ai_model_live_intelligence' }),
+        invoke<string | null>('get_app_preference', { key: 'ai_model_final_summary' }),
+        invoke<string | null>('get_app_preference', { key: 'ai_model_action_items' }),
+        invoke<string | null>('get_app_preference', { key: 'ai_model_email_drafts' }),
+        invoke<string | null>('get_app_preference', { key: 'recording_default_tag' }),
+        invoke<string | null>('get_app_preference', { key: 'recording_default_auto_open_review' }),
+        invoke<string | null>('get_app_preference', { key: 'recording_default_auto_sync_notion' }),
+      ]);
+
+      const nextProviderKeys = { ...DEFAULT_PROVIDER_KEYS };
+      for (const [providerId, key] of providerKeyPairs) {
+        nextProviderKeys[providerId] = key;
+      }
+
+      const nextProviderModels = { ...DEFAULT_PROVIDER_MODELS };
+      for (const [providerId, model] of providerModelPairs) {
+        nextProviderModels[providerId] = model;
+      }
+
+      setProviderKeys(nextProviderKeys);
+      setProviderModels(nextProviderModels);
+      setApiKeyReady(Boolean(nextProviderKeys.deepgram.trim()));
+
+      if (nextFallbackProvider && AI_PROVIDER_DEFINITIONS.some((provider) => provider.id === nextFallbackProvider)) {
+        setFallbackProvider(nextFallbackProvider as AiProviderId);
+      } else {
+        setFallbackProvider('openrouter');
+      }
+
+      setModelRouting({
+        liveIntelligence: nextLiveIntelligence || DEFAULT_MODEL_ROUTING.liveIntelligence,
+        finalSummary: nextFinalSummary || DEFAULT_MODEL_ROUTING.finalSummary,
+        actionItems: nextActionItems || DEFAULT_MODEL_ROUTING.actionItems,
+        emailDrafts: nextEmailDrafts || DEFAULT_MODEL_ROUTING.emailDrafts,
+      });
+
+      setRecordingDefaults({
+        defaultTag: nextDefaultTag || DEFAULT_RECORDING_DEFAULTS.defaultTag,
+        autoOpenReview:
+          nextAutoOpenReview == null
+            ? DEFAULT_RECORDING_DEFAULTS.autoOpenReview
+            : nextAutoOpenReview === 'true',
+        autoSyncToNotion:
+          nextAutoSyncToNotion == null
+            ? DEFAULT_RECORDING_DEFAULTS.autoSyncToNotion
+            : nextAutoSyncToNotion === 'true',
+      });
     } catch (error) {
-      toast.error(`Error saving API key: ${error}`);
+      console.error('[Settings] Failed to load AI workspace:', error);
+    }
+  };
+
+  const saveSettingsWorkspace = async () => {
+    try {
+      setIsSavingSettings(true);
+
+      await Promise.all([
+        ...AI_PROVIDER_DEFINITIONS.map((provider) =>
+          invoke('set_api_key', {
+            provider: provider.id,
+            key: providerKeys[provider.id] ?? '',
+          }),
+        ),
+        ...AI_PROVIDER_DEFINITIONS.map((provider) =>
+          invoke('set_app_preference', {
+            key: `ai_provider_model_${provider.id}`,
+            value: providerModels[provider.id] ?? provider.defaultModel,
+          }),
+        ),
+        invoke('set_app_preference', { key: 'ai_fallback_provider', value: fallbackProvider }),
+        invoke('set_app_preference', {
+          key: 'ai_model_live_intelligence',
+          value: modelRouting.liveIntelligence,
+        }),
+        invoke('set_app_preference', {
+          key: 'ai_model_final_summary',
+          value: modelRouting.finalSummary,
+        }),
+        invoke('set_app_preference', {
+          key: 'ai_model_action_items',
+          value: modelRouting.actionItems,
+        }),
+        invoke('set_app_preference', {
+          key: 'ai_model_email_drafts',
+          value: modelRouting.emailDrafts,
+        }),
+        invoke('set_app_preference', {
+          key: 'recording_default_tag',
+          value: recordingDefaults.defaultTag,
+        }),
+        invoke('set_app_preference', {
+          key: 'recording_default_auto_open_review',
+          value: String(recordingDefaults.autoOpenReview),
+        }),
+        invoke('set_app_preference', {
+          key: 'recording_default_auto_sync_notion',
+          value: String(recordingDefaults.autoSyncToNotion),
+        }),
+      ]);
+
+      setApiKeyReady(Boolean((providerKeys.deepgram ?? '').trim()));
+      setAutoSyncToNotion(recordingDefaults.autoSyncToNotion);
+      setOpenReviewAfterFinish(recordingDefaults.autoOpenReview);
+      if (recordingDefaults.defaultTag.trim()) {
+        setSelectedSessionTag(recordingDefaults.defaultTag.trim());
+      }
+      toast.success('Settings saved');
+    } catch (error) {
+      toast.error(`Failed to save settings: ${error}`);
+    } finally {
+      setIsSavingSettings(false);
     }
   };
 
@@ -553,11 +808,11 @@ function App() {
     })}`;
 
     setSessionTitleDraft(preset?.title || defaultTitle);
-    setSelectedSessionTag(preset?.tag || '');
+    setSelectedSessionTag(preset?.tag || recordingDefaults.defaultTag || '');
     setCustomSessionTag('');
     setSessionMode(preset?.mode || 'record_existing');
-    setAutoSyncToNotion(true);
-    setOpenReviewAfterFinish(true);
+    setAutoSyncToNotion(recordingDefaults.autoSyncToNotion);
+    setOpenReviewAfterFinish(recordingDefaults.autoOpenReview);
     setSessionLauncherOpen(true);
     setIsLoadingSessionOptions(true);
 
@@ -811,9 +1066,18 @@ function App() {
     }
 
     if (currentView === 'settings') {
+      const configuredProviderCount = AI_PROVIDER_DEFINITIONS.filter(
+        (provider) => Boolean((providerKeys[provider.id] ?? '').trim()),
+      ).length;
+      const selectedProvider =
+        AI_PROVIDER_DEFINITIONS.find((provider) => provider.id === selectedSettingsProvider) ??
+        AI_PROVIDER_DEFINITIONS[0];
+      const selectedProviderConfigured = Boolean((providerKeys[selectedProvider.id] ?? '').trim());
+      const selectedProviderVisible = showProviderKeys[selectedProvider.id];
+
       return (
         <ScrollArea className="h-full">
-          <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:px-6 lg:px-8 relative">
+          <div className="relative mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
@@ -821,7 +1085,7 @@ function App() {
             >
               <h1 className="text-3xl font-bold tracking-tight text-white">Settings</h1>
               <p className="mt-1.5 text-sm text-zinc-500">
-                Manage your account preferences, API integrations, and audio configurations.
+                Manage AI providers, model routing, recording defaults, storage, and integration health.
               </p>
             </motion.div>
 
@@ -829,41 +1093,237 @@ function App() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.1 }}
+              className="grid grid-cols-1 gap-6 xl:grid-cols-[1.1fr_0.9fr]"
             >
-              <Card className="bg-[#1C1C1C] border-white/[0.06]">
-                <CardHeader className="pb-4">
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+                <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
-                    <KeyRound className="h-4 w-4 text-zinc-400" /> API Configuration
+                    <KeyRound className="h-4 w-4 text-zinc-400" /> AI Workspace
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="deepgram-key" className="text-sm font-medium text-zinc-400">
-                      Deepgram API Key
-                    </Label>
-                    <div className="relative">
-                      <Input
-                        id="deepgram-key"
-                        type={showApiKey ? 'text' : 'password'}
-                        value={apiKey}
-                        onChange={(event) => setApiKey(event.target.value)}
-                        placeholder="Enter Deepgram API Key"
-                        className="h-11 rounded-lg bg-[#111111] border-white/[0.06] pr-12 text-sm text-zinc-300 placeholder:text-zinc-700"
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setShowApiKey(!showApiKey)}
-                        className="absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 cursor-pointer text-zinc-500 hover:text-white"
-                      >
-                        {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </Button>
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Providers Configured
+                      </p>
+                      <p className="mt-3 text-2xl font-semibold text-white">
+                        {configuredProviderCount} / {AI_PROVIDER_DEFINITIONS.length}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-600">Bring your own API keys when credits run low.</p>
                     </div>
-                    <p className="text-xs text-zinc-600">
-                      {apiKeyReady
-                        ? 'Configured for real-time transcription.'
-                        : 'Your API key is used for real-time transcription services.'}
-                    </p>
+                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Fallback Provider
+                      </p>
+                      <p className="mt-3 text-lg font-semibold text-white">
+                        {AI_PROVIDER_DEFINITIONS.find((provider) => provider.id === fallbackProvider)?.label || 'OpenRouter'}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-600">Used when built-in credits or the primary route are unavailable.</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Local Storage
+                      </p>
+                      <p className="mt-3 text-lg font-semibold text-white">
+                        {dashboardStats?.totalStorageBytes
+                          ? `${formatBytes(dashboardStats.localStorageBytes)} / ${formatBytes(dashboardStats.totalStorageBytes)}`
+                          : formatBytes(dashboardStats?.localStorageBytes)}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-600">Includes recordings, exports, and the desktop database.</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Recording Defaults
+                      </p>
+                      <p className="mt-3 text-lg font-semibold text-white">{recordingDefaults.defaultTag}</p>
+                      <p className="mt-1 text-xs text-zinc-600">
+                        {recordingDefaults.autoOpenReview ? 'Open review on' : 'Open review off'} · {recordingDefaults.autoSyncToNotion ? 'Notion sync on' : 'Notion sync off'}
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
+                    <Shield className="h-4 w-4 text-zinc-400" /> Integration Health
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {[
+                    { label: 'Deepgram', value: apiKeyReady ? 'Ready for transcription' : 'Needs API key', ready: apiKeyReady },
+                    { label: 'Notion', value: notionConnected ? 'Connected' : 'Not connected', ready: notionConnected },
+                    { label: 'Google Meet', value: googleConnected ? 'Connected' : 'Not connected', ready: googleConnected },
+                    { label: 'Audio Input', value: dashboardStats?.audioInputDevice || 'Not configured', ready: Boolean(dashboardStats?.audioInputDevice) },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-white">{item.label}</p>
+                        <p className="mt-1 text-xs text-zinc-500">{item.value}</p>
+                      </div>
+                      <Badge className={item.ready ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'}>
+                        {item.ready ? 'Ready' : 'Attention'}
+                      </Badge>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.2 }}
+            >
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+                <CardHeader className="pb-4">
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
+                    <KeyRound className="h-4 w-4 text-zinc-400" /> Bring Your Own AI
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div>
+                      <p className="text-sm font-semibold text-white">Fallback Provider</p>
+                      <p className="mt-1 text-xs text-zinc-600">Used when built-in credits or the primary path are unavailable.</p>
+                    </div>
+                    <Select value={fallbackProvider} onValueChange={(value) => setFallbackProvider(value as AiProviderId)}>
+                      <SelectTrigger className="h-11 w-[220px] border-white/[0.06] bg-zinc-950 text-sm text-zinc-300">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {AI_PROVIDER_DEFINITIONS.filter((provider) => provider.supportsFallback).map((provider) => (
+                          <SelectItem key={provider.id} value={provider.id}>
+                            {provider.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="grid gap-4 xl:grid-cols-[0.42fr_0.58fr]">
+                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
+                        Provider
+                      </Label>
+                      <Select
+                        value={selectedSettingsProvider}
+                        onValueChange={(value) => setSelectedSettingsProvider(value as AiProviderId)}
+                      >
+                        <SelectTrigger className="mt-2 h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {AI_PROVIDER_DEFINITIONS.map((provider) => (
+                            <SelectItem key={provider.id} value={provider.id}>
+                              {provider.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+
+                      <div className="mt-4 rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-semibold text-white">{selectedProvider.label}</p>
+                          <Badge
+                            className={
+                              selectedProviderConfigured
+                                ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
+                                : 'border-zinc-700 bg-zinc-800 text-zinc-400'
+                            }
+                          >
+                            {selectedProviderConfigured ? 'Configured' : 'Not set'}
+                          </Badge>
+                        </div>
+                        <p className="mt-2 text-xs leading-6 text-zinc-500">{selectedProvider.description}</p>
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          <Badge variant="outline" className="border-white/[0.08] bg-white/[0.03] text-zinc-400">
+                            {selectedProvider.keyLabel}
+                          </Badge>
+                          {selectedProvider.supportsFallback && (
+                            <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                              Fallback-ready
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold text-white">{selectedProvider.label} Configuration</p>
+                          <p className="mt-1 text-xs text-zinc-600">
+                            Connect one provider at a time here. You can switch providers from the selector whenever you want.
+                          </p>
+                        </div>
+                        <Badge variant="outline" className="border-white/[0.08] bg-white/[0.03] text-zinc-400">
+                          {selectedProvider.id}
+                        </Badge>
+                      </div>
+
+                      <div className="mt-5 space-y-4">
+                        <div className="space-y-2">
+                          <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
+                            API Key
+                          </Label>
+                          <div className="relative">
+                            <Input
+                              type={selectedProviderVisible ? 'text' : 'password'}
+                              value={providerKeys[selectedProvider.id]}
+                              onChange={(event) => {
+                                const nextValue = event.target.value;
+                                setProviderKeys((prev) => ({ ...prev, [selectedProvider.id]: nextValue }));
+                              }}
+                              placeholder={selectedProvider.placeholder}
+                              className="h-11 border-white/[0.06] bg-zinc-950 pr-12 text-sm text-zinc-300"
+                            />
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() =>
+                                setShowProviderKeys((prev) => ({
+                                  ...prev,
+                                  [selectedProvider.id]: !prev[selectedProvider.id],
+                                }))
+                              }
+                              className="absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 cursor-pointer text-zinc-500 hover:text-white"
+                            >
+                              {selectedProviderVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
+                            Default Model
+                          </Label>
+                          <Input
+                            value={providerModels[selectedProvider.id]}
+                            onChange={(event) =>
+                              setProviderModels((prev) => ({
+                                ...prev,
+                                [selectedProvider.id]: event.target.value,
+                              }))
+                            }
+                            placeholder={selectedProvider.defaultModel}
+                            className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
+                          />
+                        </div>
+
+                        <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
+                          <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">How it works</p>
+                          <p className="mt-2 text-sm leading-6 text-zinc-400">
+                            Save the provider you want to use. Then choose which model handles summaries, action items, and drafts in the routing section below.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </CardContent>
               </Card>
@@ -872,9 +1332,127 @@ function App() {
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.15 }}
+              transition={{ delay: 0.24 }}
+              className="grid grid-cols-1 gap-6 xl:grid-cols-[1.1fr_0.9fr]"
             >
-              <Card className="bg-[#1C1C1C] border-white/[0.06]">
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
+                    <Activity className="h-4 w-4 text-zinc-400" /> Model Routing
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label className="text-sm font-medium text-zinc-400">Live Intelligence</Label>
+                    <Input
+                      value={modelRouting.liveIntelligence}
+                      onChange={(event) =>
+                        setModelRouting((prev) => ({ ...prev, liveIntelligence: event.target.value }))
+                      }
+                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-sm font-medium text-zinc-400">Final Summary</Label>
+                    <Input
+                      value={modelRouting.finalSummary}
+                      onChange={(event) =>
+                        setModelRouting((prev) => ({ ...prev, finalSummary: event.target.value }))
+                      }
+                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-sm font-medium text-zinc-400">Action Items</Label>
+                    <Input
+                      value={modelRouting.actionItems}
+                      onChange={(event) =>
+                        setModelRouting((prev) => ({ ...prev, actionItems: event.target.value }))
+                      }
+                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-sm font-medium text-zinc-400">Email Drafts</Label>
+                    <Input
+                      value={modelRouting.emailDrafts}
+                      onChange={(event) =>
+                        setModelRouting((prev) => ({ ...prev, emailDrafts: event.target.value }))
+                      }
+                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
+                    <Mic className="h-4 w-4 text-zinc-400" /> Recording Defaults
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-2">
+                    <Label className="text-sm font-medium text-zinc-400">Default Meeting Tag</Label>
+                    <Select
+                      value={recordingDefaults.defaultTag}
+                      onValueChange={(value) =>
+                        setRecordingDefaults((prev) => ({
+                          ...prev,
+                          defaultTag: value || DEFAULT_RECORDING_DEFAULTS.defaultTag,
+                        }))
+                      }
+                    >
+                      <SelectTrigger className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SESSION_TAG_OPTIONS.map((tag) => (
+                          <SelectItem key={tag} value={tag}>
+                            {tag}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-white">Open Review After Meeting</p>
+                      <p className="text-xs text-zinc-600">Jump straight into Meeting Review when the session ends.</p>
+                    </div>
+                    <Switch
+                      checked={recordingDefaults.autoOpenReview}
+                      onCheckedChange={(checked) =>
+                        setRecordingDefaults((prev) => ({ ...prev, autoOpenReview: checked }))
+                      }
+                      className="cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-white">Auto-sync to Notion</p>
+                      <p className="text-xs text-zinc-600">Automatically push page-first exports when the meeting ends.</p>
+                    </div>
+                    <Switch
+                      checked={recordingDefaults.autoSyncToNotion}
+                      onCheckedChange={(checked) =>
+                        setRecordingDefaults((prev) => ({ ...prev, autoSyncToNotion: checked }))
+                      }
+                      className="cursor-pointer"
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.28 }}
+            >
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-4">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <Mic className="h-4 w-4 text-zinc-400" /> Audio Setup Wizard
@@ -897,10 +1475,53 @@ function App() {
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
+              transition={{ delay: 0.32 }}
               className="grid grid-cols-1 gap-6 xl:grid-cols-2"
             >
-              <Card className="bg-[#1C1C1C] border-white/[0.06]">
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
+                    <Shield className="h-4 w-4 text-zinc-400" /> Storage & Privacy
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Recordings Stored</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{dashboardStats?.recordingsStored ?? 0}</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Hours Captured</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{dashboardStats?.hoursCaptured?.toFixed(1) ?? '0.0'} hrs</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Markdown Exports</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{formatBytes(dashboardStats?.notionExportBytes)}</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Database Size</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{formatBytes(dashboardStats?.databaseBytes)}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-white">Data Collection</p>
+                      <p className="text-xs text-zinc-600">Store transcripts locally for review and exports.</p>
+                    </div>
+                    <Switch defaultChecked className="cursor-pointer" />
+                  </div>
+                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-white">Anonymous Analytics</p>
+                      <p className="text-xs text-zinc-600">Share anonymous app health signals to improve stability.</p>
+                    </div>
+                    <Switch className="cursor-pointer" />
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <UserIcon className="h-4 w-4 text-zinc-400" /> User Profile
@@ -981,14 +1602,19 @@ function App() {
               transition={{ delay: 0.3 }}
               className="flex justify-end gap-3 pt-2"
             >
-              <Button variant="ghost" className="cursor-pointer text-zinc-500 hover:text-zinc-300">
+              <Button
+                variant="ghost"
+                onClick={() => void loadSettingsWorkspace()}
+                className="cursor-pointer text-zinc-500 hover:text-zinc-300"
+              >
                 Discard Changes
               </Button>
               <Button
-                onClick={saveApiKey}
-                className="cursor-pointer bg-white px-6 font-semibold text-black hover:bg-zinc-200"
+                onClick={() => void saveSettingsWorkspace()}
+                disabled={isSavingSettings}
+                className="cursor-pointer bg-white px-6 font-semibold text-black hover:bg-zinc-200 disabled:opacity-60"
               >
-                Save All Preferences
+                {isSavingSettings ? 'Saving...' : 'Save Settings'}
               </Button>
             </motion.div>
           </div>

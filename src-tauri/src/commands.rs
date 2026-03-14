@@ -433,6 +433,35 @@ pub fn get_api_key(db: State<'_, Database>, provider: String) -> Result<Option<S
 }
 
 #[tauri::command]
+pub fn set_app_preference(
+    db: State<'_, Database>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    let trimmed_key = key.trim();
+    if trimmed_key.is_empty() {
+        return Err("Preference key is required".to_string());
+    }
+
+    db.set_setting(trimmed_key.to_string(), value)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_app_preference(
+    db: State<'_, Database>,
+    key: String,
+) -> Result<Option<String>, String> {
+    let trimmed_key = key.trim();
+    if trimmed_key.is_empty() {
+        return Err("Preference key is required".to_string());
+    }
+
+    db.get_setting(trimmed_key.to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn set_audio_input_device(db: State<'_, Database>, name: String) -> Result<(), String> {
     db.set_setting("audio_input_device".to_string(), name)
         .map_err(|e| e.to_string())

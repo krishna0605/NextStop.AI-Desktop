@@ -86,6 +86,8 @@ pub fn run() {
             commands::rename_meeting_participant,
             commands::set_api_key,
             commands::get_api_key,
+            commands::set_app_preference,
+            commands::get_app_preference,
             commands::set_audio_input_device,
             commands::get_audio_input_device,
             commands::start_audio_capture_to_disk,
