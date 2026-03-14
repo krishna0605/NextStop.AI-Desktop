@@ -1,6 +1,35 @@
 use chrono::{DateTime, Duration, Local, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotionRenderOptions {
+    pub include_transcript: bool,
+    pub include_summary: bool,
+    pub include_highlights: bool,
+    pub include_decisions: bool,
+    pub include_action_items: bool,
+    pub include_risks: bool,
+    pub include_follow_up_context: bool,
+    pub include_tags: bool,
+    pub auto_follow_up_detection: bool,
+}
+
+impl Default for NotionRenderOptions {
+    fn default() -> Self {
+        Self {
+            include_transcript: true,
+            include_summary: true,
+            include_highlights: true,
+            include_decisions: true,
+            include_action_items: true,
+            include_risks: true,
+            include_follow_up_context: true,
+            include_tags: true,
+            auto_follow_up_detection: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StructuredMetadataField {
@@ -34,11 +63,16 @@ pub struct StructuredMeetingStats {
 #[derive(Debug, Clone, Serialize)]
 pub struct StructuredMeetingExport {
     pub meeting_title: String,
+    pub meeting_date_label: String,
     pub metadata: Vec<StructuredMetadataField>,
+    pub tags: Vec<String>,
     pub summary_text: String,
     pub highlights: Vec<StructuredHighlight>,
     pub decisions: Vec<String>,
     pub action_items: Vec<StructuredActionItem>,
+    pub risks_and_blockers: Vec<String>,
+    pub follow_up_context: Vec<String>,
+    pub transcript_lines: Vec<String>,
 }
 
 fn title_case_label(label: &str) -> String {
@@ -73,6 +107,10 @@ fn format_datetime_display(value: &DateTime<Utc>) -> String {
         .with_timezone(&Local)
         .format("%b %-d, %Y %-I:%M %p")
         .to_string()
+}
+
+fn format_date_label(value: &DateTime<Utc>) -> String {
+    value.with_timezone(&Local).format("%b %-d, %Y").to_string()
 }
 
 fn format_duration(start: Option<DateTime<Utc>>, end: Option<DateTime<Utc>>) -> Option<String> {
@@ -143,7 +181,14 @@ fn clean_sentence(candidate: &str) -> String {
 fn extract_decisions(summary_text: &str, highlights: &[StructuredHighlight]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut decisions = Vec::new();
-    let decision_markers = ["decided", "agreed", "moving forward", "final call", "will ", "approved"];
+    let decision_markers = [
+        "decided",
+        "agreed",
+        "moving forward",
+        "final call",
+        "will ",
+        "approved",
+    ];
 
     let mut candidates = Vec::new();
     candidates.extend(
@@ -156,10 +201,7 @@ fn extract_decisions(summary_text: &str, highlights: &[StructuredHighlight]) -> 
 
     for candidate in candidates {
         let normalized = candidate.to_lowercase();
-        if decision_markers
-            .iter()
-            .any(|marker| normalized.contains(marker))
-        {
+        if decision_markers.iter().any(|marker| normalized.contains(marker)) {
             let dedupe_key = normalized.replace(char::is_whitespace, " ");
             if seen.insert(dedupe_key) {
                 decisions.push(candidate);
@@ -211,13 +253,100 @@ fn extract_action_items(detail: &serde_json::Value) -> Vec<StructuredActionItem>
         .unwrap_or_default()
 }
 
-pub fn build_structured_export(detail: &serde_json::Value) -> StructuredMeetingExport {
+fn extract_tags(detail: &serde_json::Value) -> Vec<String> {
+    detail["meeting"]["tags"]
+        .as_array()
+        .map(|items| {
+            items.iter()
+                .filter_map(|item| item.as_str())
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+}
+
+fn extract_risks_and_blockers(highlights: &[StructuredHighlight]) -> Vec<String> {
+    highlights
+        .iter()
+        .filter(|highlight| matches!(highlight.label.as_str(), "Risk" | "Blocker"))
+        .map(|highlight| format!("{}: {}", highlight.label, highlight.content))
+        .collect()
+}
+
+fn extract_follow_up_context(
+    summary_text: &str,
+    highlights: &[StructuredHighlight],
+    tags: &[String],
+    auto_follow_up_detection: bool,
+) -> Vec<String> {
+    let mut context = Vec::new();
+
+    if !tags.is_empty() {
+        context.push(format!("Tags: {}", tags.join(", ")));
+    }
+
+    if auto_follow_up_detection {
+        let summary_lower = summary_text.to_lowercase();
+        if ["follow up", "follow-up", "revisit", "next week", "next steps"]
+            .iter()
+            .any(|term| summary_lower.contains(term))
+        {
+            context.push(
+                "This meeting appears to continue a previous discussion or lead into a follow-up."
+                    .to_string(),
+            );
+        }
+
+        let follow_up_highlights = highlights
+            .iter()
+            .filter(|highlight| highlight.label == "Follow-up")
+            .map(|highlight| highlight.content.clone())
+            .collect::<Vec<_>>();
+
+        if !follow_up_highlights.is_empty() {
+            context.extend(follow_up_highlights);
+        }
+    }
+
+    context
+}
+
+fn extract_transcript_lines(detail: &serde_json::Value) -> Vec<String> {
+    detail["transcriptChunks"]
+        .as_array()
+        .map(|chunks| {
+            chunks
+                .iter()
+                .filter_map(|chunk| {
+                    let speaker = chunk["speakerId"].as_str().unwrap_or("Unknown").trim();
+                    let content = chunk["content"].as_str().unwrap_or("").trim();
+                    if content.is_empty() {
+                        None
+                    } else {
+                        Some(format!("{}: {}", speaker, content))
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+}
+
+pub fn build_structured_export(
+    detail: &serde_json::Value,
+    options: &NotionRenderOptions,
+) -> StructuredMeetingExport {
     let meeting = &detail["meeting"];
     let meeting_title = meeting["title"].as_str().unwrap_or("Meeting").to_string();
     let start = parse_datetime(meeting["startTime"].as_str());
     let end = parse_datetime(meeting["endTime"].as_str());
+    let meeting_date_label = start
+        .as_ref()
+        .map(format_date_label)
+        .unwrap_or_else(|| "Undated".to_string());
     let participants = extract_participants(detail);
     let summary_text = extract_summary(detail);
+    let tags = extract_tags(detail);
 
     let highlights = detail["highlights"]
         .as_array()
@@ -238,6 +367,10 @@ pub fn build_structured_export(detail: &serde_json::Value) -> StructuredMeetingE
 
     let decisions = extract_decisions(&summary_text, &highlights);
     let action_items = extract_action_items(detail);
+    let risks_and_blockers = extract_risks_and_blockers(&highlights);
+    let follow_up_context =
+        extract_follow_up_context(&summary_text, &highlights, &tags, options.auto_follow_up_detection);
+    let transcript_lines = extract_transcript_lines(detail);
 
     let mut metadata = Vec::new();
     if let Some(start_value) = start.as_ref() {
@@ -275,15 +408,49 @@ pub fn build_structured_export(detail: &serde_json::Value) -> StructuredMeetingE
 
     StructuredMeetingExport {
         meeting_title,
+        meeting_date_label,
         metadata,
+        tags,
         summary_text,
         highlights,
         decisions,
         action_items,
+        risks_and_blockers,
+        follow_up_context,
+        transcript_lines,
     }
 }
 
-pub fn build_markdown(export: &StructuredMeetingExport) -> String {
+pub fn build_page_title(
+    export: &StructuredMeetingExport,
+    title_template: &str,
+    override_title: Option<&str>,
+) -> String {
+    if let Some(title) = override_title {
+        if !title.trim().is_empty() {
+            return title.trim().to_string();
+        }
+    }
+
+    let template = if title_template.trim().is_empty() {
+        "{meeting_title} - {date}"
+    } else {
+        title_template
+    };
+
+    let tags = if export.tags.is_empty() {
+        String::new()
+    } else {
+        export.tags.join(", ")
+    };
+
+    template
+        .replace("{meeting_title}", &export.meeting_title)
+        .replace("{date}", &export.meeting_date_label)
+        .replace("{tags}", &tags)
+}
+
+pub fn build_markdown(export: &StructuredMeetingExport, options: &NotionRenderOptions) -> String {
     let mut markdown = format!("# {}\n\n", export.meeting_title);
 
     if !export.metadata.is_empty() {
@@ -294,15 +461,25 @@ pub fn build_markdown(export: &StructuredMeetingExport) -> String {
         markdown.push('\n');
     }
 
-    markdown.push_str("## AI Summary\n\n");
-    if export.summary_text.trim().is_empty() {
-        markdown.push_str("No summary generated.\n\n");
-    } else {
-        markdown.push_str(export.summary_text.trim());
-        markdown.push_str("\n\n");
+    if options.include_tags && !export.tags.is_empty() {
+        markdown.push_str("## Tags\n\n");
+        for tag in &export.tags {
+            markdown.push_str(&format!("- {}\n", tag));
+        }
+        markdown.push('\n');
     }
 
-    if !export.highlights.is_empty() {
+    if options.include_summary {
+        markdown.push_str("## AI Summary\n\n");
+        if export.summary_text.trim().is_empty() {
+            markdown.push_str("No summary generated.\n\n");
+        } else {
+            markdown.push_str(export.summary_text.trim());
+            markdown.push_str("\n\n");
+        }
+    }
+
+    if options.include_highlights && !export.highlights.is_empty() {
         markdown.push_str("## Smart Highlights\n\n");
         for highlight in &export.highlights {
             markdown.push_str(&format!(
@@ -313,7 +490,7 @@ pub fn build_markdown(export: &StructuredMeetingExport) -> String {
         markdown.push('\n');
     }
 
-    if !export.decisions.is_empty() {
+    if options.include_decisions && !export.decisions.is_empty() {
         markdown.push_str("## Decisions\n\n");
         for decision in &export.decisions {
             markdown.push_str(&format!("- {}\n", decision));
@@ -321,7 +498,7 @@ pub fn build_markdown(export: &StructuredMeetingExport) -> String {
         markdown.push('\n');
     }
 
-    if !export.action_items.is_empty() {
+    if options.include_action_items && !export.action_items.is_empty() {
         markdown.push_str("## Action Items\n\n");
         for item in &export.action_items {
             let status = if item.status == "done" { "x" } else { " " };
@@ -342,10 +519,37 @@ pub fn build_markdown(export: &StructuredMeetingExport) -> String {
         markdown.push('\n');
     }
 
+    if options.include_risks && !export.risks_and_blockers.is_empty() {
+        markdown.push_str("## Risks / Blockers\n\n");
+        for item in &export.risks_and_blockers {
+            markdown.push_str(&format!("- {}\n", item));
+        }
+        markdown.push('\n');
+    }
+
+    if options.include_follow_up_context && !export.follow_up_context.is_empty() {
+        markdown.push_str("## Follow-Up Context\n\n");
+        for item in &export.follow_up_context {
+            markdown.push_str(&format!("- {}\n", item));
+        }
+        markdown.push('\n');
+    }
+
+    if options.include_transcript && !export.transcript_lines.is_empty() {
+        markdown.push_str("## Transcript\n\n");
+        for line in &export.transcript_lines {
+            markdown.push_str(&format!("- {}\n", line));
+        }
+        markdown.push('\n');
+    }
+
     markdown
 }
 
-pub fn build_notion_blocks(export: &StructuredMeetingExport) -> Vec<serde_json::Value> {
+pub fn build_notion_blocks(
+    export: &StructuredMeetingExport,
+    options: &NotionRenderOptions,
+) -> Vec<serde_json::Value> {
     let mut blocks = Vec::new();
 
     if !export.metadata.is_empty() {
@@ -365,22 +569,41 @@ pub fn build_notion_blocks(export: &StructuredMeetingExport) -> Vec<serde_json::
         }
     }
 
-    blocks.push(serde_json::json!({
-        "object": "block",
-        "type": "heading_2",
-        "heading_2": { "rich_text": [{ "text": { "content": "AI Summary" } }] }
-    }));
-    blocks.push(serde_json::json!({
-        "object": "block",
-        "type": "paragraph",
-        "paragraph": {
-            "rich_text": [{
-                "text": { "content": if export.summary_text.trim().is_empty() { "No summary generated." } else { export.summary_text.trim() } }
-            }]
+    if options.include_tags && !export.tags.is_empty() {
+        blocks.push(serde_json::json!({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": { "rich_text": [{ "text": { "content": "Tags" } }] }
+        }));
+        for tag in &export.tags {
+            blocks.push(serde_json::json!({
+                "object": "block",
+                "type": "bulleted_list_item",
+                "bulleted_list_item": {
+                    "rich_text": [{ "text": { "content": tag } }]
+                }
+            }));
         }
-    }));
+    }
 
-    if !export.highlights.is_empty() {
+    if options.include_summary {
+        blocks.push(serde_json::json!({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": { "rich_text": [{ "text": { "content": "AI Summary" } }] }
+        }));
+        blocks.push(serde_json::json!({
+            "object": "block",
+            "type": "paragraph",
+            "paragraph": {
+                "rich_text": [{
+                    "text": { "content": if export.summary_text.trim().is_empty() { "No summary generated." } else { export.summary_text.trim() } }
+                }]
+            }
+        }));
+    }
+
+    if options.include_highlights && !export.highlights.is_empty() {
         blocks.push(serde_json::json!({
             "object": "block",
             "type": "heading_2",
@@ -399,7 +622,7 @@ pub fn build_notion_blocks(export: &StructuredMeetingExport) -> Vec<serde_json::
         }
     }
 
-    if !export.decisions.is_empty() {
+    if options.include_decisions && !export.decisions.is_empty() {
         blocks.push(serde_json::json!({
             "object": "block",
             "type": "heading_2",
@@ -417,7 +640,7 @@ pub fn build_notion_blocks(export: &StructuredMeetingExport) -> Vec<serde_json::
         }
     }
 
-    if !export.action_items.is_empty() {
+    if options.include_action_items && !export.action_items.is_empty() {
         blocks.push(serde_json::json!({
             "object": "block",
             "type": "heading_2",
@@ -443,6 +666,60 @@ pub fn build_notion_blocks(export: &StructuredMeetingExport) -> Vec<serde_json::
                 "to_do": {
                     "checked": item.status == "done",
                     "rich_text": [{ "text": { "content": content } }]
+                }
+            }));
+        }
+    }
+
+    if options.include_risks && !export.risks_and_blockers.is_empty() {
+        blocks.push(serde_json::json!({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": { "rich_text": [{ "text": { "content": "Risks / Blockers" } }] }
+        }));
+
+        for item in &export.risks_and_blockers {
+            blocks.push(serde_json::json!({
+                "object": "block",
+                "type": "bulleted_list_item",
+                "bulleted_list_item": {
+                    "rich_text": [{ "text": { "content": item } }]
+                }
+            }));
+        }
+    }
+
+    if options.include_follow_up_context && !export.follow_up_context.is_empty() {
+        blocks.push(serde_json::json!({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": { "rich_text": [{ "text": { "content": "Follow-Up Context" } }] }
+        }));
+
+        for item in &export.follow_up_context {
+            blocks.push(serde_json::json!({
+                "object": "block",
+                "type": "bulleted_list_item",
+                "bulleted_list_item": {
+                    "rich_text": [{ "text": { "content": item } }]
+                }
+            }));
+        }
+    }
+
+    if options.include_transcript && !export.transcript_lines.is_empty() {
+        blocks.push(serde_json::json!({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": { "rich_text": [{ "text": { "content": "Transcript" } }] }
+        }));
+
+        for line in &export.transcript_lines {
+            blocks.push(serde_json::json!({
+                "object": "block",
+                "type": "paragraph",
+                "paragraph": {
+                    "rich_text": [{ "text": { "content": line } }]
                 }
             }));
         }

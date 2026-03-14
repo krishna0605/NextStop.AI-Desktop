@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { BookOpen, Copy, ExternalLink, Loader2, Mail } from 'lucide-react';
 
@@ -15,11 +16,23 @@ interface ExportBarProps {
   hasNotion: boolean;
 }
 
+interface NotionDestination {
+  id: string;
+  title: string;
+  kind: 'page';
+  url?: string | null;
+}
+
+interface NotionConfig {
+  parentPageId?: string | null;
+  parentPageTitle?: string | null;
+}
+
 interface NotionPreview {
   meetingTitle: string;
+  pageTitle: string;
   markdown: string;
   markdownPath: string;
-  syncMode: string;
   destinationSummary: string;
   structuredSummary: string;
   stats: {
@@ -30,45 +43,60 @@ interface NotionPreview {
   };
   sectionPresence: {
     metadata: boolean;
+    tags?: boolean;
     highlights: boolean;
     decisions: boolean;
     actionItems: boolean;
+    risks?: boolean;
+    followUpContext?: boolean;
+    transcript?: boolean;
   };
   warnings: string[];
   readyToSync: boolean;
-  validation: Array<{
-    scope: string;
-    status: string;
-    messages: string[];
-  }>;
-  mappingSummary: {
-    meeting: Array<{ field: string; property: string }>;
-    task: Array<{ field: string; property: string }>;
-    decision: Array<{ field: string; property: string }>;
-  };
+  tags: string[];
 }
 
-const getValidationBadgeClassName = (status: string) => {
-  if (status === 'valid') {
-    return 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300';
-  }
-  if (status === 'invalid') {
-    return 'border-red-500/20 bg-red-500/10 text-red-300';
-  }
-  return 'border-amber-500/20 bg-amber-500/10 text-amber-200';
-};
+const NONE_VALUE = '__none__';
 
 export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) => {
   const [exporting, setExporting] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
   const [notionPreviewOpen, setNotionPreviewOpen] = useState(false);
   const [notionPreview, setNotionPreview] = useState<NotionPreview | null>(null);
+  const [pageDestinations, setPageDestinations] = useState<NotionDestination[]>([]);
+  const [selectedParentPageId, setSelectedParentPageId] = useState('');
+  const [selectedParentPageTitle, setSelectedParentPageTitle] = useState('');
+  const [pageTitleDraft, setPageTitleDraft] = useState('');
   const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string; suggestedRecipients: string[] } | null>(null);
+
+  const findDestinationTitle = (id: string) =>
+    pageDestinations.find((destination) => destination.id === id)?.title ?? '';
 
   const loadNotionPreview = async () => {
     try {
       setExporting('Notion');
-      const preview = await invoke<NotionPreview>('preview_notion_export', { meetingId });
+      const [config, destinations] = await Promise.all([
+        invoke<NotionConfig>('get_notion_config'),
+        invoke<NotionDestination[]>('list_notion_destinations'),
+      ]);
+
+      const nextParentPageId = config.parentPageId?.trim() ?? '';
+      const nextParentPageTitle =
+        config.parentPageTitle?.trim() ||
+        destinations.find((destination) => destination.id === nextParentPageId)?.title ||
+        '';
+
+      const preview = await invoke<NotionPreview>('preview_notion_export', {
+        meetingId,
+        parentPageId: nextParentPageId || null,
+        parentPageTitle: nextParentPageTitle || null,
+        pageTitle: null,
+      });
+
+      setPageDestinations(destinations.filter((destination) => destination.kind === 'page'));
+      setSelectedParentPageId(nextParentPageId);
+      setSelectedParentPageTitle(nextParentPageTitle);
+      setPageTitleDraft(preview.pageTitle);
       setNotionPreview(preview);
       setNotionPreviewOpen(true);
     } catch (error) {
@@ -83,6 +111,9 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
       setExporting('Notion');
       const result = await invoke<{ externalUrl?: string | null; message: string }>('export_to_notion', {
         meetingId,
+        parentPageId: selectedParentPageId || null,
+        parentPageTitle: selectedParentPageTitle || null,
+        pageTitle: pageTitleDraft || null,
       });
       toast.success(result.message || 'Notion export successful!');
       if (result.externalUrl) {
@@ -178,7 +209,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                 <TooltipContent>
                   {!hasNotion
                     ? 'Connect Notion in Integrations first'
-                    : 'Preview the markdown export before syncing to Notion'}
+                    : 'Preview the meeting page before syncing it to Notion'}
                 </TooltipContent>
               </Tooltip>
 
@@ -236,9 +267,54 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
 
             {notionPreview && (
               <div className="w-full space-y-4 py-2">
+                <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
+                  <div className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+                    <Label className="text-xs text-zinc-500">Destination Page</Label>
+                    <Select
+                      value={selectedParentPageId || NONE_VALUE}
+                      onValueChange={(value) => {
+                        const nextValue = !value || value === NONE_VALUE ? '' : value;
+                        setSelectedParentPageId(nextValue);
+                        setSelectedParentPageTitle(nextValue ? findDestinationTitle(nextValue) : '');
+                      }}
+                    >
+                      <SelectTrigger className="mt-2 h-10 w-full border-white/[0.06] bg-zinc-900 text-sm text-zinc-300">
+                        <SelectValue placeholder="Select a destination page" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NONE_VALUE}>No page selected</SelectItem>
+                        {pageDestinations.map((page) => (
+                          <SelectItem key={page.id} value={page.id}>
+                            {page.title}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="mt-2 text-[11px] text-zinc-600">
+                      This meeting will be created as a child page under the selected Notion page.
+                    </p>
+                  </div>
+
+                  <div className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+                    <Label className="text-xs text-zinc-500">Page Title</Label>
+                    <Input
+                      value={pageTitleDraft}
+                      onChange={(event) => setPageTitleDraft(event.target.value)}
+                      className="mt-2 h-10 border-white/[0.06] bg-zinc-900 text-sm text-zinc-300"
+                    />
+                    <p className="mt-2 text-[11px] text-zinc-600">
+                      Adjust the final Notion page title for this export if needed.
+                    </p>
+                  </div>
+                </div>
+
                 <div className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3">
                   <p className="text-sm font-semibold text-white">{notionPreview.meetingTitle}</p>
-                  <p className="mt-1 text-xs text-zinc-500">{notionPreview.destinationSummary}</p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    {selectedParentPageTitle
+                      ? `Parent page: ${selectedParentPageTitle}`
+                      : notionPreview.destinationSummary}
+                  </p>
                   <p className="mt-2 text-xs text-zinc-300">{notionPreview.structuredSummary}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
@@ -254,7 +330,19 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                       Action Items {notionPreview.stats.action_item_count}
                     </Badge>
                   </div>
-                  <p className="mt-1 text-[11px] text-zinc-600">
+                  {!!notionPreview.tags.length && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {notionPreview.tags.map((tag) => (
+                        <Badge
+                          key={`preview-tag-${tag}`}
+                          className="border-sky-500/20 bg-sky-500/10 text-sky-200"
+                        >
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                  <p className="mt-2 text-[11px] text-zinc-600">
                     Markdown artifact: {notionPreview.markdownPath}
                   </p>
                 </div>
@@ -262,42 +350,27 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                 <div className="w-full rounded-xl border border-white/10 bg-zinc-900/70 px-4 py-3">
                   <p className="text-sm font-semibold text-white">Structured Sections</p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Badge
-                      className={
-                        notionPreview.sectionPresence.metadata
-                          ? 'border-sky-500/20 bg-sky-500/10 text-sky-200'
-                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
-                      }
-                    >
-                      Metadata
-                    </Badge>
-                    <Badge
-                      className={
-                        notionPreview.sectionPresence.highlights
-                          ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200'
-                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
-                      }
-                    >
-                      Highlights
-                    </Badge>
-                    <Badge
-                      className={
-                        notionPreview.sectionPresence.decisions
-                          ? 'border-amber-500/20 bg-amber-500/10 text-amber-200'
-                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
-                      }
-                    >
-                      Decisions
-                    </Badge>
-                    <Badge
-                      className={
-                        notionPreview.sectionPresence.actionItems
-                          ? 'border-fuchsia-500/20 bg-fuchsia-500/10 text-fuchsia-200'
-                          : 'border-zinc-700 bg-zinc-800 text-zinc-400'
-                      }
-                    >
-                      Action Items
-                    </Badge>
+                    {([
+                      ['metadata', 'Metadata', 'border-sky-500/20 bg-sky-500/10 text-sky-200'],
+                      ['tags', 'Tags', 'border-cyan-500/20 bg-cyan-500/10 text-cyan-200'],
+                      ['highlights', 'Highlights', 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200'],
+                      ['decisions', 'Decisions', 'border-amber-500/20 bg-amber-500/10 text-amber-200'],
+                      ['actionItems', 'Action Items', 'border-fuchsia-500/20 bg-fuchsia-500/10 text-fuchsia-200'],
+                      ['risks', 'Risks / Blockers', 'border-rose-500/20 bg-rose-500/10 text-rose-200'],
+                      ['followUpContext', 'Follow-Up', 'border-violet-500/20 bg-violet-500/10 text-violet-200'],
+                      ['transcript', 'Transcript', 'border-zinc-600 bg-zinc-800 text-zinc-300'],
+                    ] as const).map(([key, label, activeClass]) => (
+                      <Badge
+                        key={key}
+                        className={
+                          notionPreview.sectionPresence[key]
+                            ? activeClass
+                            : 'border-zinc-700 bg-zinc-800 text-zinc-400'
+                        }
+                      >
+                        {label}
+                      </Badge>
+                    ))}
                   </div>
                 </div>
 
@@ -313,100 +386,6 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                     </div>
                   </div>
                 )}
-
-                {notionPreview.validation.length > 0 && (
-                  <div className="w-full rounded-xl border border-white/10 bg-zinc-900/70 px-4 py-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="text-sm font-semibold text-white">Schema Validation</p>
-                      <Badge
-                        className={
-                          notionPreview.validation.some((item) => item.status === 'invalid')
-                            ? 'border-red-500/20 bg-red-500/10 text-red-300'
-                            : notionPreview.validation.some((item) => item.status === 'warning')
-                              ? 'border-amber-500/20 bg-amber-500/10 text-amber-200'
-                              : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
-                        }
-                      >
-                        {notionPreview.validation.some((item) => item.status === 'invalid')
-                          ? 'Needs attention'
-                          : notionPreview.validation.some((item) => item.status === 'warning')
-                            ? 'Ready with warnings'
-                            : 'Ready to sync'}
-                      </Badge>
-                    </div>
-
-                    <div className="mt-3 space-y-3">
-                      {notionPreview.validation.map((item) => (
-                        <div
-                          key={item.scope}
-                          className="rounded-lg border border-white/[0.06] bg-black/20 px-3 py-3"
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                              {item.scope}
-                            </p>
-                            <Badge className={getValidationBadgeClassName(item.status)}>
-                              {item.status}
-                            </Badge>
-                          </div>
-                          <div className="mt-2 space-y-1">
-                            {item.messages.map((message) => (
-                              <p key={message} className="text-xs text-zinc-400">
-                                {message}
-                              </p>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="w-full rounded-xl border border-white/10 bg-zinc-900/70 px-4 py-3">
-                  <p className="text-sm font-semibold text-white">Property Mapping Summary</p>
-                  <div className="mt-3 grid gap-3 lg:grid-cols-3">
-                    {([
-                      {
-                        label: 'Meetings',
-                        items: notionPreview.mappingSummary.meeting,
-                        className: 'border-sky-500/20 bg-sky-500/10 text-sky-200',
-                      },
-                      {
-                        label: 'Tasks',
-                        items: notionPreview.mappingSummary.task,
-                        className: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
-                      },
-                      {
-                        label: 'Decisions',
-                        items: notionPreview.mappingSummary.decision,
-                        className: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
-                      },
-                    ] as const).map((group) => (
-                      <div
-                        key={group.label}
-                        className="rounded-lg border border-white/[0.06] bg-black/20 px-3 py-3"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <Badge className={group.className}>{group.label}</Badge>
-                          <span className="text-[11px] text-zinc-500">
-                            {group.items.length} mapped
-                          </span>
-                        </div>
-                        {group.items.length > 0 ? (
-                          <div className="mt-2 space-y-1">
-                            {group.items.map((item) => (
-                              <p key={`${group.label}-${item.field}`} className="text-xs text-zinc-400">
-                                {item.field}: <span className="text-zinc-200">{item.property}</span>
-                              </p>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="mt-2 text-xs text-zinc-600">No mapped fields for this destination.</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
 
                 <div className="space-y-2">
                   <Label className="text-sm font-medium text-zinc-300">Markdown Preview</Label>

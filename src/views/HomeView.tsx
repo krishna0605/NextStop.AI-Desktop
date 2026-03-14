@@ -13,6 +13,7 @@ interface MeetingListItem {
   endTime?: string | null;
   status: string;
   summary?: string | null;
+  tags?: string[];
   taskCount: number;
   speakerCount: number;
   chunkCount: number;
@@ -214,6 +215,18 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
                   </div>
 
                   <div className="mt-5">
+                    {!!meeting.tags?.length && (
+                      <div className="mb-3 flex flex-wrap gap-1.5">
+                        {meeting.tags.slice(0, 3).map((tag) => (
+                          <span
+                            key={`${meeting.id}-${tag}`}
+                            className="rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     <p className="line-clamp-3 text-[13px] leading-[1.65] text-zinc-500">
                       {meeting.summary?.trim()
                         ? meeting.summary

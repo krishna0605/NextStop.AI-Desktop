@@ -71,6 +71,7 @@ impl Database {
                 end_time DATETIME,
                 status TEXT NOT NULL,
                 summary TEXT,
+                tags_json TEXT,
                 created_at DATETIME NOT NULL,
                 updated_at DATETIME NOT NULL,
                 version INTEGER NOT NULL DEFAULT 1,
@@ -78,6 +79,10 @@ impl Database {
             )",
             [],
         )?;
+
+        if !Self::has_column(&conn, "meetings", "tags_json")? {
+            conn.execute("ALTER TABLE meetings ADD COLUMN tags_json TEXT", [])?;
+        }
 
         // transcript_chunks table
         conn.execute(
@@ -276,8 +281,8 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO meetings (id, title, start_time, status, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'active', ?3, ?3)",
+            "INSERT INTO meetings (id, title, start_time, status, tags_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'active', '[]', ?3, ?3)",
             (&id, &title, &now),
         )?;
         drop(conn);
@@ -778,7 +783,7 @@ impl Database {
     pub fn get_all_meetings(&self) -> Result<Vec<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT m.id, m.title, m.start_time, m.end_time, m.status, m.summary,
+            "SELECT m.id, m.title, m.start_time, m.end_time, m.status, m.summary, m.tags_json,
                     (SELECT COUNT(*) FROM action_items WHERE meeting_id = m.id) as task_count,
                     (SELECT COUNT(DISTINCT COALESCE(participant_id, speaker_id)) FROM transcript_chunks WHERE meeting_id = m.id) as speaker_count,
                     (SELECT COUNT(*) FROM transcript_chunks WHERE meeting_id = m.id) as chunk_count
@@ -788,6 +793,11 @@ impl Database {
         )?;
         let mut items = Vec::new();
         let rows = stmt.query_map([], |row| {
+            let tags_raw: Option<String> = row.get(6)?;
+            let tags = tags_raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+                .unwrap_or_default();
             Ok(serde_json::json!({
                 "id": row.get::<_, String>(0)?,
                 "title": row.get::<_, String>(1)?,
@@ -795,9 +805,10 @@ impl Database {
                 "endTime": row.get::<_, Option<String>>(3)?,
                 "status": row.get::<_, String>(4)?,
                 "summary": row.get::<_, Option<String>>(5)?,
-                "taskCount": row.get::<_, i32>(6)?,
-                "speakerCount": row.get::<_, i32>(7)?,
-                "chunkCount": row.get::<_, i32>(8)?,
+                "tags": tags,
+                "taskCount": row.get::<_, i32>(7)?,
+                "speakerCount": row.get::<_, i32>(8)?,
+                "chunkCount": row.get::<_, i32>(9)?,
             }))
         })?;
         for row in rows {
@@ -845,9 +856,14 @@ impl Database {
 
         // Meeting metadata
         let meeting: serde_json::Value = conn.query_row(
-            "SELECT id, title, start_time, end_time, status, summary FROM meetings WHERE id = ?1",
+            "SELECT id, title, start_time, end_time, status, summary, tags_json FROM meetings WHERE id = ?1",
             params![meeting_id.clone()],
             |row| {
+                let tags_raw: Option<String> = row.get(6)?;
+                let tags = tags_raw
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+                    .unwrap_or_default();
                 Ok(serde_json::json!({
                     "id": row.get::<_, String>(0)?,
                     "title": row.get::<_, String>(1)?,
@@ -855,6 +871,7 @@ impl Database {
                     "endTime": row.get::<_, Option<String>>(3)?,
                     "status": row.get::<_, String>(4)?,
                     "summary": row.get::<_, Option<String>>(5)?,
+                    "tags": tags,
                 }))
             },
         )?;
@@ -985,6 +1002,24 @@ impl Database {
         conn.execute(
             "UPDATE meetings SET summary = ?1, updated_at = ?2 WHERE id = ?3",
             params![summary, now, meeting_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_meeting_tags(&self, meeting_id: String, tags: Vec<String>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        let normalized_tags = tags
+            .into_iter()
+            .map(|tag| tag.trim().to_string())
+            .filter(|tag| !tag.is_empty())
+            .collect::<Vec<_>>();
+        let tags_json =
+            serde_json::to_string(&normalized_tags).unwrap_or_else(|_| "[]".to_string());
+
+        conn.execute(
+            "UPDATE meetings SET tags_json = ?1, updated_at = ?2 WHERE id = ?3",
+            params![tags_json, now, meeting_id],
         )?;
         Ok(())
     }

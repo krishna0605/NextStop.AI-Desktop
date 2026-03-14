@@ -38,6 +38,7 @@ interface MeetingDetail {
     endTime?: string | null;
     status: string;
     summary?: string | null;
+    tags?: string[];
   };
   participants: MeetingParticipant[];
   transcriptChunks: Array<{
@@ -62,6 +63,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const [_hasGoogle, setHasGoogle] = useState(false);
   const [editingParticipantId, setEditingParticipantId] = useState<string | null>(null);
   const [participantDraft, setParticipantDraft] = useState('');
+  const [tagDraft, setTagDraft] = useState('');
+
+  const suggestedTags = ['Engineering', 'Product', 'Sales', 'Leadership', 'Follow-up', 'Release'];
 
   useEffect(() => {
     void loadData();
@@ -151,6 +155,39 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
     } catch (error) {
       toast.error(`Failed to update participant: ${error}`);
     }
+  };
+
+  const updateMeetingTags = async (nextTags: string[]) => {
+    try {
+      await invoke('update_meeting_tags', { meetingId, tags: nextTags });
+      await loadData();
+      toast.success('Meeting tags updated');
+    } catch (error) {
+      toast.error(`Failed to update tags: ${error}`);
+    }
+  };
+
+  const currentTags = meetingData?.meeting.tags || [];
+
+  const toggleTag = async (tag: string) => {
+    const hasTag = currentTags.includes(tag);
+    const nextTags = hasTag
+      ? currentTags.filter((item) => item !== tag)
+      : [...currentTags, tag];
+    await updateMeetingTags(nextTags);
+  };
+
+  const addCustomTag = async () => {
+    const trimmed = tagDraft.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (currentTags.includes(trimmed)) {
+      setTagDraft('');
+      return;
+    }
+    await updateMeetingTags([...currentTags, trimmed]);
+    setTagDraft('');
   };
 
   // ── Loading State ──
@@ -287,6 +324,72 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
           ) : (
             <p className="text-sm text-zinc-500">Participants will appear once transcript data is available.</p>
           )}
+        </div>
+      </div>
+
+      <div className="shrink-0 rounded-xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-zinc-200">Meeting Tags</p>
+            <p className="mt-1 text-xs text-zinc-500">
+              Tags help you route meetings to the right Notion page and give exported pages useful context.
+            </p>
+          </div>
+          <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+            {currentTags.length} tag{currentTags.length === 1 ? '' : 's'}
+          </Badge>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          {suggestedTags.map((tag) => {
+            const active = currentTags.includes(tag);
+            return (
+              <Button
+                key={tag}
+                variant="outline"
+                size="sm"
+                onClick={() => void toggleTag(tag)}
+                className={`cursor-pointer border-white/[0.08] ${
+                  active
+                    ? 'bg-sky-500/10 text-sky-200 hover:bg-sky-500/15'
+                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                }`}
+              >
+                {tag}
+              </Button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          {currentTags.map((tag) => (
+            <Badge
+              key={`selected-${tag}`}
+              className="border-sky-500/20 bg-sky-500/10 text-sky-200"
+            >
+              {tag}
+            </Badge>
+          ))}
+          {currentTags.length === 0 && (
+            <p className="text-sm text-zinc-500">No tags added yet.</p>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Input
+            value={tagDraft}
+            onChange={(event) => setTagDraft(event.target.value)}
+            placeholder="Add custom tag"
+            className="h-9 max-w-[220px] border-white/[0.08] bg-zinc-950 text-sm text-zinc-200"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void addCustomTag()}
+            className="cursor-pointer border-white/[0.08] text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+          >
+            Add Tag
+          </Button>
         </div>
       </div>
 

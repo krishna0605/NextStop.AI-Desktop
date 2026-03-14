@@ -6,10 +6,12 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import { ArrowRight, CheckCircle2, ExternalLink, FileText, RefreshCw, Save } from 'lucide-react';
 
 interface IntegrationStatus {
@@ -21,66 +23,23 @@ interface IntegrationStatus {
 interface NotionDestination {
   id: string;
   title: string;
-  kind: 'page' | 'database';
+  kind: 'page';
   url?: string | null;
 }
 
 interface NotionConfig {
-  syncMode?: string | null;
   parentPageId?: string | null;
   parentPageTitle?: string | null;
-  meetingDbId?: string | null;
-  meetingDbTitle?: string | null;
-  tasksDbId?: string | null;
-  tasksDbTitle?: string | null;
-  decisionsDbId?: string | null;
-  decisionsDbTitle?: string | null;
-  meetingFieldMap?: NotionMeetingFieldMap | null;
-  taskFieldMap?: NotionTaskFieldMap | null;
-  decisionFieldMap?: NotionDecisionFieldMap | null;
-}
-
-interface NotionMeetingFieldMap {
-  title_property?: string | null;
-  date_property?: string | null;
-  status_property?: string | null;
-}
-
-interface NotionTaskFieldMap {
-  title_property?: string | null;
-  due_date_property?: string | null;
-  assignee_property?: string | null;
-  status_property?: string | null;
-}
-
-interface NotionDecisionFieldMap {
-  title_property?: string | null;
-  date_property?: string | null;
-  owner_property?: string | null;
-}
-
-interface NotionSchemaProperty {
-  id: string;
-  name: string;
-  propertyType: string;
-}
-
-interface NotionDatabaseSchema {
-  databaseId: string;
-  title: string;
-  properties: NotionSchemaProperty[];
-}
-
-interface NotionValidationResult {
-  scope: string;
-  status: string;
-  messages: string[];
-}
-
-interface NotionMappingSummary {
-  meeting: Array<{ field: string; property: string }>;
-  task: Array<{ field: string; property: string }>;
-  decision: Array<{ field: string; property: string }>;
+  pageTitleTemplate?: string | null;
+  includeTranscript?: boolean;
+  includeSummary?: boolean;
+  includeHighlights?: boolean;
+  includeDecisions?: boolean;
+  includeActionItems?: boolean;
+  includeRisks?: boolean;
+  includeFollowUpContext?: boolean;
+  includeTags?: boolean;
+  autoFollowUpDetection?: boolean;
 }
 
 interface NotionSyncHistoryItem {
@@ -90,7 +49,7 @@ interface NotionSyncHistoryItem {
   createdAt: string;
   payload?: {
     meetingTitle?: string | null;
-    syncMode?: string | null;
+    pageTitle?: string | null;
     destinationSummary?: string | null;
     structuredSummary?: string | null;
     stats?: {
@@ -101,19 +60,13 @@ interface NotionSyncHistoryItem {
     } | null;
     externalUrl?: string | null;
     markdownPath?: string | null;
+    tags?: string[] | null;
   } | null;
 }
 
 interface NotionViewProps {
   onNavigateToIntegrations: () => void;
 }
-
-const SYNC_MODE_OPTIONS = [
-  { value: 'page_only', label: 'Page only' },
-  { value: 'database_only', label: 'Database only' },
-  { value: 'page_and_tasks', label: 'Page + tasks' },
-  { value: 'database_and_tasks', label: 'Database + tasks' },
-];
 
 const NONE_VALUE = '__none__';
 
@@ -122,161 +75,52 @@ const getHistoryBadgeClassName = (status: string) =>
     ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
     : 'border-amber-500/20 bg-amber-500/10 text-amber-200';
 
-const getValidationBadgeClassName = (status: string) => {
-  if (status === 'valid') {
-    return 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300';
-  }
-  if (status === 'invalid') {
-    return 'border-red-500/20 bg-red-500/10 text-red-300';
-  }
-  return 'border-amber-500/20 bg-amber-500/10 text-amber-200';
-};
-
-const firstPropertyOfType = (
-  schema: NotionDatabaseSchema | null,
-  preferredNames: string[],
-  allowedTypes: string[],
-) => {
-  if (!schema) {
-    return '';
-  }
-
-  for (const preferredName of preferredNames) {
-    const match = schema.properties.find(
-      (property) =>
-        property.name.toLowerCase() === preferredName.toLowerCase() &&
-        allowedTypes.includes(property.propertyType),
-    );
-    if (match) {
-      return match.name;
-    }
-  }
-
-  return (
-    schema.properties.find((property) => allowedTypes.includes(property.propertyType))?.name ?? ''
-  );
-};
-
-const getScopeTone = (scope: string) => {
-  if (scope.toLowerCase().includes('meeting')) {
-    return 'border-sky-500/20 bg-sky-500/10 text-sky-200';
-  }
-  if (scope.toLowerCase().includes('task')) {
-    return 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200';
-  }
-  return 'border-amber-500/20 bg-amber-500/10 text-amber-200';
-};
-
-const formatScopeHeading = (scope: string) => {
-  if (scope === 'Meetings DB') {
-    return 'Meetings database mapping';
-  }
-  if (scope === 'Tasks DB') {
-    return 'Tasks database mapping';
-  }
-  if (scope === 'Decisions DB') {
-    return 'Decisions database mapping';
-  }
-  return scope;
-};
+const SECTION_TOGGLES = [
+  { key: 'includeTranscript', label: 'Transcript', helper: 'Attach the cleaned meeting transcript to the page.' },
+  { key: 'includeSummary', label: 'AI Summary', helper: 'Show the generated meeting summary near the top.' },
+  { key: 'includeHighlights', label: 'Smart Highlights', helper: 'Include important moments and labeled highlights.' },
+  { key: 'includeDecisions', label: 'Decisions', helper: 'Embed detected decisions directly in the page.' },
+  { key: 'includeActionItems', label: 'Action Items', helper: 'Show extracted tasks with owners and due dates.' },
+  { key: 'includeRisks', label: 'Risks / Blockers', helper: 'Promote blockers and risks into a dedicated section.' },
+  { key: 'includeFollowUpContext', label: 'Follow-Up Context', helper: 'Surface follow-up signals and continuity cues.' },
+  { key: 'includeTags', label: 'Tags', helper: 'Show the meeting tags selected in review.' },
+] as const;
 
 export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations }) => {
   const [notionConnected, setNotionConnected] = useState(false);
   const [notionWorkspace, setNotionWorkspace] = useState('');
   const [destinations, setDestinations] = useState<NotionDestination[]>([]);
   const [syncHistory, setSyncHistory] = useState<NotionSyncHistoryItem[]>([]);
-  const [syncMode, setSyncMode] = useState('database_and_tasks');
   const [parentPageId, setParentPageId] = useState('');
-  const [meetingDbId, setMeetingDbId] = useState('');
-  const [tasksDbId, setTasksDbId] = useState('');
-  const [decisionsDbId, setDecisionsDbId] = useState('');
-  const [meetingFieldMap, setMeetingFieldMap] = useState<NotionMeetingFieldMap>({});
-  const [taskFieldMap, setTaskFieldMap] = useState<NotionTaskFieldMap>({});
-  const [decisionFieldMap, setDecisionFieldMap] = useState<NotionDecisionFieldMap>({});
-  const [meetingSchema, setMeetingSchema] = useState<NotionDatabaseSchema | null>(null);
-  const [tasksSchema, setTasksSchema] = useState<NotionDatabaseSchema | null>(null);
-  const [decisionsSchema, setDecisionsSchema] = useState<NotionDatabaseSchema | null>(null);
-  const [validation, setValidation] = useState<NotionValidationResult[]>([]);
-  const [mappingSummary, setMappingSummary] = useState<NotionMappingSummary>({
-    meeting: [],
-    task: [],
-    decision: [],
+  const [pageTitleTemplate, setPageTitleTemplate] = useState('{meeting_title} - {date}');
+  const [preferences, setPreferences] = useState({
+    includeTranscript: true,
+    includeSummary: true,
+    includeHighlights: true,
+    includeDecisions: true,
+    includeActionItems: true,
+    includeRisks: true,
+    includeFollowUpContext: true,
+    includeTags: true,
+    autoFollowUpDetection: true,
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [retryingMeetingId, setRetryingMeetingId] = useState<string | null>(null);
 
-  const pageDestinations = destinations.filter((destination) => destination.kind === 'page');
-  const databaseDestinations = destinations.filter((destination) => destination.kind === 'database');
-
   const findDestinationTitle = (id: string) =>
     destinations.find((destination) => destination.id === id)?.title ?? '';
 
-  const loadCurrentValidation = async () => {
-    try {
-      const result = await invoke<{ validation: NotionValidationResult[]; mappingSummary: NotionMappingSummary }>(
-        'get_notion_mapping_validation',
-      );
-      setValidation(result.validation);
-      setMappingSummary(result.mappingSummary);
-    } catch (error) {
-      console.error('[NotionView] Failed to load mapping validation:', error);
-      setValidation([]);
-      setMappingSummary({ meeting: [], task: [], decision: [] });
-    }
-  };
-
-  const loadSchema = async (databaseId: string) => {
-    if (!databaseId.trim()) {
-      return null;
-    }
-
-    try {
-      return await invoke<NotionDatabaseSchema>('get_notion_database_schema', { databaseId });
-    } catch (error) {
-      console.error('[NotionView] Failed to load database schema:', error);
-      return null;
-    }
-  };
-
-  const renderPropertySelect = (
-    label: string,
-    value: string | undefined | null,
-    schema: NotionDatabaseSchema | null,
-    allowedTypes: string[],
-    onChange: (nextValue: string) => void,
-    helperText?: string,
-  ) => {
-    const options = schema?.properties.filter((property) => allowedTypes.includes(property.propertyType)) ?? [];
-
-    return (
-      <div className="space-y-1.5">
-        <Label className="text-xs text-zinc-500">{label}</Label>
-        <Select
-          value={value && value.trim() ? value : NONE_VALUE}
-          onValueChange={(nextValue) => onChange(!nextValue || nextValue === NONE_VALUE ? '' : nextValue)}
-        >
-          <SelectTrigger className="h-10 w-full border-white/[0.06] bg-[#090909] text-sm text-zinc-300">
-            <SelectValue placeholder={schema ? 'Select a property' : 'Choose a database first'} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NONE_VALUE}>No property selected</SelectItem>
-            {options.map((property) => (
-              <SelectItem key={`${property.id}-${property.name}`} value={property.name}>
-                {property.name} ({property.propertyType})
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-[11px] text-zinc-600">
-          {helperText ??
-            (schema
-              ? `Supported types: ${allowedTypes.join(', ')}`
-              : 'Pick a database above to discover its Notion properties.')}
-        </p>
-      </div>
-    );
-  };
+  const preferredDestinations = destinations.filter((destination) =>
+    destination.title.toLowerCase().includes('nextstop.ai') ||
+    destination.title.toLowerCase().includes('nextstop ai'),
+  );
+  const orderedDestinations = [
+    ...preferredDestinations,
+    ...destinations.filter(
+      (destination) => !preferredDestinations.some((preferred) => preferred.id === destination.id),
+    ),
+  ];
 
   const loadNotionStatus = async () => {
     const statuses = await invoke<IntegrationStatus[]>('get_integration_status');
@@ -296,30 +140,30 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
         invoke<NotionSyncHistoryItem[]>('get_notion_sync_history'),
       ]);
 
-      setDestinations(nextDestinations);
+      setDestinations(nextDestinations.filter((destination) => destination.kind === 'page'));
       setSyncHistory(history);
-      setSyncMode(config.syncMode && config.syncMode.trim() ? config.syncMode : 'database_and_tasks');
       setParentPageId(config.parentPageId && config.parentPageId.trim() ? config.parentPageId : '');
-      setMeetingDbId(config.meetingDbId && config.meetingDbId.trim() ? config.meetingDbId : '');
-      setTasksDbId(config.tasksDbId && config.tasksDbId.trim() ? config.tasksDbId : '');
-      setDecisionsDbId(config.decisionsDbId && config.decisionsDbId.trim() ? config.decisionsDbId : '');
-      setMeetingFieldMap(config.meetingFieldMap ?? {});
-      setTaskFieldMap(config.taskFieldMap ?? {});
-      setDecisionFieldMap(config.decisionFieldMap ?? {});
-      await loadCurrentValidation();
+      setPageTitleTemplate(
+        config.pageTitleTemplate && config.pageTitleTemplate.trim()
+          ? config.pageTitleTemplate
+          : '{meeting_title} - {date}',
+      );
+      setPreferences({
+        includeTranscript: config.includeTranscript ?? true,
+        includeSummary: config.includeSummary ?? true,
+        includeHighlights: config.includeHighlights ?? true,
+        includeDecisions: config.includeDecisions ?? true,
+        includeActionItems: config.includeActionItems ?? true,
+        includeRisks: config.includeRisks ?? true,
+        includeFollowUpContext: config.includeFollowUpContext ?? true,
+        includeTags: config.includeTags ?? true,
+        autoFollowUpDetection: config.autoFollowUpDetection ?? true,
+      });
     } catch (error) {
       console.error('[NotionView] Failed to load Notion data:', error);
       setDestinations([]);
       setSyncHistory([]);
       setParentPageId('');
-      setMeetingDbId('');
-      setTasksDbId('');
-      setDecisionsDbId('');
-      setMeetingFieldMap({});
-      setTaskFieldMap({});
-      setDecisionFieldMap({});
-      setValidation([]);
-      setMappingSummary({ meeting: [], task: [], decision: [] });
     } finally {
       setIsRefreshing(false);
     }
@@ -356,102 +200,24 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
     };
   }, []);
 
-  useEffect(() => {
-    if (!notionConnected) {
-      setMeetingSchema(null);
-      setTasksSchema(null);
-      setDecisionsSchema(null);
-      return;
-    }
-
-    let active = true;
-
-    const syncSchemas = async () => {
-      const [nextMeetingSchema, nextTasksSchema, nextDecisionsSchema] = await Promise.all([
-        loadSchema(meetingDbId),
-        loadSchema(tasksDbId),
-        loadSchema(decisionsDbId),
-      ]);
-
-      if (!active) {
-        return;
-      }
-
-      setMeetingSchema(nextMeetingSchema);
-      setTasksSchema(nextTasksSchema);
-      setDecisionsSchema(nextDecisionsSchema);
-
-      if (nextMeetingSchema) {
-        setMeetingFieldMap((current) => ({
-          title_property:
-            current.title_property ||
-            firstPropertyOfType(nextMeetingSchema, ['Name', 'Title', 'Meeting'], ['title']),
-          date_property:
-            current.date_property ||
-            firstPropertyOfType(nextMeetingSchema, ['Date', 'Meeting Date'], ['date']),
-          status_property:
-            current.status_property ||
-            firstPropertyOfType(nextMeetingSchema, ['Status'], ['status', 'select', 'rich_text']),
-        }));
-      }
-
-      if (nextTasksSchema) {
-        setTaskFieldMap((current) => ({
-          title_property:
-            current.title_property ||
-            firstPropertyOfType(nextTasksSchema, ['Name', 'Task', 'Title'], ['title']),
-          due_date_property:
-            current.due_date_property ||
-            firstPropertyOfType(nextTasksSchema, ['Due Date', 'Deadline', 'Due'], ['date']),
-          assignee_property:
-            current.assignee_property ||
-            firstPropertyOfType(nextTasksSchema, ['Assignee', 'Owner'], ['rich_text']),
-          status_property:
-            current.status_property ||
-            firstPropertyOfType(nextTasksSchema, ['Status'], ['status', 'select', 'rich_text']),
-        }));
-      }
-
-      if (nextDecisionsSchema) {
-        setDecisionFieldMap((current) => ({
-          title_property:
-            current.title_property ||
-            firstPropertyOfType(nextDecisionsSchema, ['Decision', 'Name', 'Title'], ['title']),
-          date_property:
-            current.date_property ||
-            firstPropertyOfType(nextDecisionsSchema, ['Date', 'Decision Date'], ['date']),
-          owner_property:
-            current.owner_property ||
-            firstPropertyOfType(nextDecisionsSchema, ['Owner', 'Decision Owner'], ['rich_text']),
-        }));
-      }
-    };
-
-    void syncSchemas();
-
-    return () => {
-      active = false;
-    };
-  }, [notionConnected, meetingDbId, tasksDbId, decisionsDbId]);
-
   const saveNotionConfig = async () => {
     try {
       setIsSaving(true);
       await invoke('set_notion_config', {
-        syncMode,
         parentPageId: parentPageId || null,
         parentPageTitle: parentPageId ? findDestinationTitle(parentPageId) : null,
-        meetingDbId,
-        meetingDbTitle: meetingDbId ? findDestinationTitle(meetingDbId) : null,
-        tasksDbId,
-        tasksDbTitle: tasksDbId ? findDestinationTitle(tasksDbId) : null,
-        decisionsDbId: decisionsDbId || null,
-        decisionsDbTitle: decisionsDbId ? findDestinationTitle(decisionsDbId) : null,
-        meetingFieldMap,
-        taskFieldMap,
-        decisionFieldMap,
+        pageTitleTemplate,
+        includeTranscript: preferences.includeTranscript,
+        includeSummary: preferences.includeSummary,
+        includeHighlights: preferences.includeHighlights,
+        includeDecisions: preferences.includeDecisions,
+        includeActionItems: preferences.includeActionItems,
+        includeRisks: preferences.includeRisks,
+        includeFollowUpContext: preferences.includeFollowUpContext,
+        includeTags: preferences.includeTags,
+        autoFollowUpDetection: preferences.autoFollowUpDetection,
       });
-      toast.success('Notion sync configuration saved');
+      toast.success('Notion page export setup saved');
       await loadNotionWorkspaceData();
     } catch (error) {
       toast.error(`Failed to save Notion configuration: ${error}`);
@@ -487,10 +253,6 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
     }
   };
 
-  const requiresParentPage = syncMode === 'page_only' || syncMode === 'page_and_tasks';
-  const requiresMeetingDb = syncMode === 'database_only' || syncMode === 'database_and_tasks';
-  const requiresTasksDb = syncMode === 'page_and_tasks' || syncMode === 'database_and_tasks';
-
   return (
     <ScrollArea className="h-full">
       <div className="relative mx-auto max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8">
@@ -502,8 +264,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-white">Notion</h1>
             <p className="mt-1.5 bg-gradient-to-r from-sky-400 to-emerald-300 bg-clip-text text-sm text-transparent">
-              Configure destination routing, structured meeting intelligence previews, and recent
-              export history for your Notion workspace.
+              Save AI meeting notes directly into Notion pages without needing databases or schema setup.
             </p>
           </div>
 
@@ -531,8 +292,8 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                 </div>
                 <h2 className="mt-5 text-2xl font-semibold text-white">Notion is not connected</h2>
                 <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-500">
-                  Connect Notion from the Integrations hub before configuring markdown exports,
-                  parent pages, and database routing.
+                  Connect Notion from the Integrations hub first. After that, just pick one parent
+                  page and every meeting will sync as a child page under it.
                 </p>
                 <Button
                   onClick={onNavigateToIntegrations}
@@ -556,10 +317,9 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                 <CardContent className="space-y-5 p-6">
                   <div className="flex items-center justify-between">
                     <div>
-                      <h2 className="text-lg font-semibold text-white">Sync Destinations</h2>
+                      <h2 className="text-lg font-semibold text-white">Page-First Setup</h2>
                       <p className="mt-1 text-xs text-zinc-500">
-                        Save a workspace-level default so each meeting can preview a markdown export
-                        before it syncs to Notion.
+                        Choose one parent page and NextStop will create a child page for each exported meeting.
                       </p>
                     </div>
                     <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
@@ -573,32 +333,31 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       Connected to {notionWorkspace || 'your Notion workspace'}
                     </div>
                     <p className="mt-1 text-xs text-emerald-100/75">
-                      Phase 2 now adds structured meeting metadata, smarter highlights, decisions,
-                      and enriched action items on top of the Phase 1 foundation.
+                      Recommended setup: create a top-level page named `NextStop.ai`, then optionally
+                      add sub-pages like `Engineering`, `Product`, or `Leadership` and choose one below.
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                      Simple Setup
+                    </p>
+                    <p className="mt-2 text-sm text-zinc-300">
+                      1. Create a page in Notion like `NextStop.ai`
+                    </p>
+                    <p className="mt-1 text-sm text-zinc-300">
+                      2. Share it with the NextStop AI integration
+                    </p>
+                    <p className="mt-1 text-sm text-zinc-300">
+                      3. Select that page here and save
+                    </p>
+                    <p className="mt-1 text-sm text-zinc-300">
+                      4. Export any meeting and it will appear as a child page
                     </p>
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-zinc-500">Default Sync Mode</Label>
-                    <Select
-                      value={syncMode}
-                      onValueChange={(value) => setSyncMode(value || 'database_and_tasks')}
-                    >
-                      <SelectTrigger className="h-10 w-full border-white/[0.06] bg-[#090909] text-sm text-zinc-300">
-                        <SelectValue placeholder="Select a sync mode" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SYNC_MODE_OPTIONS.map((option) => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-zinc-500">Parent Page</Label>
+                    <Label className="text-xs text-zinc-500">Default Parent Page</Label>
                     <Select
                       value={parentPageId || NONE_VALUE}
                       onValueChange={(value) =>
@@ -609,92 +368,29 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                         <SelectValue placeholder="Select a parent page" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value={NONE_VALUE}>No parent page selected</SelectItem>
-                        {pageDestinations.map((page) => (
+                        <SelectItem value={NONE_VALUE}>No page selected yet</SelectItem>
+                        {orderedDestinations.map((page) => (
                           <SelectItem key={page.id} value={page.id}>
                             {page.title}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                    {requiresParentPage && (
-                      <p className="text-[11px] text-amber-300">Required for the selected sync mode.</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-zinc-500">Meetings Database</Label>
-                    <Select
-                      value={meetingDbId || NONE_VALUE}
-                      onValueChange={(value) =>
-                        setMeetingDbId(!value || value === NONE_VALUE ? '' : value)
-                      }
-                    >
-                      <SelectTrigger className="h-10 w-full border-white/[0.06] bg-[#090909] text-sm text-zinc-300">
-                        <SelectValue placeholder="Select a meetings database" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={NONE_VALUE}>No meetings database selected</SelectItem>
-                        {databaseDestinations.map((database) => (
-                          <SelectItem key={database.id} value={database.id}>
-                            {database.title}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {requiresMeetingDb && (
-                      <p className="text-[11px] text-amber-300">Required for the selected sync mode.</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-zinc-500">Tasks Database</Label>
-                    <Select
-                      value={tasksDbId || NONE_VALUE}
-                      onValueChange={(value) =>
-                        setTasksDbId(!value || value === NONE_VALUE ? '' : value)
-                      }
-                    >
-                      <SelectTrigger className="h-10 w-full border-white/[0.06] bg-[#090909] text-sm text-zinc-300">
-                        <SelectValue placeholder="Select a tasks database" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={NONE_VALUE}>No tasks database selected</SelectItem>
-                        {databaseDestinations.map((database) => (
-                          <SelectItem key={database.id} value={database.id}>
-                            {database.title}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {requiresTasksDb && (
-                      <p className="text-[11px] text-amber-300">Required for the selected sync mode.</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-zinc-500">Decisions Database</Label>
-                    <Select
-                      value={decisionsDbId || NONE_VALUE}
-                      onValueChange={(value) =>
-                        setDecisionsDbId(!value || value === NONE_VALUE ? '' : value)
-                      }
-                    >
-                      <SelectTrigger className="h-10 w-full border-white/[0.06] bg-[#090909] text-sm text-zinc-300">
-                        <SelectValue placeholder="Select an optional decisions database" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={NONE_VALUE}>No decisions database selected</SelectItem>
-                        {databaseDestinations.map((database) => (
-                          <SelectItem key={database.id} value={database.id}>
-                            {database.title}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
                     <p className="text-[11px] text-zinc-600">
-                      Optional. When selected, inferred meeting decisions will be created as
-                      separate rows during sync.
+                      You can still override this page during export for a specific meeting.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-zinc-500">Page Title Format</Label>
+                    <Input
+                      value={pageTitleTemplate}
+                      onChange={(event) => setPageTitleTemplate(event.target.value)}
+                      placeholder="{meeting_title} - {date}"
+                      className="h-10 border-white/[0.06] bg-[#090909] text-sm text-zinc-300"
+                    />
+                    <p className="text-[11px] text-zinc-600">
+                      Available variables: {'{meeting_title}'}, {'{date}'}, {'{tags}'}
                     </p>
                   </div>
 
@@ -702,149 +398,51 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
 
                   <div className="space-y-4">
                     <div>
-                      <h3 className="text-sm font-semibold text-white">Property Mapping</h3>
+                      <h3 className="text-sm font-semibold text-white">Sections To Include</h3>
                       <p className="mt-1 text-xs text-zinc-500">
-                        Match NextStop meeting fields to the Notion properties available in your
-                        selected databases.
+                        Everything stays inside the meeting page itself, including tasks, decisions, and transcript.
                       </p>
                     </div>
 
-                    {meetingSchema && (
-                      <div className="space-y-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <p className="text-sm font-semibold text-white">Meetings Database</p>
-                            <p className="mt-1 text-[11px] text-zinc-500">{meetingSchema.title}</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {SECTION_TOGGLES.map((toggle) => (
+                        <div
+                          key={toggle.key}
+                          className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                        >
+                          <div className="space-y-1">
+                            <p className="text-sm font-medium text-white">{toggle.label}</p>
+                            <p className="text-[11px] leading-relaxed text-zinc-600">{toggle.helper}</p>
                           </div>
-                          <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
-                            {meetingSchema.properties.length} properties
-                          </Badge>
+                          <Switch
+                            checked={preferences[toggle.key]}
+                            onCheckedChange={(checked) =>
+                              setPreferences((current) => ({ ...current, [toggle.key]: checked }))
+                            }
+                            className="cursor-pointer"
+                          />
                         </div>
+                      ))}
+                    </div>
 
-                        {renderPropertySelect(
-                          'Meeting Title',
-                          meetingFieldMap.title_property,
-                          meetingSchema,
-                          ['title'],
-                          (nextValue) =>
-                            setMeetingFieldMap((current) => ({ ...current, title_property: nextValue })),
-                          'Required for meeting rows in the meetings database.',
-                        )}
-                        {renderPropertySelect(
-                          'Meeting Date',
-                          meetingFieldMap.date_property,
-                          meetingSchema,
-                          ['date'],
-                          (nextValue) =>
-                            setMeetingFieldMap((current) => ({ ...current, date_property: nextValue })),
-                        )}
-                        {renderPropertySelect(
-                          'Meeting Status',
-                          meetingFieldMap.status_property,
-                          meetingSchema,
-                          ['status', 'select', 'rich_text'],
-                          (nextValue) =>
-                            setMeetingFieldMap((current) => ({ ...current, status_property: nextValue })),
-                        )}
-                      </div>
-                    )}
-
-                    {tasksSchema && (
-                      <div className="space-y-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <p className="text-sm font-semibold text-white">Tasks Database</p>
-                            <p className="mt-1 text-[11px] text-zinc-500">{tasksSchema.title}</p>
-                          </div>
-                          <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
-                            {tasksSchema.properties.length} properties
-                          </Badge>
-                        </div>
-
-                        {renderPropertySelect(
-                          'Task Description',
-                          taskFieldMap.title_property,
-                          tasksSchema,
-                          ['title'],
-                          (nextValue) =>
-                            setTaskFieldMap((current) => ({ ...current, title_property: nextValue })),
-                          'Required for task rows created from action items.',
-                        )}
-                        {renderPropertySelect(
-                          'Task Due Date',
-                          taskFieldMap.due_date_property,
-                          tasksSchema,
-                          ['date'],
-                          (nextValue) =>
-                            setTaskFieldMap((current) => ({ ...current, due_date_property: nextValue })),
-                        )}
-                        {renderPropertySelect(
-                          'Task Assignee',
-                          taskFieldMap.assignee_property,
-                          tasksSchema,
-                          ['rich_text'],
-                          (nextValue) =>
-                            setTaskFieldMap((current) => ({ ...current, assignee_property: nextValue })),
-                        )}
-                        {renderPropertySelect(
-                          'Task Status',
-                          taskFieldMap.status_property,
-                          tasksSchema,
-                          ['status', 'select', 'rich_text'],
-                          (nextValue) =>
-                            setTaskFieldMap((current) => ({ ...current, status_property: nextValue })),
-                        )}
-                      </div>
-                    )}
-
-                    {decisionsSchema && (
-                      <div className="space-y-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <p className="text-sm font-semibold text-white">Decisions Database</p>
-                            <p className="mt-1 text-[11px] text-zinc-500">{decisionsSchema.title}</p>
-                          </div>
-                          <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">
-                            {decisionsSchema.properties.length} properties
-                          </Badge>
-                        </div>
-
-                        {renderPropertySelect(
-                          'Decision Text',
-                          decisionFieldMap.title_property,
-                          decisionsSchema,
-                          ['title'],
-                          (nextValue) =>
-                            setDecisionFieldMap((current) => ({ ...current, title_property: nextValue })),
-                          'Required if you want decisions written as separate Notion rows.',
-                        )}
-                        {renderPropertySelect(
-                          'Decision Date',
-                          decisionFieldMap.date_property,
-                          decisionsSchema,
-                          ['date'],
-                          (nextValue) =>
-                            setDecisionFieldMap((current) => ({ ...current, date_property: nextValue })),
-                        )}
-                        {renderPropertySelect(
-                          'Decision Owner',
-                          decisionFieldMap.owner_property,
-                          decisionsSchema,
-                          ['rich_text'],
-                          (nextValue) =>
-                            setDecisionFieldMap((current) => ({ ...current, owner_property: nextValue })),
-                        )}
-                      </div>
-                    )}
-
-                    {!meetingSchema && !tasksSchema && !decisionsSchema && (
-                      <div className="rounded-xl border border-dashed border-white/[0.08] bg-black/10 px-4 py-4">
-                        <p className="text-sm text-zinc-400">No database schema loaded yet.</p>
-                        <p className="mt-1 text-xs text-zinc-600">
-                          Select a meetings, tasks, or decisions database to start mapping fields.
+                    <div className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium text-white">Auto Follow-Up Detection</p>
+                        <p className="text-[11px] leading-relaxed text-zinc-600">
+                          Add lightweight follow-up context when the meeting looks like part of an ongoing thread.
                         </p>
                       </div>
-                    )}
+                      <Switch
+                        checked={preferences.autoFollowUpDetection}
+                        onCheckedChange={(checked) =>
+                          setPreferences((current) => ({
+                            ...current,
+                            autoFollowUpDetection: checked,
+                          }))
+                        }
+                        className="cursor-pointer"
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-3">
@@ -855,7 +453,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       className="cursor-pointer gap-2 border-white/[0.06] text-zinc-200 hover:bg-white/[0.04] hover:text-white"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-                      Refresh Sources
+                      Refresh Pages
                     </Button>
                     <Button
                       onClick={saveNotionConfig}
@@ -867,7 +465,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       ) : (
                         <Save className="h-4 w-4" />
                       )}
-                      {isSaving ? 'Saving...' : 'Save Configuration'}
+                      {isSaving ? 'Saving...' : 'Save Page Setup'}
                     </Button>
                   </div>
                 </CardContent>
@@ -878,8 +476,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                   <div className="mb-4">
                     <h2 className="text-lg font-semibold text-white">Recent Syncs</h2>
                     <p className="mt-1 text-xs text-zinc-500">
-                      Every meeting export now saves a local markdown artifact first, then records
-                      the Notion sync result here.
+                      Each export creates a markdown artifact locally first, then saves the meeting as a Notion child page.
                     </p>
                   </div>
 
@@ -888,134 +485,29 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                   <div className="space-y-3">
                     <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                        Current Mode
+                        Current Parent Page
                       </p>
                       <p className="mt-2 text-sm font-medium text-white">
-                        {SYNC_MODE_OPTIONS.find((option) => option.value === syncMode)?.label ?? 'Not configured'}
+                        {parentPageId ? findDestinationTitle(parentPageId) : 'Not configured yet'}
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                        Available Sources
+                        Available Pages
                       </p>
                       <p className="mt-2 text-sm font-medium text-white">
-                        {pageDestinations.length} page{pageDestinations.length === 1 ? '' : 's'} and{' '}
-                        {databaseDestinations.length} database{databaseDestinations.length === 1 ? '' : 's'}
+                        {destinations.length} page{destinations.length === 1 ? '' : 's'} available to this integration
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                        Structured Export
+                        Page-First Export
                       </p>
                       <p className="mt-2 text-sm text-zinc-300">
-                        Use the Notion button in Meeting Review to preview metadata, highlights,
-                        decisions, and action items before syncing them into the configured
-                        destination.
+                        Export from Meeting Review to preview the final page title, tags, destination page, and markdown before syncing.
                       </p>
-                    </div>
-
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                          Mapping Validation
-                        </p>
-                        <Badge
-                          className={
-                            validation.some((item) => item.status === 'invalid')
-                              ? 'border-red-500/20 bg-red-500/10 text-red-300'
-                              : validation.some((item) => item.status === 'warning')
-                                ? 'border-amber-500/20 bg-amber-500/10 text-amber-200'
-                                : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
-                          }
-                        >
-                          {validation.length === 0
-                            ? 'No database mappings yet'
-                            : validation.some((item) => item.status === 'invalid')
-                              ? 'Needs attention'
-                              : validation.some((item) => item.status === 'warning')
-                                ? 'Ready with warnings'
-                                : 'Ready to sync'}
-                        </Badge>
-                      </div>
-
-                      {validation.length > 0 ? (
-                        <div className="mt-3 space-y-3">
-                          {validation.map((item) => (
-                            <div
-                              key={item.scope}
-                              className="rounded-lg border border-white/[0.06] bg-zinc-900/80 px-3 py-3"
-                            >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Badge className={getScopeTone(item.scope)}>
-                                  {formatScopeHeading(item.scope)}
-                                </Badge>
-                                <Badge className={getValidationBadgeClassName(item.status)}>
-                                  {item.status}
-                                </Badge>
-                              </div>
-                              <div className="mt-2 space-y-1">
-                                {item.messages.map((message) => (
-                                  <p key={message} className="text-xs text-zinc-400">
-                                    {message}
-                                  </p>
-                                ))}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="mt-2 text-sm text-zinc-400">
-                          Save a config with one or more databases selected to validate the field
-                          mappings.
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                        Active Property Mappings
-                      </p>
-                      <div className="mt-3 space-y-3">
-                        {([
-                          {
-                            label: 'Meetings',
-                            items: mappingSummary.meeting,
-                            className: 'border-sky-500/20 bg-sky-500/10 text-sky-200',
-                          },
-                          {
-                            label: 'Tasks',
-                            items: mappingSummary.task,
-                            className: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
-                          },
-                          {
-                            label: 'Decisions',
-                            items: mappingSummary.decision,
-                            className: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
-                          },
-                        ] as const).map((group) => (
-                          <div key={group.label} className="rounded-lg border border-white/[0.06] bg-zinc-900/80 px-3 py-3">
-                            <div className="flex items-center gap-2">
-                              <Badge className={group.className}>{group.label}</Badge>
-                              <span className="text-xs text-zinc-500">
-                                {group.items.length} mapped field{group.items.length === 1 ? '' : 's'}
-                              </span>
-                            </div>
-                            {group.items.length > 0 ? (
-                              <div className="mt-2 space-y-1">
-                                {group.items.map((item) => (
-                                  <p key={`${group.label}-${item.field}`} className="text-xs text-zinc-400">
-                                    {item.field}: <span className="text-zinc-200">{item.property}</span>
-                                  </p>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="mt-2 text-xs text-zinc-600">No mapped fields saved yet.</p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
                     </div>
                   </div>
 
@@ -1031,7 +523,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                           <div className="flex items-start justify-between gap-3">
                             <div>
                               <p className="text-sm font-semibold text-white">
-                                {item.payload?.meetingTitle || 'Meeting export'}
+                                {item.payload?.pageTitle || item.payload?.meetingTitle || 'Meeting export'}
                               </p>
                               <p className="mt-1 text-xs text-zinc-500">
                                 {item.payload?.destinationSummary || 'Destination summary unavailable'}
@@ -1040,6 +532,18 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                                 <p className="mt-1 text-[11px] text-zinc-400">
                                   {item.payload.structuredSummary}
                                 </p>
+                              )}
+                              {!!item.payload?.tags?.length && (
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                  {item.payload.tags.map((tag) => (
+                                    <Badge
+                                      key={`${item.id}-${tag}`}
+                                      className="border-sky-500/20 bg-sky-500/10 text-sky-200"
+                                    >
+                                      {tag}
+                                    </Badge>
+                                  ))}
+                                </div>
                               )}
                               <p className="mt-1 text-[11px] text-zinc-600">
                                 {new Date(item.createdAt).toLocaleString()}

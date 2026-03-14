@@ -77,27 +77,16 @@ fn has_valid_google_access_token(db: &Database) -> Result<bool, String> {
 fn get_notion_sync_config(
     db: &Database,
 ) -> Result<crate::integrations::notion::NotionSyncConfig, String> {
-    fn parse_json_setting<T>(db: &Database, key: &str) -> Result<T, String>
-    where
-        T: serde::de::DeserializeOwned + Default,
-    {
-        let value = as_non_empty(
-            db.get_setting(key.to_string())
-                .map_err(|e| e.to_string())?,
-        );
-
-        match value {
-            Some(raw) => serde_json::from_str::<T>(&raw).map_err(|e| format!("Invalid {} setting: {}", key, e)),
-            None => Ok(T::default()),
-        }
+    fn parse_bool_setting(db: &Database, key: &str, default: bool) -> Result<bool, String> {
+        let value = as_non_empty(db.get_setting(key.to_string()).map_err(|e| e.to_string())?);
+        Ok(match value.as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => default,
+        })
     }
 
     Ok(crate::integrations::notion::NotionSyncConfig {
-        sync_mode: as_non_empty(
-            db.get_setting("notion_sync_mode".to_string())
-                .map_err(|e| e.to_string())?,
-        )
-        .unwrap_or_else(|| "database_and_tasks".to_string()),
         parent_page_id: as_non_empty(
             db.get_setting("notion_parent_page".to_string())
                 .map_err(|e| e.to_string())?,
@@ -106,33 +95,30 @@ fn get_notion_sync_config(
             db.get_setting("notion_parent_page_title".to_string())
                 .map_err(|e| e.to_string())?,
         ),
-        meeting_db_id: as_non_empty(
-            db.get_setting("notion_meeting_db".to_string())
+        page_title_template: as_non_empty(
+            db.get_setting("notion_page_title_template".to_string())
                 .map_err(|e| e.to_string())?,
-        ),
-        meeting_db_title: as_non_empty(
-            db.get_setting("notion_meeting_db_title".to_string())
-                .map_err(|e| e.to_string())?,
-        ),
-        tasks_db_id: as_non_empty(
-            db.get_setting("notion_tasks_db".to_string())
-                .map_err(|e| e.to_string())?,
-        ),
-        tasks_db_title: as_non_empty(
-            db.get_setting("notion_tasks_db_title".to_string())
-                .map_err(|e| e.to_string())?,
-        ),
-        decisions_db_id: as_non_empty(
-            db.get_setting("notion_decisions_db".to_string())
-                .map_err(|e| e.to_string())?,
-        ),
-        decisions_db_title: as_non_empty(
-            db.get_setting("notion_decisions_db_title".to_string())
-                .map_err(|e| e.to_string())?,
-        ),
-        meeting_field_map: parse_json_setting(db, "notion_meeting_field_map")?,
-        task_field_map: parse_json_setting(db, "notion_task_field_map")?,
-        decision_field_map: parse_json_setting(db, "notion_decision_field_map")?,
+        )
+        .unwrap_or_else(|| "{meeting_title} - {date}".to_string()),
+        render_options: crate::integrations::notion_formatter::NotionRenderOptions {
+            include_transcript: parse_bool_setting(db, "notion_include_transcript", true)?,
+            include_summary: parse_bool_setting(db, "notion_include_summary", true)?,
+            include_highlights: parse_bool_setting(db, "notion_include_highlights", true)?,
+            include_decisions: parse_bool_setting(db, "notion_include_decisions", true)?,
+            include_action_items: parse_bool_setting(db, "notion_include_action_items", true)?,
+            include_risks: parse_bool_setting(db, "notion_include_risks", true)?,
+            include_follow_up_context: parse_bool_setting(
+                db,
+                "notion_include_follow_up_context",
+                true,
+            )?,
+            include_tags: parse_bool_setting(db, "notion_include_tags", true)?,
+            auto_follow_up_detection: parse_bool_setting(
+                db,
+                "notion_auto_follow_up_detection",
+                true,
+            )?,
+        },
     })
 }
 
@@ -600,6 +586,27 @@ pub fn update_meeting_summary_cmd(
 }
 
 #[tauri::command]
+pub fn update_meeting_tags(
+    app: AppHandle,
+    db: State<'_, Database>,
+    meeting_id: String,
+    tags: Vec<String>,
+) -> Result<(), String> {
+    db.update_meeting_tags(meeting_id.clone(), tags)
+        .map_err(|e| e.to_string())?;
+
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": "tags_updated",
+        }),
+    );
+
+    Ok(())
+}
+
+#[tauri::command]
 pub fn end_meeting(
     app: AppHandle,
     db: State<'_, Database>,
@@ -782,32 +789,6 @@ pub async fn list_notion_destinations(
 }
 
 #[tauri::command]
-pub async fn get_notion_database_schema(
-    db: State<'_, Database>,
-    database_id: String,
-) -> Result<serde_json::Value, String> {
-    let token = as_non_empty(
-        db.get_setting("notion_access_token".to_string())
-            .map_err(|e| e.to_string())?,
-    )
-    .ok_or("Notion not connected")?;
-
-    let schema = crate::integrations::notion_schema::get_database_schema(&token, &database_id).await?;
-
-    Ok(serde_json::json!({
-        "databaseId": schema.database_id,
-        "title": schema.title,
-        "properties": schema.properties.into_iter().map(|property| {
-            serde_json::json!({
-                "id": property.id,
-                "name": property.name,
-                "propertyType": property.property_type,
-            })
-        }).collect::<Vec<_>>(),
-    }))
-}
-
-#[tauri::command]
 pub async fn get_notion_oauth_url(app: AppHandle) -> Result<String, String> {
     crate::engine::oauth::ensure_server_running(app.clone()).await;
     let state = app
@@ -845,21 +826,19 @@ pub async fn get_notion_databases(
 #[tauri::command]
 pub fn set_notion_config(
     db: State<'_, Database>,
-    sync_mode: String,
     parent_page_id: Option<String>,
     parent_page_title: Option<String>,
-    meeting_db_id: String,
-    meeting_db_title: Option<String>,
-    tasks_db_id: String,
-    tasks_db_title: Option<String>,
-    decisions_db_id: Option<String>,
-    decisions_db_title: Option<String>,
-    meeting_field_map: Option<serde_json::Value>,
-    task_field_map: Option<serde_json::Value>,
-    decision_field_map: Option<serde_json::Value>,
+    page_title_template: Option<String>,
+    include_transcript: bool,
+    include_summary: bool,
+    include_highlights: bool,
+    include_decisions: bool,
+    include_action_items: bool,
+    include_risks: bool,
+    include_follow_up_context: bool,
+    include_tags: bool,
+    auto_follow_up_detection: bool,
 ) -> Result<(), String> {
-    db.set_setting("notion_sync_mode".to_string(), sync_mode)
-        .map_err(|e| e.to_string())?;
     db.set_setting(
         "notion_parent_page".to_string(),
         parent_page_id.unwrap_or_default(),
@@ -870,45 +849,74 @@ pub fn set_notion_config(
         parent_page_title.unwrap_or_default(),
     )
     .map_err(|e| e.to_string())?;
-    db.set_setting("notion_meeting_db".to_string(), meeting_db_id)
+    db.set_setting(
+        "notion_page_title_template".to_string(),
+        page_title_template.unwrap_or_else(|| "{meeting_title} - {date}".to_string()),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_transcript".to_string(),
+        include_transcript.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_summary".to_string(),
+        include_summary.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_highlights".to_string(),
+        include_highlights.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_decisions".to_string(),
+        include_decisions.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_action_items".to_string(),
+        include_action_items.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_risks".to_string(),
+        include_risks.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_follow_up_context".to_string(),
+        include_follow_up_context.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_include_tags".to_string(),
+        include_tags.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_auto_follow_up_detection".to_string(),
+        auto_follow_up_detection.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting("notion_meeting_db".to_string(), String::new())
         .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_meeting_db_title".to_string(),
-        meeting_db_title.unwrap_or_default(),
-    )
-    .map_err(|e| e.to_string())?;
-    db.set_setting("notion_tasks_db".to_string(), tasks_db_id)
+    db.set_setting("notion_meeting_db_title".to_string(), String::new())
         .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_tasks_db_title".to_string(),
-        tasks_db_title.unwrap_or_default(),
-    )
-    .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_decisions_db".to_string(),
-        decisions_db_id.unwrap_or_default(),
-    )
-    .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_decisions_db_title".to_string(),
-        decisions_db_title.unwrap_or_default(),
-    )
-    .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_meeting_field_map".to_string(),
-        meeting_field_map.unwrap_or_else(|| serde_json::json!({})).to_string(),
-    )
-    .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_task_field_map".to_string(),
-        task_field_map.unwrap_or_else(|| serde_json::json!({})).to_string(),
-    )
-    .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_decision_field_map".to_string(),
-        decision_field_map.unwrap_or_else(|| serde_json::json!({})).to_string(),
-    )
-    .map_err(|e| e.to_string())?;
+    db.set_setting("notion_tasks_db".to_string(), String::new())
+        .map_err(|e| e.to_string())?;
+    db.set_setting("notion_tasks_db_title".to_string(), String::new())
+        .map_err(|e| e.to_string())?;
+    db.set_setting("notion_decisions_db".to_string(), String::new())
+        .map_err(|e| e.to_string())?;
+    db.set_setting("notion_decisions_db_title".to_string(), String::new())
+        .map_err(|e| e.to_string())?;
+    db.set_setting("notion_meeting_field_map".to_string(), "{}".to_string())
+        .map_err(|e| e.to_string())?;
+    db.set_setting("notion_task_field_map".to_string(), "{}".to_string())
+        .map_err(|e| e.to_string())?;
+    db.set_setting("notion_decision_field_map".to_string(), "{}".to_string())
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -917,37 +925,18 @@ pub fn get_notion_config(db: State<'_, Database>) -> Result<serde_json::Value, S
     let config = get_notion_sync_config(&db)?;
 
     Ok(serde_json::json!({
-        "syncMode": config.sync_mode,
         "parentPageId": config.parent_page_id,
         "parentPageTitle": config.parent_page_title,
-        "meetingDbId": config.meeting_db_id,
-        "meetingDbTitle": config.meeting_db_title,
-        "tasksDbId": config.tasks_db_id,
-        "tasksDbTitle": config.tasks_db_title,
-        "decisionsDbId": config.decisions_db_id,
-        "decisionsDbTitle": config.decisions_db_title,
-        "meetingFieldMap": config.meeting_field_map,
-        "taskFieldMap": config.task_field_map,
-        "decisionFieldMap": config.decision_field_map,
-    }))
-}
-
-#[tauri::command]
-pub async fn get_notion_mapping_validation(
-    db: State<'_, Database>,
-) -> Result<serde_json::Value, String> {
-    let token = as_non_empty(
-        db.get_setting("notion_access_token".to_string())
-            .map_err(|e| e.to_string())?,
-    )
-    .ok_or("Notion not connected")?;
-    let config = get_notion_sync_config(&db)?;
-    let (validation, mapping_summary) =
-        crate::integrations::notion::get_mapping_validation(&token, &config).await?;
-
-    Ok(serde_json::json!({
-        "validation": validation,
-        "mappingSummary": mapping_summary,
+        "pageTitleTemplate": config.page_title_template,
+        "includeTranscript": config.render_options.include_transcript,
+        "includeSummary": config.render_options.include_summary,
+        "includeHighlights": config.render_options.include_highlights,
+        "includeDecisions": config.render_options.include_decisions,
+        "includeActionItems": config.render_options.include_action_items,
+        "includeRisks": config.render_options.include_risks,
+        "includeFollowUpContext": config.render_options.include_follow_up_context,
+        "includeTags": config.render_options.include_tags,
+        "autoFollowUpDetection": config.render_options.auto_follow_up_detection,
     }))
 }
 
@@ -956,6 +945,9 @@ pub async fn preview_notion_export(
     app: AppHandle,
     db: State<'_, Database>,
     meeting_id: String,
+    parent_page_id: Option<String>,
+    parent_page_title: Option<String>,
+    page_title: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let token = as_non_empty(
         db.get_setting("notion_access_token".to_string())
@@ -963,22 +955,33 @@ pub async fn preview_notion_export(
     )
     .ok_or("Notion not connected")?;
     let config = get_notion_sync_config(&db)?;
+    let overrides = crate::integrations::notion::NotionExportOverrides {
+        parent_page_id,
+        parent_page_title,
+        page_title,
+    };
     let preview =
-        crate::integrations::notion::build_export_preview(&app, &db, &token, &meeting_id, &config)
-            .await?;
+        crate::integrations::notion::build_export_preview(
+            &app,
+            &db,
+            &token,
+            &meeting_id,
+            &config,
+            Some(&overrides),
+        )
+        .await?;
     Ok(serde_json::json!({
         "meetingTitle": preview.meeting_title,
+        "pageTitle": preview.page_title,
         "markdown": preview.markdown,
         "markdownPath": preview.markdown_path,
-        "syncMode": preview.sync_mode,
         "destinationSummary": preview.destination_summary,
         "structuredSummary": preview.structured_summary,
         "stats": preview.stats,
         "sectionPresence": preview.section_presence,
         "warnings": preview.warnings,
         "readyToSync": preview.ready_to_sync,
-        "validation": preview.validation,
-        "mappingSummary": preview.mapping_summary,
+        "tags": preview.tags,
     }))
 }
 
@@ -993,6 +996,9 @@ pub async fn export_to_notion(
     app: AppHandle,
     db: State<'_, Database>,
     meeting_id: String,
+    parent_page_id: Option<String>,
+    parent_page_title: Option<String>,
+    page_title: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let token = as_non_empty(
         db.get_setting("notion_access_token".to_string())
@@ -1000,25 +1006,44 @@ pub async fn export_to_notion(
     )
     .ok_or("Notion not connected")?;
     let config = get_notion_sync_config(&db)?;
+    let overrides = crate::integrations::notion::NotionExportOverrides {
+        parent_page_id,
+        parent_page_title,
+        page_title,
+    };
     let preview =
-        crate::integrations::notion::build_export_preview(&app, &db, &token, &meeting_id, &config)
-            .await?;
+        crate::integrations::notion::build_export_preview(
+            &app,
+            &db,
+            &token,
+            &meeting_id,
+            &config,
+            Some(&overrides),
+        )
+        .await?;
     let meeting_title = preview.meeting_title.clone();
+    let page_title = preview.page_title.clone();
     let markdown_path = preview.markdown_path.clone();
     let export_id = uuid::Uuid::new_v4().to_string();
-    match crate::integrations::notion::export_to_notion(&token, &config, &db, meeting_id.clone()).await {
+    match crate::integrations::notion::export_to_notion(
+        &token,
+        &config,
+        &db,
+        meeting_id.clone(),
+        Some(&overrides),
+    )
+    .await {
         Ok(result) => {
             let payload = serde_json::json!({
                 "meetingId": meeting_id,
                 "meetingTitle": meeting_title,
+                "pageTitle": page_title,
                 "markdownPath": markdown_path,
-                "syncMode": config.sync_mode,
                 "destinationSummary": preview.destination_summary,
                 "structuredSummary": preview.structured_summary,
                 "stats": preview.stats,
                 "sectionPresence": preview.section_presence,
-                "validation": preview.validation,
-                "mappingSummary": preview.mapping_summary,
+                "tags": preview.tags,
                 "externalUrl": result.external_url,
             });
 
@@ -1045,14 +1070,13 @@ pub async fn export_to_notion(
             let payload = serde_json::json!({
                 "meetingId": meeting_id,
                 "meetingTitle": meeting_title,
+                "pageTitle": page_title,
                 "markdownPath": markdown_path,
-                "syncMode": config.sync_mode,
                 "destinationSummary": preview.destination_summary,
                 "structuredSummary": preview.structured_summary,
                 "stats": preview.stats,
                 "sectionPresence": preview.section_presence,
-                "validation": preview.validation,
-                "mappingSummary": preview.mapping_summary,
+                "tags": preview.tags,
                 "error": error,
             });
 
@@ -1078,7 +1102,7 @@ pub async fn retry_notion_export(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<serde_json::Value, String> {
-    export_to_notion(app, db, meeting_id).await
+    export_to_notion(app, db, meeting_id, None, None, None).await
 }
 
 #[tauri::command]
