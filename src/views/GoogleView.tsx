@@ -14,6 +14,7 @@ import { Separator } from '@/components/ui/separator';
 import {
   ArrowRight,
   Calendar,
+  Clock3,
   CheckCircle2,
   ExternalLink,
   LoaderCircle,
@@ -62,6 +63,33 @@ function isGoogleReconnectRequiredError(error: unknown) {
   );
 }
 
+function formatDateInputValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatTimeInputValue(date: Date) {
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+function getNextSelectableMinute(now: Date) {
+  const next = new Date(now.getTime());
+  next.setSeconds(0, 0);
+  if (now.getSeconds() > 0 || now.getMilliseconds() > 0) {
+    next.setMinutes(next.getMinutes() + 1);
+  }
+  return next;
+}
+
+function maxTimeValue(...values: Array<string | undefined>) {
+  const validValues = values.filter((value): value is string => Boolean(value)).sort();
+  return validValues.length > 0 ? validValues[validValues.length - 1] : undefined;
+}
+
 export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations }) => {
   const [googleConnected, setGoogleConnected] = useState(false);
   const [googleNeedsReconnect, setGoogleNeedsReconnect] = useState(false);
@@ -77,6 +105,28 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
   const [meetingEndTime, setMeetingEndTime] = useState('');
   const [meetingAttendees, setMeetingAttendees] = useState('');
   const [latestCreatedMeeting, setLatestCreatedMeeting] = useState<ScheduledMeeting | null>(null);
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+
+  const dateTimeInputClassName =
+    'h-10 border-white/[0.06] bg-[#090909] pr-11 text-sm text-zinc-200 [color-scheme:dark] ' +
+    '[&::-webkit-calendar-picker-indicator]:cursor-pointer ' +
+    '[&::-webkit-calendar-picker-indicator]:opacity-0 ' +
+    '[&::-webkit-datetime-edit]:text-zinc-200 ' +
+    '[&::-webkit-datetime-edit-fields-wrapper]:text-zinc-200 ' +
+    '[&::-webkit-datetime-edit-text]:text-zinc-500 ' +
+    '[&::-webkit-datetime-edit-month-field:focus]:bg-transparent ' +
+    '[&::-webkit-datetime-edit-day-field:focus]:bg-transparent ' +
+    '[&::-webkit-datetime-edit-year-field:focus]:bg-transparent ' +
+    '[&::-webkit-datetime-edit-hour-field:focus]:bg-transparent ' +
+    '[&::-webkit-datetime-edit-minute-field:focus]:bg-transparent';
+  const nextSelectableMinute = getNextSelectableMinute(new Date(nowTimestamp));
+  const minimumMeetingDate = formatDateInputValue(nextSelectableMinute);
+  const minimumStartTime =
+    meetingDate === minimumMeetingDate ? formatTimeInputValue(nextSelectableMinute) : undefined;
+  const minimumEndTime =
+    meetingDate === minimumMeetingDate
+      ? maxTimeValue(meetingStartTime || undefined, minimumStartTime)
+      : meetingStartTime || undefined;
 
   const loadGoogleStatus = async () => {
     const statuses = await invoke<IntegrationStatus[]>('get_integration_status');
@@ -159,6 +209,51 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
       subscriptions.forEach(async (unsubscribe) => (await unsubscribe)());
     };
   }, []);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 30000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const handleMeetingDateChange = (value: string) => {
+    const nextDate = value && value < minimumMeetingDate ? minimumMeetingDate : value;
+    setMeetingDate(nextDate);
+
+    if (nextDate === minimumMeetingDate && meetingStartTime && minimumStartTime && meetingStartTime < minimumStartTime) {
+      setMeetingStartTime(minimumStartTime);
+    }
+
+    const nextMinimumEndTime =
+      nextDate === minimumMeetingDate
+        ? maxTimeValue(meetingStartTime || minimumStartTime, minimumStartTime)
+        : meetingStartTime || undefined;
+
+    if (meetingEndTime && nextMinimumEndTime && meetingEndTime < nextMinimumEndTime) {
+      setMeetingEndTime(nextMinimumEndTime);
+    }
+  };
+
+  const handleMeetingStartTimeChange = (value: string) => {
+    const nextStartTime =
+      minimumStartTime && meetingDate === minimumMeetingDate && value < minimumStartTime
+        ? minimumStartTime
+        : value;
+    setMeetingStartTime(nextStartTime);
+
+    if (meetingEndTime && meetingEndTime < nextStartTime) {
+      setMeetingEndTime(nextStartTime);
+    }
+  };
+
+  const handleMeetingEndTimeChange = (value: string) => {
+    const nextEndTime = minimumEndTime && value < minimumEndTime ? minimumEndTime : value;
+    setMeetingEndTime(nextEndTime);
+  };
 
   const createGoogleMeet = async () => {
     if (!googleConnected) {
@@ -255,6 +350,21 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
       hour: 'numeric',
       minute: '2-digit',
     })}`;
+  };
+
+  const getMeetingDisplayStatus = (meeting: ScheduledMeeting) => {
+    const endTime = new Date(meeting.endTime).getTime();
+    if (!Number.isNaN(endTime) && endTime <= nowTimestamp) {
+      return {
+        label: 'ended',
+        className: 'border-zinc-500/20 bg-zinc-500/10 text-zinc-300',
+      };
+    }
+
+    return {
+      label: meeting.status || 'confirmed',
+      className: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300',
+    };
   };
 
   return (
@@ -405,32 +515,44 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                     <div className="space-y-1.5">
                       <Label className="text-xs text-zinc-500">Date</Label>
-                      <Input
-                        type="date"
-                        value={meetingDate}
-                        onChange={(event) => setMeetingDate(event.target.value)}
-                        className="h-10 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
-                      />
+                      <div className="relative">
+                        <Input
+                          type="date"
+                          value={meetingDate}
+                          min={minimumMeetingDate}
+                          onChange={(event) => handleMeetingDateChange(event.target.value)}
+                          className={dateTimeInputClassName}
+                        />
+                        <Calendar className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white" />
+                      </div>
                     </div>
 
                     <div className="space-y-1.5">
                       <Label className="text-xs text-zinc-500">Start Time</Label>
-                      <Input
-                        type="time"
-                        value={meetingStartTime}
-                        onChange={(event) => setMeetingStartTime(event.target.value)}
-                        className="h-10 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
-                      />
+                      <div className="relative">
+                        <Input
+                          type="time"
+                          value={meetingStartTime}
+                          min={minimumStartTime}
+                          onChange={(event) => handleMeetingStartTimeChange(event.target.value)}
+                          className={dateTimeInputClassName}
+                        />
+                        <Clock3 className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white" />
+                      </div>
                     </div>
 
                     <div className="space-y-1.5">
                       <Label className="text-xs text-zinc-500">End Time</Label>
-                      <Input
-                        type="time"
-                        value={meetingEndTime}
-                        onChange={(event) => setMeetingEndTime(event.target.value)}
-                        className="h-10 border-white/[0.06] bg-[#090909] text-sm text-zinc-200"
-                      />
+                      <div className="relative">
+                        <Input
+                          type="time"
+                          value={meetingEndTime}
+                          min={minimumEndTime}
+                          onChange={(event) => handleMeetingEndTimeChange(event.target.value)}
+                          className={dateTimeInputClassName}
+                        />
+                        <Clock3 className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white" />
+                      </div>
                     </div>
                   </div>
 
@@ -511,6 +633,9 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                     {scheduledMeetings.length > 0 ? (
                       <div className="space-y-3">
                         {scheduledMeetings.map((meeting) => (
+                          (() => {
+                            const displayStatus = getMeetingDisplayStatus(meeting);
+                            return (
                           <div
                             key={meeting.id}
                             className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
@@ -522,8 +647,8 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                                   {formatMeetingWindow(meeting.startTime, meeting.endTime)}
                                 </p>
                               </div>
-                              <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
-                                {meeting.status || 'confirmed'}
+                              <Badge className={displayStatus.className}>
+                                {displayStatus.label}
                               </Badge>
                             </div>
 
@@ -548,6 +673,8 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                               </Button>
                             </div>
                           </div>
+                            );
+                          })()
                         ))}
                       </div>
                     ) : (
