@@ -127,6 +127,18 @@ interface RecordingListItem {
   chunkCount: number;
 }
 
+interface AiPipelinePolicy {
+  mode: string;
+  provider: string;
+  post_meeting_only: boolean;
+  allowed_chat_models: string[];
+  allowed_embedding_models: string[];
+  features: string[];
+  cost_mode: string;
+  regenerate_enabled: boolean;
+  gateway_status?: string | null;
+}
+
 interface TrayActionPayload {
   action?: string;
 }
@@ -338,6 +350,10 @@ function App() {
   const [dashboardStats, setDashboardStats] = useState<RecordingDashboardStats | null>(null);
   const [dashboardSessions, setDashboardSessions] = useState<RecordingListItem[]>([]);
   const [isDashboardLoading, setIsDashboardLoading] = useState(false);
+  const [aiGatewayUrl, setAiGatewayUrl] = useState('http://127.0.0.1:8787');
+  const [aiPipelinePolicy, setAiPipelinePolicy] = useState<AiPipelinePolicy | null>(null);
+  const [aiPipelineError, setAiPipelineError] = useState<string | null>(null);
+  const [isTestingAiPipeline, setIsTestingAiPipeline] = useState(false);
   const accountProfile = toAccountProfile(authStatus);
 
   useEffect(() => {
@@ -601,11 +617,15 @@ function App() {
         nextDefaultTag,
         nextAutoOpenReview,
         nextAutoSyncToNotion,
+        nextAiGatewayUrl,
+        nextAiPipelinePolicy,
       ] = await Promise.all([
         Promise.all(
           AI_PROVIDER_DEFINITIONS.map(async (provider) => [
             provider.id,
-            (await invoke<string | null>('get_api_key', { provider: provider.id })) ?? '',
+            provider.id === 'openai'
+              ? ''
+              : (await invoke<string | null>('get_api_key', { provider: provider.id })) ?? '',
           ] as const),
         ),
         Promise.all(
@@ -624,6 +644,8 @@ function App() {
         invoke<string | null>('get_app_preference', { key: 'recording_default_tag' }),
         invoke<string | null>('get_app_preference', { key: 'recording_default_auto_open_review' }),
         invoke<string | null>('get_app_preference', { key: 'recording_default_auto_sync_notion' }),
+        invoke<string | null>('get_app_preference', { key: 'ai_gateway_url' }),
+        invoke<AiPipelinePolicy>('get_ai_pipeline_policy').catch(() => null as unknown as AiPipelinePolicy),
       ]);
 
       const nextProviderKeys = { ...DEFAULT_PROVIDER_KEYS };
@@ -664,8 +686,34 @@ function App() {
             ? DEFAULT_RECORDING_DEFAULTS.autoSyncToNotion
             : nextAutoSyncToNotion === 'true',
       });
+      setAiGatewayUrl(nextAiGatewayUrl || 'http://127.0.0.1:8787');
+      setAiPipelinePolicy(nextAiPipelinePolicy || null);
+      setAiPipelineError(null);
     } catch (error) {
       console.error('[Settings] Failed to load AI workspace:', error);
+      setAiPipelinePolicy(null);
+      setAiPipelineError(String(error));
+    }
+  };
+
+  const refreshAiPipelinePolicy = async (showToast = false) => {
+    try {
+      setIsTestingAiPipeline(true);
+      const policy = await invoke<AiPipelinePolicy>('get_ai_pipeline_policy');
+      setAiPipelinePolicy(policy);
+      setAiPipelineError(null);
+      if (showToast) {
+        toast.success('AI pipeline is connected');
+      }
+    } catch (error) {
+      const message = String(error);
+      setAiPipelinePolicy(null);
+      setAiPipelineError(message);
+      if (showToast) {
+        toast.error(`AI pipeline test failed: ${message}`);
+      }
+    } finally {
+      setIsTestingAiPipeline(false);
     }
   };
 
@@ -675,10 +723,12 @@ function App() {
 
       await Promise.all([
         ...AI_PROVIDER_DEFINITIONS.map((provider) =>
-          invoke('set_api_key', {
-            provider: provider.id,
-            key: providerKeys[provider.id] ?? '',
-          }),
+          provider.id === 'openai'
+            ? Promise.resolve()
+            : invoke('set_api_key', {
+                provider: provider.id,
+                key: providerKeys[provider.id] ?? '',
+              }),
         ),
         ...AI_PROVIDER_DEFINITIONS.map((provider) =>
           invoke('set_app_preference', {
@@ -715,6 +765,10 @@ function App() {
           key: 'recording_default_auto_sync_notion',
           value: String(recordingDefaults.autoSyncToNotion),
         }),
+        invoke('set_app_preference', {
+          key: 'ai_gateway_url',
+          value: aiGatewayUrl.trim() || 'http://127.0.0.1:8787',
+        }),
       ]);
 
       setApiKeyReady(Boolean((providerKeys.deepgram ?? '').trim()));
@@ -723,6 +777,7 @@ function App() {
       if (recordingDefaults.defaultTag.trim()) {
         setSelectedSessionTag(recordingDefaults.defaultTag.trim());
       }
+      await refreshAiPipelinePolicy(false);
       toast.success('Settings saved');
     } catch (error) {
       toast.error(`Failed to save settings: ${error}`);
@@ -958,6 +1013,13 @@ function App() {
           await invoke('end_meeting', { meetingId });
         } catch (_) {}
 
+        try {
+          await invoke('queue_post_meeting_analysis', { meetingId });
+          toast.success('Post-meeting AI analysis queued');
+        } catch (error) {
+          toast.error(`Meeting ended, but AI analysis could not be queued: ${error}`);
+        }
+
         if (
           activeSessionMeta?.autoSyncToNotion &&
           activeSessionMeta.notionParentPageId &&
@@ -1151,14 +1213,15 @@ function App() {
     }
 
     if (currentView === 'settings') {
-      const configuredProviderCount = AI_PROVIDER_DEFINITIONS.filter(
-        (provider) => Boolean((providerKeys[provider.id] ?? '').trim()),
-      ).length;
       const selectedProvider =
         AI_PROVIDER_DEFINITIONS.find((provider) => provider.id === selectedSettingsProvider) ??
         AI_PROVIDER_DEFINITIONS[0];
-      const selectedProviderConfigured = Boolean((providerKeys[selectedProvider.id] ?? '').trim());
+      const selectedProviderManaged = selectedProvider.id === 'openai';
+      const selectedProviderConfigured = selectedProviderManaged
+        ? Boolean(aiPipelinePolicy)
+        : Boolean((providerKeys[selectedProvider.id] ?? '').trim());
       const selectedProviderVisible = showProviderKeys[selectedProvider.id];
+      const aiPipelineReady = Boolean(aiPipelinePolicy) && aiPipelinePolicy?.gateway_status !== 'missing_openai_key';
 
       return (
         <ScrollArea className="h-full">
@@ -1170,7 +1233,7 @@ function App() {
             >
               <h1 className="text-3xl font-bold tracking-tight text-white">Settings</h1>
               <p className="mt-1.5 text-sm text-zinc-500">
-                Manage AI providers, model routing, recording defaults, storage, and integration health.
+                Manage the server-managed AI pipeline, local transcription, recording defaults, storage, and integration health.
               </p>
             </motion.div>
 
@@ -1183,48 +1246,77 @@ function App() {
               <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
-                    <KeyRound className="h-4 w-4 text-zinc-400" /> AI Workspace
+                    <KeyRound className="h-4 w-4 text-zinc-400" /> AI Pipeline
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                        Providers Configured
+                        Runtime
                       </p>
                       <p className="mt-3 text-2xl font-semibold text-white">
-                        {configuredProviderCount} / {AI_PROVIDER_DEFINITIONS.length}
+                        Server-managed
                       </p>
-                      <p className="mt-1 text-xs text-zinc-600">Bring your own API keys when credits run low.</p>
+                      <p className="mt-1 text-xs text-zinc-600">OpenAI runs through your gateway. Deepgram remains local for transcription.</p>
                     </div>
                     <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                        Fallback Provider
+                        Gateway Status
                       </p>
                       <p className="mt-3 text-lg font-semibold text-white">
-                        {AI_PROVIDER_DEFINITIONS.find((provider) => provider.id === fallbackProvider)?.label || 'OpenRouter'}
+                        {aiPipelineReady ? 'Connected' : 'Needs attention'}
                       </p>
-                      <p className="mt-1 text-xs text-zinc-600">Used when built-in credits or the primary route are unavailable.</p>
+                      <p className="mt-1 text-xs text-zinc-600">{aiPipelineError || 'Desktop connects to your secure OpenAI gateway instead of storing the key locally.'}</p>
                     </div>
                     <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                        Local Storage
+                        Chat Models
                       </p>
                       <p className="mt-3 text-lg font-semibold text-white">
-                        {dashboardStats?.totalStorageBytes
-                          ? `${formatBytes(dashboardStats.localStorageBytes)} / ${formatBytes(dashboardStats.totalStorageBytes)}`
-                          : formatBytes(dashboardStats?.localStorageBytes)}
+                        {aiPipelinePolicy?.allowed_chat_models.length || 0}
                       </p>
-                      <p className="mt-1 text-xs text-zinc-600">Includes recordings, exports, and the desktop database.</p>
-                    </div>
-                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                        Recording Defaults
-                      </p>
-                      <p className="mt-3 text-lg font-semibold text-white">{recordingDefaults.defaultTag}</p>
                       <p className="mt-1 text-xs text-zinc-600">
-                        {recordingDefaults.autoOpenReview ? 'Open review on' : 'Open review off'} · {recordingDefaults.autoSyncToNotion ? 'Notion sync on' : 'Notion sync off'}
+                        {(aiPipelinePolicy?.allowed_chat_models || []).join(', ') || 'Waiting for gateway policy'}
                       </p>
+                    </div>
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Mode
+                      </p>
+                      <p className="mt-3 text-lg font-semibold text-white">Post-meeting only</p>
+                      <p className="mt-1 text-xs text-zinc-600">
+                        OpenAI work is queued after the meeting ends to keep runtime cost controlled.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid gap-4 xl:grid-cols-[1fr_auto]">
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">Gateway URL</Label>
+                      <Input
+                        value={aiGatewayUrl}
+                        onChange={(event) => setAiGatewayUrl(event.target.value)}
+                        placeholder="http://127.0.0.1:8787"
+                        className="mt-3 h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
+                      />
+                      <p className="mt-2 text-xs text-zinc-600">
+                        Finished meetings are submitted here for secure OpenAI processing.
+                      </p>
+                    </div>
+                    <div className="brand-subcard flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <div>
+                        <p className="text-sm font-semibold text-white">Test Pipeline</p>
+                        <p className="mt-1 text-xs text-zinc-600">
+                          Validates device auth, gateway reachability, and the current OpenAI policy.
+                        </p>
+                      </div>
+                      <Button
+                        onClick={() => void refreshAiPipelinePolicy(true)}
+                        disabled={isTestingAiPipeline}
+                        className="mt-4 h-11 cursor-pointer rounded-xl bg-white text-black hover:bg-zinc-200"
+                      >
+                        {isTestingAiPipeline ? 'Testing...' : 'Test AI Pipeline'}
+                      </Button>
                     </div>
                   </div>
                 </CardContent>
@@ -1330,6 +1422,11 @@ function App() {
                           <Badge variant="outline" className="border-white/[0.08] bg-white/[0.03] text-zinc-400">
                             {selectedProvider.keyLabel}
                           </Badge>
+                          {selectedProviderManaged && (
+                            <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">
+                              Server-managed
+                            </Badge>
+                          )}
                           {selectedProvider.supportsFallback && (
                             <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
                               Fallback-ready
@@ -1344,7 +1441,9 @@ function App() {
                         <div>
                           <p className="text-sm font-semibold text-white">{selectedProvider.label} Configuration</p>
                           <p className="mt-1 text-xs text-zinc-600">
-                            Connect one provider at a time here. You can switch providers from the selector whenever you want.
+                            {selectedProviderManaged
+                              ? 'OpenAI is managed by your secure gateway in production. The desktop app never stores the production OpenAI key locally.'
+                              : 'Connect one provider at a time here. You can switch providers from the selector whenever you want.'}
                           </p>
                         </div>
                         <Badge variant="outline" className="border-white/[0.08] bg-white/[0.03] text-zinc-400">
@@ -1352,62 +1451,96 @@ function App() {
                         </Badge>
                       </div>
 
-                      <div className="mt-5 space-y-4">
-                        <div className="space-y-2">
-                          <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
-                            API Key
-                          </Label>
-                          <div className="relative">
-                            <Input
-                              type={selectedProviderVisible ? 'text' : 'password'}
-                              value={providerKeys[selectedProvider.id]}
-                              onChange={(event) => {
-                                const nextValue = event.target.value;
-                                setProviderKeys((prev) => ({ ...prev, [selectedProvider.id]: nextValue }));
-                              }}
-                              placeholder={selectedProvider.placeholder}
-                              className="h-11 border-white/[0.06] bg-zinc-950 pr-12 text-sm text-zinc-300"
-                            />
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() =>
-                                setShowProviderKeys((prev) => ({
-                                  ...prev,
-                                  [selectedProvider.id]: !prev[selectedProvider.id],
-                                }))
-                              }
-                              className="absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 cursor-pointer text-zinc-500 hover:text-white"
-                            >
-                              {selectedProviderVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </Button>
-                          </div>
-                        </div>
+                        <div className="mt-5 space-y-4">
+                          {selectedProviderManaged ? (
+                            <>
+                              <div className="space-y-2">
+                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
+                                  Runtime Mode
+                                </Label>
+                                <Input
+                                  value={aiPipelineReady ? 'Server-managed' : 'Needs gateway connection'}
+                                  disabled
+                                  className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-400"
+                                />
+                              </div>
+                              <div className="space-y-2">
+                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
+                                  Allowed Models
+                                </Label>
+                                <Input
+                                  value={(aiPipelinePolicy?.allowed_chat_models || []).join(', ')}
+                                  disabled
+                                  placeholder="Waiting for gateway policy"
+                                  className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-400"
+                                />
+                              </div>
+                              <div className="brand-subcard rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
+                                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">How it works</p>
+                                <p className="mt-2 text-sm leading-6 text-zinc-400">
+                                  The production OpenAI key stays on your gateway. This desktop app only receives policy and job status, never the raw key.
+                                </p>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="space-y-2">
+                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
+                                  API Key
+                                </Label>
+                                <div className="relative">
+                                  <Input
+                                    type={selectedProviderVisible ? 'text' : 'password'}
+                                    value={providerKeys[selectedProvider.id]}
+                                    onChange={(event) => {
+                                      const nextValue = event.target.value;
+                                      setProviderKeys((prev) => ({ ...prev, [selectedProvider.id]: nextValue }));
+                                    }}
+                                    placeholder={selectedProvider.placeholder}
+                                    className="h-11 border-white/[0.06] bg-zinc-950 pr-12 text-sm text-zinc-300"
+                                  />
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() =>
+                                      setShowProviderKeys((prev) => ({
+                                        ...prev,
+                                        [selectedProvider.id]: !prev[selectedProvider.id],
+                                      }))
+                                    }
+                                    className="absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 cursor-pointer text-zinc-500 hover:text-white"
+                                  >
+                                    {selectedProviderVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                  </Button>
+                                </div>
+                              </div>
 
-                        <div className="space-y-2">
-                          <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
-                            Default Model
-                          </Label>
-                          <Input
-                            value={providerModels[selectedProvider.id]}
-                            onChange={(event) =>
-                              setProviderModels((prev) => ({
-                                ...prev,
-                                [selectedProvider.id]: event.target.value,
-                              }))
-                            }
-                            placeholder={selectedProvider.defaultModel}
-                            className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
-                          />
-                        </div>
+                              <div className="space-y-2">
+                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
+                                  Default Model
+                                </Label>
+                                <Input
+                                  value={providerModels[selectedProvider.id]}
+                                  onChange={(event) =>
+                                    setProviderModels((prev) => ({
+                                      ...prev,
+                                      [selectedProvider.id]: event.target.value,
+                                    }))
+                                  }
+                                  placeholder={selectedProvider.defaultModel}
+                                  className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
+                                />
+                              </div>
 
-                        <div className="brand-subcard rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
-                          <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">How it works</p>
-                          <p className="mt-2 text-sm leading-6 text-zinc-400">
-                            Save the provider you want to use. Then choose which model handles summaries, action items, and drafts in the routing section below.
-                          </p>
+                              <div className="brand-subcard rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
+                                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">How it works</p>
+                                <p className="mt-2 text-sm leading-6 text-zinc-400">
+                                  Save the provider you want to use. Then choose which model handles summaries, action items, and drafts in the routing section below.
+                                </p>
+                              </div>
+                            </>
+                          )}
                         </div>
-                      </div>
                     </div>
                   </div>
                 </CardContent>

@@ -165,6 +165,26 @@ impl Database {
             [],
         )?;
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS ai_jobs (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL UNIQUE,
+                job_id TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                submitted_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                completed_at DATETIME,
+                error_code TEXT,
+                error_message TEXT,
+                cache_hit INTEGER NOT NULL DEFAULT 0,
+                provider TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
         // speaker_profiles table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS speaker_profiles (
@@ -646,6 +666,88 @@ impl Database {
         Ok(None)
     }
 
+    pub fn upsert_ai_job(
+        &self,
+        id: String,
+        meeting_id: String,
+        job_id: String,
+        status: String,
+        stage: String,
+        submitted_at: String,
+        updated_at: String,
+        completed_at: Option<String>,
+        error_code: Option<String>,
+        error_message: Option<String>,
+        cache_hit: bool,
+        provider: String,
+        mode: String,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO ai_jobs (
+                id, meeting_id, job_id, status, stage, submitted_at, updated_at, completed_at,
+                error_code, error_message, cache_hit, provider, mode
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            ON CONFLICT(meeting_id) DO UPDATE SET
+                id = excluded.id,
+                job_id = excluded.job_id,
+                status = excluded.status,
+                stage = excluded.stage,
+                submitted_at = excluded.submitted_at,
+                updated_at = excluded.updated_at,
+                completed_at = excluded.completed_at,
+                error_code = excluded.error_code,
+                error_message = excluded.error_message,
+                cache_hit = excluded.cache_hit,
+                provider = excluded.provider,
+                mode = excluded.mode",
+            params![
+                id,
+                meeting_id,
+                job_id,
+                status,
+                stage,
+                submitted_at,
+                updated_at,
+                completed_at,
+                error_code,
+                error_message,
+                if cache_hit { 1 } else { 0 },
+                provider,
+                mode
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_ai_job_by_meeting(&self, meeting_id: String) -> Result<Option<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, meeting_id, job_id, status, stage, submitted_at, updated_at, completed_at,
+                    error_code, error_message, cache_hit, provider, mode
+             FROM ai_jobs WHERE meeting_id = ?1",
+            params![meeting_id],
+            |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "meetingId": row.get::<_, String>(1)?,
+                    "jobId": row.get::<_, String>(2)?,
+                    "status": row.get::<_, String>(3)?,
+                    "stage": row.get::<_, String>(4)?,
+                    "submittedAt": row.get::<_, String>(5)?,
+                    "updatedAt": row.get::<_, String>(6)?,
+                    "completedAt": row.get::<_, Option<String>>(7)?,
+                    "errorCode": row.get::<_, Option<String>>(8)?,
+                    "errorMessage": row.get::<_, Option<String>>(9)?,
+                    "cacheHit": row.get::<_, i32>(10)? == 1,
+                    "provider": row.get::<_, String>(11)?,
+                    "mode": row.get::<_, String>(12)?,
+                }))
+            },
+        )
+        .optional()
+    }
+
     // ── Intelligence Engine Methods ──
 
     pub fn insert_highlight(
@@ -1091,6 +1193,7 @@ impl Database {
             "DELETE FROM meeting_embeddings WHERE meeting_id = ?1",
             params![meeting_id],
         )?;
+        tx.execute("DELETE FROM ai_jobs WHERE meeting_id = ?1", params![meeting_id])?;
         tx.execute("DELETE FROM meetings WHERE id = ?1", params![meeting_id])?;
 
         tx.commit()?;

@@ -15,6 +15,37 @@ pub struct SessionManagerState {
     pub manager: crate::engine::session::SessionManager,
 }
 
+fn upsert_ai_job_record(
+    db: &Database,
+    meeting_id: &str,
+    job_id: &str,
+    status: &str,
+    stage: &str,
+    submitted_at: &str,
+    updated_at: &str,
+    completed_at: Option<String>,
+    error_code: Option<String>,
+    error_message: Option<String>,
+    cache_hit: bool,
+) -> Result<(), String> {
+    db.upsert_ai_job(
+        uuid::Uuid::new_v4().to_string(),
+        meeting_id.to_string(),
+        job_id.to_string(),
+        status.to_string(),
+        stage.to_string(),
+        submitted_at.to_string(),
+        updated_at.to_string(),
+        completed_at,
+        error_code,
+        error_message,
+        cache_hit,
+        "openai".to_string(),
+        "server_managed".to_string(),
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn as_non_empty(value: Option<String>) -> Option<String> {
     value.and_then(|item| {
         let trimmed = item.trim();
@@ -422,14 +453,148 @@ pub fn rename_meeting_participant(
 
 #[tauri::command]
 pub fn set_api_key(db: State<'_, Database>, provider: String, key: String) -> Result<(), String> {
+    if provider == "openai" {
+        return Err("OpenAI is server-managed for production AI runtime and cannot be edited locally.".to_string());
+    }
     db.set_setting(format!("{}_api_key", provider), key)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn get_api_key(db: State<'_, Database>, provider: String) -> Result<Option<String>, String> {
+    if provider == "openai" {
+        return Ok(None);
+    }
     db.get_setting(format!("{}_api_key", provider))
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn register_ai_device_session(
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+) -> Result<crate::api::ai_gateway::GatewaySessionInfo, String> {
+    crate::api::ai_gateway::register_device_session(&db, &gateway_session).await
+}
+
+#[tauri::command]
+pub async fn refresh_ai_device_session(
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+) -> Result<crate::api::ai_gateway::GatewaySessionInfo, String> {
+    crate::api::ai_gateway::refresh_device_session(&db, &gateway_session).await
+}
+
+#[tauri::command]
+pub async fn get_ai_pipeline_policy(
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+) -> Result<crate::api::ai_gateway::GatewayPolicy, String> {
+    crate::api::ai_gateway::fetch_policy(&db, &gateway_session).await
+}
+
+#[tauri::command]
+pub async fn queue_post_meeting_analysis(
+    app: AppHandle,
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+    meeting_id: String,
+) -> Result<serde_json::Value, String> {
+    let queued =
+        crate::api::ai_gateway::queue_meeting_analysis(&db, &gateway_session, &meeting_id).await?;
+
+    upsert_ai_job_record(
+        &db,
+        &meeting_id,
+        &queued.job_id,
+        &queued.status,
+        &queued.stage,
+        &queued.accepted_at,
+        &queued.accepted_at,
+        None,
+        None,
+        None,
+        queued.cache_hit,
+    )?;
+
+    let payload = db
+        .get_ai_job_by_meeting(meeting_id.clone())
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "meetingId": meeting_id,
+                "jobId": queued.job_id,
+                "status": queued.status,
+                "stage": queued.stage,
+                "submittedAt": queued.accepted_at,
+                "updatedAt": queued.accepted_at,
+                "cacheHit": queued.cache_hit,
+                "provider": "openai",
+                "mode": "server_managed",
+            })
+        });
+
+    let _ = app.emit("ai_pipeline_status_update", &payload);
+
+    Ok(payload)
+}
+
+#[tauri::command]
+pub async fn get_ai_job_status(
+    app: AppHandle,
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+    meeting_id: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let local = db
+        .get_ai_job_by_meeting(meeting_id.clone())
+        .map_err(|e| e.to_string())?;
+
+    let Some(local_job) = local else {
+        return Ok(None);
+    };
+
+    let current_status = local_job["status"].as_str().unwrap_or_default();
+    if current_status == "completed" || current_status == "failed" {
+        return Ok(Some(local_job));
+    }
+
+    let job_id = local_job["jobId"]
+        .as_str()
+        .ok_or_else(|| "AI job is missing its job id".to_string())?;
+
+    let refreshed =
+        crate::api::ai_gateway::fetch_job_status(&db, &gateway_session, job_id).await?;
+
+    let completed_at = if refreshed.status == "completed" || refreshed.status == "failed" {
+        Some(refreshed.updated_at.clone())
+    } else {
+        None
+    };
+
+    upsert_ai_job_record(
+        &db,
+        &meeting_id,
+        &refreshed.job_id,
+        &refreshed.status,
+        &refreshed.stage,
+        &refreshed.accepted_at,
+        &refreshed.updated_at,
+        completed_at,
+        refreshed.error_code.clone(),
+        None,
+        refreshed.cache_hit,
+    )?;
+
+    let updated = db
+        .get_ai_job_by_meeting(meeting_id.clone())
+        .map_err(|e| e.to_string())?;
+
+    if let Some(payload) = updated.as_ref() {
+        let _ = app.emit("ai_pipeline_status_update", payload);
+    }
+
+    Ok(updated)
 }
 
 #[tauri::command]

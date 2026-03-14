@@ -53,6 +53,7 @@ pub fn run() {
 
             // Initialize API Clients
             let deepgram_client = api::deepgram::DeepgramClient::new();
+            let ai_gateway_session = api::ai_gateway::GatewaySessionState::default();
 
             // Initialize Intelligence Engine
             let intelligence_engine = engine::intelligence::IntelligenceEngine::new();
@@ -63,6 +64,7 @@ pub fn run() {
             app.manage(database);
             app.manage(Mutex::new(audio_pipeline));
             app.manage(Mutex::new(deepgram_client));
+            app.manage(Mutex::new(ai_gateway_session));
             app.manage(Mutex::new(intelligence_engine));
             app.manage(engine::oauth::OAuthFlowStore::default());
             if let Some(me) = memory_engine {
@@ -99,6 +101,11 @@ pub fn run() {
             commands::rename_meeting_participant,
             commands::set_api_key,
             commands::get_api_key,
+            commands::register_ai_device_session,
+            commands::refresh_ai_device_session,
+            commands::get_ai_pipeline_policy,
+            commands::queue_post_meeting_analysis,
+            commands::get_ai_job_status,
             commands::set_app_preference,
             commands::get_app_preference,
             commands::set_audio_input_device,

@@ -1,0 +1,408 @@
+use crate::auth::store;
+use crate::db::Database;
+use chrono::{DateTime, Duration, Utc};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+pub const AI_GATEWAY_URL_SETTING: &str = "ai_gateway_url";
+pub const AI_GATEWAY_DEVICE_ID_SETTING: &str = "ai_gateway_device_id";
+const AI_GATEWAY_REFRESH_TOKEN_KEY: &str = "ai_gateway_refresh_token";
+
+#[derive(Debug, Default)]
+pub struct GatewaySessionState {
+    pub access_token: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GatewaySessionInfo {
+    pub device_id: String,
+    pub gateway_url: String,
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct GatewayPolicy {
+    pub mode: String,
+    pub provider: String,
+    pub post_meeting_only: bool,
+    pub allowed_chat_models: Vec<String>,
+    pub allowed_embedding_models: Vec<String>,
+    pub features: Vec<String>,
+    pub cost_mode: String,
+    pub regenerate_enabled: bool,
+    #[serde(default)]
+    pub gateway_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GatewayAuthResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GatewayAnalyzeResponse {
+    pub job_id: String,
+    pub status: String,
+    pub stage: String,
+    pub accepted_at: String,
+    pub cache_hit: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GatewayJobStatusResponse {
+    pub job_id: String,
+    pub meeting_id: String,
+    pub status: String,
+    pub stage: String,
+    pub updated_at: String,
+    pub accepted_at: String,
+    pub cache_hit: bool,
+    pub error_code: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RegisterRequest<'a> {
+    device_id: &'a str,
+    app_version: &'a str,
+    platform: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct RefreshRequest<'a> {
+    refresh_token: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct AnalyzeMeetingRequest {
+    meeting_id: String,
+    title: String,
+    tags: Vec<String>,
+    participants: Vec<String>,
+    start_time: Option<String>,
+    end_time: Option<String>,
+    transcript_text: String,
+    transcript_hash: String,
+    chunk_count: usize,
+    speaker_count: usize,
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .expect("Failed to build AI gateway client")
+}
+
+pub fn gateway_url(db: &Database) -> String {
+    db.get_setting(AI_GATEWAY_URL_SETTING.to_string())
+        .ok()
+        .flatten()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8787".to_string())
+}
+
+fn device_id(db: &Database) -> Result<String, String> {
+    if let Some(existing) = db
+        .get_setting(AI_GATEWAY_DEVICE_ID_SETTING.to_string())
+        .map_err(|e| e.to_string())?
+        .filter(|value| !value.trim().is_empty())
+    {
+        return Ok(existing);
+    }
+
+    let generated = Uuid::new_v4().to_string();
+    db.set_setting(AI_GATEWAY_DEVICE_ID_SETTING.to_string(), generated.clone())
+        .map_err(|e| e.to_string())?;
+    Ok(generated)
+}
+
+fn session_is_valid(session: &GatewaySessionState) -> bool {
+    match (&session.access_token, session.expires_at) {
+        (Some(token), Some(expires_at)) if !token.trim().is_empty() => {
+            expires_at > Utc::now() + Duration::seconds(30)
+        }
+        _ => false,
+    }
+}
+
+fn store_session(session_state: &mut GatewaySessionState, response: &GatewayAuthResponse) {
+    session_state.access_token = Some(response.access_token.clone());
+    session_state.expires_at = Some(Utc::now() + Duration::seconds(response.expires_in.max(60)));
+}
+
+pub async fn register_device_session(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+) -> Result<GatewaySessionInfo, String> {
+    let gateway = gateway_url(db);
+    let device_id = device_id(db)?;
+    let response = client()
+        .post(format!("{gateway}/v1/device/register"))
+        .header(CONTENT_TYPE, "application/json")
+        .json(&RegisterRequest {
+            device_id: &device_id,
+            app_version: env!("CARGO_PKG_VERSION"),
+            platform: std::env::consts::OS,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("Failed to register AI device session: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("AI gateway registration failed: {}", body));
+    }
+
+    let auth = response
+        .json::<GatewayAuthResponse>()
+        .await
+        .map_err(|e| format!("Failed to parse AI gateway registration response: {e}"))?;
+
+    if let Some(refresh_token) = auth.refresh_token.as_deref() {
+        store::save_secret(AI_GATEWAY_REFRESH_TOKEN_KEY, refresh_token)?;
+    }
+
+    let mut session = session_state.lock().map_err(|e| e.to_string())?;
+    store_session(&mut session, &auth);
+
+    Ok(GatewaySessionInfo {
+        device_id,
+        gateway_url: gateway,
+        expires_at: session.expires_at.map(|value| value.to_rfc3339()),
+    })
+}
+
+pub async fn refresh_device_session(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+) -> Result<GatewaySessionInfo, String> {
+    let gateway = gateway_url(db);
+    let device_id = device_id(db)?;
+    let refresh_token = match store::load_secret(AI_GATEWAY_REFRESH_TOKEN_KEY) {
+        Ok(token) => token,
+        Err(_) => return register_device_session(db, session_state).await,
+    };
+
+    let response = client()
+        .post(format!("{gateway}/v1/device/refresh"))
+        .header(CONTENT_TYPE, "application/json")
+        .json(&RefreshRequest {
+            refresh_token: &refresh_token,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("Failed to refresh AI device session: {e}"))?;
+
+    if response.status().as_u16() == 401 {
+        let _ = store::delete_secret(AI_GATEWAY_REFRESH_TOKEN_KEY);
+        return register_device_session(db, session_state).await;
+    }
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("AI gateway refresh failed: {}", body));
+    }
+
+    let auth = response
+        .json::<GatewayAuthResponse>()
+        .await
+        .map_err(|e| format!("Failed to parse AI gateway refresh response: {e}"))?;
+
+    if let Some(rotated) = auth.refresh_token.as_deref() {
+        store::save_secret(AI_GATEWAY_REFRESH_TOKEN_KEY, rotated)?;
+    }
+
+    let mut session = session_state.lock().map_err(|e| e.to_string())?;
+    store_session(&mut session, &auth);
+
+    Ok(GatewaySessionInfo {
+        device_id,
+        gateway_url: gateway,
+        expires_at: session.expires_at.map(|value| value.to_rfc3339()),
+    })
+}
+
+pub async fn ensure_access_token(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+) -> Result<String, String> {
+    {
+        let session = session_state.lock().map_err(|e| e.to_string())?;
+        if session_is_valid(&session) {
+            if let Some(token) = session.access_token.clone() {
+                return Ok(token);
+            }
+        }
+    }
+
+    refresh_device_session(db, session_state).await?;
+    let session = session_state.lock().map_err(|e| e.to_string())?;
+    session
+        .access_token
+        .clone()
+        .ok_or_else(|| "AI gateway session is not available".to_string())
+}
+
+pub async fn fetch_policy(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+) -> Result<GatewayPolicy, String> {
+    let gateway = gateway_url(db);
+    let token = ensure_access_token(db, session_state).await?;
+    let response = client()
+        .get(format!("{gateway}/v1/ai/policy"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch AI gateway policy: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to load AI gateway policy: {}", body));
+    }
+
+    response
+        .json::<GatewayPolicy>()
+        .await
+        .map_err(|e| format!("Failed to parse AI gateway policy: {e}"))
+}
+
+fn collect_transcript_text(detail: &serde_json::Value) -> String {
+    let participants = detail["participants"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| {
+            let participant_id = entry["id"].as_str()?.to_string();
+            let label = entry["label"]
+                .as_str()
+                .or_else(|| entry["displayName"].as_str())
+                .or_else(|| entry["defaultLabel"].as_str())
+                .unwrap_or("Speaker")
+                .to_string();
+            Some((participant_id, label))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+
+    detail["transcriptChunks"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|chunk| {
+            let content = chunk["content"].as_str()?.trim().to_string();
+            if content.is_empty() {
+                return None;
+            }
+
+            let speaker = chunk["participantId"]
+                .as_str()
+                .and_then(|id| participants.get(id))
+                .cloned()
+                .or_else(|| chunk["speakerId"].as_str().map(|value| value.to_string()))
+                .unwrap_or_else(|| "Speaker".to_string());
+
+            Some(format!("{speaker}: {content}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub async fn queue_meeting_analysis(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+    meeting_id: &str,
+) -> Result<GatewayAnalyzeResponse, String> {
+    let detail = db
+        .get_meeting_detail(meeting_id.to_string())
+        .map_err(|e| e.to_string())?;
+    let meeting = &detail["meeting"];
+    let transcript_text = collect_transcript_text(&detail);
+    if transcript_text.trim().is_empty() {
+        return Err("No transcript is available for AI analysis yet.".to_string());
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(transcript_text.as_bytes());
+    let transcript_hash = format!("{:x}", hasher.finalize());
+
+    let request = AnalyzeMeetingRequest {
+        meeting_id: meeting_id.to_string(),
+        title: meeting["title"]
+            .as_str()
+            .unwrap_or("Meeting")
+            .to_string(),
+        tags: meeting["tags"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|value| value.as_str().map(|item| item.to_string()))
+            .collect(),
+        participants: detail["participants"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|value| value["label"].as_str().or_else(|| value["defaultLabel"].as_str()).map(|item| item.to_string()))
+            .collect(),
+        start_time: meeting["startTime"].as_str().map(|item| item.to_string()),
+        end_time: meeting["endTime"].as_str().map(|item| item.to_string()),
+        transcript_text,
+        transcript_hash,
+        chunk_count: detail["transcriptChunks"].as_array().map(|items| items.len()).unwrap_or(0),
+        speaker_count: detail["participants"].as_array().map(|items| items.len()).unwrap_or(0),
+    };
+
+    let token = ensure_access_token(db, session_state).await?;
+    let gateway = gateway_url(db);
+    let response = client()
+        .post(format!("{gateway}/v1/meetings/analyze"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .header(CONTENT_TYPE, "application/json")
+        .json(&request)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to queue post-meeting AI analysis: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to queue post-meeting AI analysis: {}", body));
+    }
+
+    response
+        .json::<GatewayAnalyzeResponse>()
+        .await
+        .map_err(|e| format!("Failed to parse AI analysis queue response: {e}"))
+}
+
+pub async fn fetch_job_status(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+    job_id: &str,
+) -> Result<GatewayJobStatusResponse, String> {
+    let token = ensure_access_token(db, session_state).await?;
+    let gateway = gateway_url(db);
+    let response = client()
+        .get(format!("{gateway}/v1/meetings/analyze/{job_id}"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch AI job status: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to fetch AI job status: {}", body));
+    }
+
+    response
+        .json::<GatewayJobStatusResponse>()
+        .await
+        .map_err(|e| format!("Failed to parse AI job status: {e}"))
+}

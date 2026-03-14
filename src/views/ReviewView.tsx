@@ -53,6 +53,22 @@ interface MeetingDetail {
   summaries: any[];
 }
 
+interface AiJobStatus {
+  id: string;
+  meetingId: string;
+  jobId: string;
+  status: string;
+  stage: string;
+  submittedAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  cacheHit: boolean;
+  provider: string;
+  mode: string;
+}
+
 export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => {
   const [meetingData, setMeetingData] = useState<MeetingDetail | null>(null);
   const [audioPath, setAudioPath] = useState<string | null>(null);
@@ -64,13 +80,28 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const [editingParticipantId, setEditingParticipantId] = useState<string | null>(null);
   const [participantDraft, setParticipantDraft] = useState('');
   const [tagDraft, setTagDraft] = useState('');
+  const [aiJob, setAiJob] = useState<AiJobStatus | null>(null);
+  const [isAiLoading, setIsAiLoading] = useState(false);
 
   const suggestedTags = ['Engineering', 'Product', 'Sales', 'Leadership', 'Follow-up', 'Release'];
 
   useEffect(() => {
     void loadData();
     void loadIntegrationStatus();
+    void loadAiJobStatus();
   }, [meetingId]);
+
+  useEffect(() => {
+    if (!aiJob || !['queued', 'processing'].includes(aiJob.status)) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      void loadAiJobStatus();
+    }, 3000);
+
+    return () => window.clearInterval(interval);
+  }, [aiJob?.jobId, aiJob?.status]);
 
   useEffect(() => {
     let isActive = true;
@@ -116,6 +147,18 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
       console.error('[ReviewView] Failed to load:', e);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const loadAiJobStatus = async () => {
+    try {
+      setIsAiLoading(true);
+      const nextJob = await invoke<AiJobStatus | null>('get_ai_job_status', { meetingId });
+      setAiJob(nextJob);
+    } catch (error) {
+      console.error('[ReviewView] Failed to load AI job status:', error);
+    } finally {
+      setIsAiLoading(false);
     }
   };
 
@@ -224,6 +267,12 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const participantVisualMap = buildParticipantVisualMap(
     participants.map((participant) => participant.id),
   );
+  const aiStatusTone =
+    aiJob?.status === 'completed'
+      ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
+      : aiJob?.status === 'failed'
+        ? 'border-red-500/20 bg-red-500/10 text-red-300'
+        : 'border-sky-500/20 bg-sky-500/10 text-sky-200';
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-hidden p-5 pb-24 sm:p-7 sm:pb-28">
@@ -388,6 +437,79 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
           >
             Add Tag
           </Button>
+        </div>
+      </div>
+
+      <div className="brand-card-blue shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-base font-semibold text-zinc-100">AI Analysis</p>
+            <p className="mt-1 text-sm text-zinc-500">
+              Deepgram handles the transcript. OpenAI post-meeting analysis runs through the secure gateway.
+            </p>
+          </div>
+          <Badge className={aiStatusTone}>
+            {aiJob ? aiJob.status : 'Not started'}
+          </Badge>
+        </div>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto]">
+          <div className="brand-subcard rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {aiJob?.provider?.toUpperCase() || 'OPENAI'}
+              </Badge>
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {aiJob?.mode === 'server_managed' ? 'Server-managed' : 'Post-meeting'}
+              </Badge>
+              {aiJob?.cacheHit && (
+                <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">Cache hit</Badge>
+              )}
+            </div>
+            <p className="mt-3 text-sm text-zinc-300">
+              {aiJob
+                ? `Stage: ${aiJob.stage}. Submitted ${new Date(aiJob.submittedAt).toLocaleString()}.`
+                : 'This meeting has not been queued for post-meeting AI analysis yet.'}
+            </p>
+            {aiJob?.updatedAt && (
+              <p className="mt-2 text-xs text-zinc-500">
+                Last updated {new Date(aiJob.updatedAt).toLocaleString()}
+              </p>
+            )}
+            {aiJob?.errorCode && (
+              <p className="mt-2 text-xs text-red-300">
+                Error: {aiJob.errorCode}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-3 md:flex-col">
+            <Button
+              variant="outline"
+              onClick={() => void loadAiJobStatus()}
+              disabled={isAiLoading}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              {isAiLoading ? 'Refreshing...' : 'Refresh Status'}
+            </Button>
+            <Button
+              onClick={async () => {
+                try {
+                  setIsAiLoading(true);
+                  await invoke('queue_post_meeting_analysis', { meetingId });
+                  toast.success('Post-meeting AI analysis queued');
+                  await loadAiJobStatus();
+                } catch (error) {
+                  toast.error(`Failed to queue AI analysis: ${error}`);
+                } finally {
+                  setIsAiLoading(false);
+                }
+              }}
+              className="h-11 cursor-pointer rounded-xl bg-white text-black hover:bg-zinc-200"
+            >
+              Queue Analysis
+            </Button>
+          </div>
         </div>
       </div>
 
