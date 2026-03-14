@@ -518,10 +518,7 @@ async fn handle_google_callback(
     let secret = google_client_secret();
     match calendar::exchange_google_code(&code, GOOGLE_REDIRECT_URI, &code_verifier, secret.as_deref()).await {
         Ok(token) => {
-            let _ = db.set_setting(
-                "google_access_token".to_string(),
-                token.access_token.clone(),
-            );
+            let _ = db.set_setting("google_access_token".to_string(), token.access_token.clone());
 
             if let Some(expires_in) = token.expires_in {
                 let expires_at = chrono::Utc::now() + chrono::Duration::seconds(expires_in as i64);
@@ -531,11 +528,36 @@ async fn handle_google_callback(
                 );
             }
 
-            if let Some(refresh_token) = &token.refresh_token {
-                let _ = crate::auth::store::save_secret("google_refresh_token", refresh_token);
-            }
+            let warning = match token.refresh_token.as_deref() {
+                Some(refresh_token) => match crate::auth::store::save_secret("google_refresh_token", refresh_token) {
+                    Ok(()) => {
+                        let _ = db.set_setting("google_connection_warning".to_string(), String::new());
+                        None
+                    }
+                    Err(error) => {
+                        let warning = format!(
+                            "Google connected with a temporary access token, but the refresh token could not be saved securely. Reconnect Google before this session expires. {}",
+                            error
+                        );
+                        let _ = db.set_setting("google_connection_warning".to_string(), warning.clone());
+                        Some(warning)
+                    }
+                },
+                None => {
+                    let warning = "Google connected with a temporary access token, but no refresh token was returned. Reconnect Google before this session expires.".to_string();
+                    let _ = db.set_setting("google_connection_warning".to_string(), warning.clone());
+                    let _ = crate::auth::store::delete_secret("google_refresh_token");
+                    Some(warning)
+                }
+            };
 
             let _ = state.app_handle.emit("google_connected", ());
+            if let Some(message) = warning {
+                let _ = state.app_handle.emit(
+                    "integration_oauth_warning",
+                    serde_json::json!({ "provider": "google", "message": message }),
+                );
+            }
             Html(success_html("google"))
         }
         Err(error) => {

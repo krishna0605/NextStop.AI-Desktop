@@ -25,13 +25,78 @@ fn as_non_empty(value: Option<String>) -> Option<String> {
     })
 }
 
-async fn get_google_access_token(db: &Database) -> Result<String, String> {
+fn has_google_refresh_token() -> bool {
+    crate::auth::store::load_secret("google_refresh_token").is_ok()
+}
+
+fn get_google_warning(db: &Database) -> Result<Option<String>, String> {
+    Ok(as_non_empty(
+        db.get_setting("google_connection_warning".to_string())
+            .map_err(|e| e.to_string())?,
+    ))
+}
+
+fn set_google_warning(db: &Database, warning: Option<&str>) -> Result<(), String> {
+    db.set_setting(
+        "google_connection_warning".to_string(),
+        warning.unwrap_or_default().to_string(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn clear_google_access_token_cache(db: &Database) -> Result<(), String> {
+    db.set_setting("google_access_token".to_string(), String::new())
+        .map_err(|e| e.to_string())?;
+    db.set_setting("google_access_token_expires_at".to_string(), String::new())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn has_valid_google_access_token(db: &Database) -> Result<bool, String> {
+    let cached_token = as_non_empty(
+        db.get_setting("google_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    );
+    let Some(_) = cached_token else {
+        return Ok(false);
+    };
+
     let expires_at = as_non_empty(
         db.get_setting("google_access_token_expires_at".to_string())
             .map_err(|e| e.to_string())?,
     );
+
+    let Some(expires_at) = expires_at else {
+        return Ok(true);
+    };
+
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&expires_at) else {
+        return Ok(true);
+    };
+
+    let needs_refresh_before = chrono::Utc::now() + chrono::Duration::minutes(2);
+    Ok(parsed.with_timezone(&chrono::Utc) > needs_refresh_before)
+}
+
+fn get_google_connection_state(
+    db: &Database,
+) -> Result<(bool, bool, Option<String>), String> {
+    let has_refresh_token = has_google_refresh_token();
+    let has_valid_access_token = has_valid_google_access_token(db)?;
+    let warning = get_google_warning(db)?;
+    let connected = has_refresh_token || has_valid_access_token;
+    let needs_reconnect = connected && !has_refresh_token;
+
+    Ok((connected, needs_reconnect, warning))
+}
+
+async fn get_google_access_token(db: &Database) -> Result<String, String> {
     let cached_token = as_non_empty(
         db.get_setting("google_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    );
+    let expires_at = as_non_empty(
+        db.get_setting("google_access_token_expires_at".to_string())
             .map_err(|e| e.to_string())?,
     );
 
@@ -44,7 +109,10 @@ async fn get_google_access_token(db: &Database) -> Result<String, String> {
         }
     }
 
-    let refresh_token = crate::auth::store::load_secret("google_refresh_token")?;
+    let refresh_token = crate::auth::store::load_secret("google_refresh_token").map_err(|_| {
+        let _ = clear_google_access_token_cache(db);
+        "Google Calendar needs to be reconnected. The current Google session expired and no saved refresh token was found.".to_string()
+    })?;
     let secret = crate::engine::oauth::google_client_secret();
     let refreshed = crate::integrations::calendar::refresh_google_token(&refresh_token, secret.as_deref()).await?;
 
@@ -66,6 +134,7 @@ async fn get_google_access_token(db: &Database) -> Result<String, String> {
     if let Some(refresh_token) = refreshed.refresh_token.as_deref() {
         let _ = crate::auth::store::save_secret("google_refresh_token", refresh_token);
     }
+    let _ = set_google_warning(db, None);
 
     Ok(refreshed.access_token)
 }
@@ -554,16 +623,14 @@ pub fn get_integration_status(db: State<'_, Database>) -> Result<Vec<serde_json:
     }));
 
     // Check Google
-    let google_connected = crate::auth::store::load_secret("google_refresh_token").is_ok()
-        || as_non_empty(
-            db.get_setting("google_access_token".to_string())
-                .map_err(|e| e.to_string())?,
-        )
-        .is_some();
+    let (google_connected, google_needs_reconnect, google_warning) =
+        get_google_connection_state(&db)?;
 
     statuses.push(serde_json::json!({
         "provider": "google_calendar",
         "connected": google_connected,
+        "needsReconnect": google_needs_reconnect,
+        "warningMessage": google_warning,
     }));
 
     Ok(statuses)
@@ -592,14 +659,8 @@ pub fn is_notion_connected(db: State<'_, Database>) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn is_google_connected(db: State<'_, Database>) -> Result<bool, String> {
-    Ok(
-        crate::auth::store::load_secret("google_refresh_token").is_ok()
-            || as_non_empty(
-                db.get_setting("google_access_token".to_string())
-                    .map_err(|e| e.to_string())?,
-            )
-            .is_some(),
-    )
+    let (connected, _, _) = get_google_connection_state(&db)?;
+    Ok(connected)
 }
 
 #[tauri::command]
@@ -980,12 +1041,13 @@ pub fn disconnect_integration(db: State<'_, Database>, provider: String) -> Resu
             "notion_tasks_db",
         ],
         "google_calendar" => vec![
-            "google_access_token",
-            "google_access_token_expires_at",
-            "google_refresh_token",
-            "google_client_id",
-            "google_client_secret",
-            "google_calendar_id",
+        "google_access_token",
+        "google_access_token_expires_at",
+        "google_refresh_token",
+        "google_connection_warning",
+        "google_client_id",
+        "google_client_secret",
+        "google_calendar_id",
         ],
         _ => return Err(format!("Unknown provider: {}", provider)),
     };

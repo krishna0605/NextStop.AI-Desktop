@@ -26,6 +26,8 @@ interface IntegrationStatus {
   provider: 'notion' | 'google_calendar';
   connected: boolean;
   workspaceName?: string | null;
+  needsReconnect?: boolean;
+  warningMessage?: string | null;
 }
 
 type ProviderKey = 'notion' | 'google';
@@ -62,6 +64,8 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 }) => {
   const [notionConnected, setNotionConnected] = useState(false);
   const [googleConnected, setGoogleConnected] = useState(false);
+  const [googleNeedsReconnect, setGoogleNeedsReconnect] = useState(false);
+  const [googleWarningMessage, setGoogleWarningMessage] = useState('');
   const [notionWorkspace, setNotionWorkspace] = useState('');
   const [pendingProvider, setPendingProvider] = useState<ProviderKey | null>(null);
   const [followUpEmails, setFollowUpEmails] = useState(true);
@@ -72,19 +76,51 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     const statuses = await invoke<IntegrationStatus[]>('get_integration_status');
     const notion = statuses.find((item) => item.provider === 'notion');
     const google = statuses.find((item) => item.provider === 'google_calendar');
+    const nextNotionConnected = Boolean(notion?.connected);
+    const nextGoogleConnected = Boolean(google?.connected);
+    const nextGoogleNeedsReconnect = Boolean(google?.needsReconnect);
 
-    setNotionConnected(Boolean(notion?.connected));
-    setGoogleConnected(Boolean(google?.connected));
+    setNotionConnected(nextNotionConnected);
+    setGoogleConnected(nextGoogleConnected);
+    setGoogleNeedsReconnect(nextGoogleNeedsReconnect);
+    setGoogleWarningMessage(google?.warningMessage ?? '');
     setNotionWorkspace(notion?.workspaceName ?? '');
+
+    return {
+      notion: nextNotionConnected,
+      google: nextGoogleConnected,
+    };
   };
 
   useEffect(() => {
     const subscriptions: Promise<() => void>[] = [];
+    let isActive = true;
 
-    const completeConnection = async (provider: ProviderKey) => {
-      setPendingProvider(null);
-      await loadStatuses();
-      toast.success(`${providerLabels[provider]} connected successfully`);
+    const finishPendingProvider = async (provider: ProviderKey) => {
+      for (let attempt = 0; attempt < 8 && isActive; attempt += 1) {
+        try {
+          const statuses = await loadStatuses();
+          if (statuses[provider]) {
+            setPendingProvider((current) => (current === provider ? null : current));
+            toast.success(`${providerLabels[provider]} connected successfully`);
+            return;
+          }
+        } catch (_) {
+          // The next retry gives the app a moment to settle after the browser callback.
+        }
+
+        await new Promise((resolve) => window.setTimeout(resolve, attempt === 0 ? 250 : 500));
+      }
+
+      if (!isActive) {
+        return;
+      }
+
+      setPendingProvider((current) => (current === provider ? null : current));
+      await loadStatuses().catch(() => {});
+      toast.error(
+        `${providerLabels[provider]} finished in the browser, but NextStop AI could not confirm the connection yet.`,
+      );
     };
 
     const processDeepLink = (url: string) => {
@@ -96,6 +132,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       if (status === 'success') {
         setPendingProvider(provider);
         toast.info(`Finishing ${providerLabels[provider]} connection in NextStop AI...`);
+        void finishPendingProvider(provider);
         return;
       }
 
@@ -122,13 +159,15 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
     subscriptions.push(
       listen('notion_connected', () => {
-        void completeConnection('notion');
+        setPendingProvider((current) => (current === 'notion' ? null : current));
+        void loadStatuses();
       }),
     );
 
     subscriptions.push(
       listen('google_connected', () => {
-        void completeConnection('google');
+        setPendingProvider((current) => (current === 'google' ? null : current));
+        void loadStatuses();
       }),
     );
 
@@ -145,7 +184,21 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       }),
     );
 
+    subscriptions.push(
+      listen<{ provider: ProviderKey; message: string }>('integration_oauth_warning', (event) => {
+        const provider = event.payload?.provider;
+        const message = event.payload?.message;
+        if (!provider || !message) {
+          return;
+        }
+
+        toast.warning(`${providerLabels[provider]}: ${message}`);
+        void loadStatuses();
+      }),
+    );
+
     return () => {
+      isActive = false;
       subscriptions.forEach(async (unsubscribe) => (await unsubscribe)());
     };
   }, []);
@@ -191,6 +244,8 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     try {
       await invoke('disconnect_google');
       setGoogleConnected(false);
+      setGoogleNeedsReconnect(false);
+      setGoogleWarningMessage('');
       toast.info('Google Calendar disconnected');
     } catch (error) {
       toast.error(`Failed: ${error}`);
@@ -274,6 +329,19 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                         sidebar.
                       </p>
                     </div>
+
+                    {googleNeedsReconnect && (
+                      <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                          <Settings className="h-4 w-4" />
+                          Reconnect Google soon
+                        </div>
+                        <p className="mt-1 text-xs text-amber-100/80">
+                          {googleWarningMessage ||
+                            'Google is connected with the current access token, but the app could not save a long-lived refresh token.'}
+                        </p>
+                      </div>
+                    )}
 
                     <div className="flex gap-2">
                       <Button

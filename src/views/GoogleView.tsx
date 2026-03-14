@@ -24,6 +24,8 @@ interface IntegrationStatus {
   provider: 'notion' | 'google_calendar';
   connected: boolean;
   workspaceName?: string | null;
+  needsReconnect?: boolean;
+  warningMessage?: string | null;
 }
 
 interface GoogleCalendarInfo {
@@ -51,8 +53,19 @@ interface GoogleViewProps {
   onNavigateToIntegrations: () => void;
 }
 
+function isGoogleReconnectRequiredError(error: unknown) {
+  const message = String(error).toLowerCase();
+  return (
+    message.includes('google calendar needs to be reconnected') ||
+    message.includes('google_refresh_token') ||
+    message.includes('secure storage')
+  );
+}
+
 export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations }) => {
   const [googleConnected, setGoogleConnected] = useState(false);
+  const [googleNeedsReconnect, setGoogleNeedsReconnect] = useState(false);
+  const [googleWarningMessage, setGoogleWarningMessage] = useState('');
   const [googleCalendars, setGoogleCalendars] = useState<GoogleCalendarInfo[]>([]);
   const [selectedGoogleCalendarId, setSelectedGoogleCalendarId] = useState('primary');
   const [scheduledMeetings, setScheduledMeetings] = useState<ScheduledMeeting[]>([]);
@@ -70,6 +83,8 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
     const google = statuses.find((item) => item.provider === 'google_calendar');
     const connected = Boolean(google?.connected);
     setGoogleConnected(connected);
+    setGoogleNeedsReconnect(Boolean(google?.needsReconnect));
+    setGoogleWarningMessage(google?.warningMessage ?? '');
     return connected;
   };
 
@@ -93,6 +108,11 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
       setSelectedGoogleCalendarId(nextCalendarId);
     } catch (error) {
       console.error('[GoogleView] Failed to load Google scheduling data:', error);
+      if (isGoogleReconnectRequiredError(error)) {
+        setGoogleConnected(false);
+        setGoogleNeedsReconnect(false);
+        setGoogleWarningMessage('');
+      }
       setGoogleCalendars([]);
       setScheduledMeetings([]);
     }
@@ -190,6 +210,14 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
       toast.success('Google Meet created and saved to your calendar');
       await loadGoogleSchedulingData();
     } catch (error) {
+      if (isGoogleReconnectRequiredError(error)) {
+        setGoogleConnected(false);
+        setGoogleNeedsReconnect(false);
+        setGoogleWarningMessage('');
+        setGoogleCalendars([]);
+        toast.error('Google Calendar needs to be reconnected. Open Integrations and connect Google again.');
+        return;
+      }
       toast.error(`Failed to create Google Meet: ${error}`);
     } finally {
       setIsCreatingGoogleMeet(false);
@@ -314,6 +342,19 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                       Create meetings here and they will appear in your selected Google calendar.
                     </p>
                   </div>
+
+                  {googleNeedsReconnect && (
+                    <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                        <Calendar className="h-4 w-4" />
+                        Reconnect Google before this session expires
+                      </div>
+                      <p className="mt-1 text-xs text-amber-100/80">
+                        {googleWarningMessage ||
+                          'The current Google access token works, but the app could not store a refresh token for long-term access.'}
+                      </p>
+                    </div>
+                  )}
 
                   <div className="space-y-1.5">
                     <Label className="text-xs text-zinc-500">Target Calendar</Label>
