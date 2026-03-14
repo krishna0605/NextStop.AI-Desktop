@@ -249,7 +249,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
         )}
       </div>
 
-      <div className="shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+      <div className="brand-card-blue shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
         <div className="flex flex-wrap items-center gap-2 text-base font-semibold text-zinc-100">
           <Users className="h-5 w-5 text-zinc-500" />
           Participants
@@ -301,7 +301,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
               return (
                 <div
                   key={participant.id}
-                  className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-3"
+                  className="brand-subcard flex flex-wrap items-center gap-2 rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-3"
                 >
                   <Badge className={`border px-3 py-1 text-sm ${badgeClassName}`}>
                     {participant.label}
@@ -327,7 +327,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
         </div>
       </div>
 
-      <div className="shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+      <div className="brand-card-mixed shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-base font-semibold text-zinc-100">Meeting Tags</p>
@@ -348,7 +348,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
                 key={tag}
                 variant="outline"
                 onClick={() => void toggleTag(tag)}
-                className={`h-11 cursor-pointer rounded-full border-white/[0.08] px-4 text-sm ${
+                className={`brand-chip h-11 cursor-pointer rounded-full border-white/[0.08] px-4 text-sm ${
                   active
                     ? 'bg-sky-500/10 text-sky-200 hover:bg-sky-500/15'
                     : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
@@ -364,7 +364,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
           {currentTags.map((tag) => (
             <Badge
               key={`selected-${tag}`}
-              className="border-sky-500/20 bg-sky-500/10 px-3 py-1.5 text-sm text-sky-200"
+              className="border-sky-500/20 bg-sky-500/10 px-3 py-1.5 text-sm text-sky-200 shadow-[0_0_0_1px_rgba(248,222,79,0.04)]"
             >
               {tag}
             </Badge>
@@ -384,7 +384,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
           <Button
             variant="outline"
             onClick={() => void addCustomTag()}
-            className="h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
           >
             Add Tag
           </Button>

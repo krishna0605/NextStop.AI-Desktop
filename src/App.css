@@ -113,6 +113,16 @@
   --rec-red: #ef4444;
   --local-green: #10b981;
   --gemini-blue: #4285f4;
+  --brand-yellow: #f8de4f;
+  --brand-gold-orange: #e6a149;
+  --brand-orange: #f17635;
+  --brand-blue: #415ab2;
+  --brand-yellow-border: rgba(248, 222, 79, 0.46);
+  --brand-orange-border: rgba(241, 118, 53, 0.34);
+  --brand-gold-orange-border: rgba(230, 161, 73, 0.34);
+  --brand-blue-border: rgba(65, 90, 178, 0.58);
+  --brand-blue-soft: rgba(65, 90, 178, 0.20);
+  --brand-yellow-soft: rgba(248, 222, 79, 0.18);
 }
 
 @layer base {
@@ -137,5 +147,170 @@
     background: #3f3f46;
     border-radius: 9999px;
     border: 2px solid #000000;
+  }
+}
+
+@layer components {
+  .brand-card-blue,
+  .brand-card-mixed,
+  .brand-stat-card,
+  .brand-subcard,
+  .brand-recording-card,
+  .brand-recording-subcard,
+  .brand-float-button,
+  .brand-float-button-gold,
+  .brand-nav-item,
+  .brand-chip {
+    position: relative;
+    transition:
+      transform 180ms ease,
+      border-color 180ms ease,
+      background-color 180ms ease,
+      color 180ms ease,
+      box-shadow 180ms ease;
+  }
+
+  .brand-card-blue:hover,
+  .brand-card-blue:focus-within {
+    transform: translateY(-2px);
+    border-color: var(--brand-blue-border) !important;
+    background-image:
+      radial-gradient(circle at top left, rgba(65, 90, 178, 0.20), transparent 38%),
+      linear-gradient(145deg, rgba(65, 90, 178, 0.08), rgba(65, 90, 178, 0.02));
+    box-shadow:
+      0 16px 38px rgba(65, 90, 178, 0.22),
+      0 0 0 1.5px rgba(65, 90, 178, 0.24),
+      inset 0 0 0 1px rgba(65, 90, 178, 0.18);
+  }
+
+  .brand-card-mixed:hover,
+  .brand-card-mixed:focus-within {
+    transform: translateY(-3px);
+    border-color: var(--brand-blue-border) !important;
+    background-image:
+      radial-gradient(circle at top left, rgba(65, 90, 178, 0.18), transparent 36%),
+      radial-gradient(circle at bottom right, rgba(248, 222, 79, 0.10), transparent 40%),
+      linear-gradient(145deg, rgba(65, 90, 178, 0.07), rgba(230, 161, 73, 0.03));
+    box-shadow:
+      0 18px 44px rgba(65, 90, 178, 0.24),
+      0 0 0 1.5px rgba(65, 90, 178, 0.22),
+      inset 0 0 0 1px rgba(248, 222, 79, 0.10);
+  }
+
+  .brand-stat-card:hover,
+  .brand-stat-card:focus-within {
+    transform: translateY(-2px);
+    border-color: var(--brand-blue-border) !important;
+    background-color: rgba(16, 16, 20, 0.92) !important;
+    background-image:
+      radial-gradient(circle at top left, rgba(65, 90, 178, 0.16), transparent 40%),
+      linear-gradient(145deg, rgba(65, 90, 178, 0.06), rgba(65, 90, 178, 0.02));
+    box-shadow:
+      0 14px 34px rgba(65, 90, 178, 0.22),
+      0 0 0 1.5px rgba(65, 90, 178, 0.20),
+      inset 0 1px 0 rgba(65, 90, 178, 0.14);
+  }
+
+  .brand-subcard:hover,
+  .brand-subcard:focus-within {
+    transform: translateY(-1px);
+    border-color: var(--brand-yellow-border) !important;
+    background-image:
+      radial-gradient(circle at top right, rgba(248, 222, 79, 0.18), transparent 34%),
+      linear-gradient(145deg, rgba(248, 222, 79, 0.05), rgba(241, 118, 53, 0.06));
+    box-shadow:
+      0 10px 24px rgba(241, 118, 53, 0.14),
+      0 0 0 1.5px rgba(248, 222, 79, 0.22),
+      inset 0 0 0 1px rgba(241, 118, 53, 0.18);
+  }
+
+  .brand-recording-card:hover,
+  .brand-recording-card:focus-within {
+    transform: translateY(-3px);
+    border-color: var(--brand-blue-border) !important;
+    background-image:
+      radial-gradient(circle at top left, rgba(65, 90, 178, 0.22), transparent 36%),
+      linear-gradient(145deg, rgba(65, 90, 178, 0.09), rgba(65, 90, 178, 0.02));
+    box-shadow:
+      0 18px 44px rgba(65, 90, 178, 0.26),
+      0 0 0 2px rgba(65, 90, 178, 0.24),
+      inset 0 0 0 1px rgba(65, 90, 178, 0.18);
+  }
+
+  .brand-recording-subcard:hover,
+  .brand-recording-subcard:focus-within {
+    transform: translateY(-2px);
+    border-color: rgba(248, 222, 79, 0.56) !important;
+    background-image:
+      radial-gradient(circle at top right, rgba(248, 222, 79, 0.24), transparent 32%),
+      linear-gradient(145deg, rgba(248, 222, 79, 0.06), rgba(241, 118, 53, 0.08));
+    box-shadow:
+      0 12px 28px rgba(241, 118, 53, 0.18),
+      0 0 0 2px rgba(248, 222, 79, 0.28),
+      inset 0 0 0 1px rgba(241, 118, 53, 0.24);
+  }
+
+  .brand-chip:hover,
+  .brand-chip:focus-visible {
+    border-color: var(--brand-yellow-border) !important;
+    color: #ffffff !important;
+    background-image:
+      radial-gradient(circle at top right, rgba(248, 222, 79, 0.16), transparent 38%),
+      linear-gradient(145deg, rgba(248, 222, 79, 0.06), rgba(241, 118, 53, 0.08)) !important;
+    box-shadow:
+      0 8px 18px rgba(241, 118, 53, 0.16),
+      0 0 0 1.5px rgba(248, 222, 79, 0.18),
+      inset 0 1px 0 rgba(248, 222, 79, 0.14);
+  }
+
+  .brand-float-button:hover,
+  .brand-float-button:focus-visible {
+    transform: translateY(-2px);
+    border-color: var(--brand-blue-border) !important;
+    background-color: rgba(10, 10, 14, 0.94) !important;
+    background-image:
+      radial-gradient(circle at top left, rgba(65, 90, 178, 0.18), transparent 36%),
+      linear-gradient(145deg, rgba(65, 90, 178, 0.07), rgba(65, 90, 178, 0.02));
+    box-shadow:
+      0 18px 44px rgba(65, 90, 178, 0.24),
+      0 0 0 1.5px rgba(65, 90, 178, 0.22),
+      inset 0 0 0 1px rgba(248, 222, 79, 0.08);
+  }
+
+  .brand-float-button-gold:hover,
+  .brand-float-button-gold:focus-visible {
+    transform: translateY(-2px);
+    border-color: rgba(248, 222, 79, 0.58) !important;
+    background-image:
+      radial-gradient(circle at top right, rgba(248, 222, 79, 0.20), transparent 34%),
+      linear-gradient(145deg, rgba(248, 222, 79, 0.06), rgba(241, 118, 53, 0.10));
+    box-shadow:
+      0 18px 44px rgba(241, 118, 53, 0.26),
+      0 0 0 1.5px rgba(248, 222, 79, 0.24),
+      inset 0 0 0 1px rgba(241, 118, 53, 0.18);
+    filter: saturate(1.03);
+  }
+
+  .brand-nav-item:hover,
+  .brand-nav-item:focus-visible {
+    transform: translateY(-1px);
+    border-color: var(--brand-blue-border);
+    color: #ffffff !important;
+    background:
+      radial-gradient(circle at top left, rgba(248, 222, 79, 0.14), transparent 42%),
+      rgba(255, 255, 255, 0.04) !important;
+    box-shadow:
+      0 12px 28px rgba(65, 90, 178, 0.24),
+      inset 0 0 0 1px rgba(65, 90, 178, 0.18);
+  }
+
+  .brand-nav-item-active {
+    border-color: rgba(248, 222, 79, 0.24);
+    background:
+      radial-gradient(circle at top left, rgba(248, 222, 79, 0.16), transparent 40%),
+      rgba(255, 255, 255, 0.08) !important;
+    box-shadow:
+      0 14px 30px rgba(65, 90, 178, 0.22),
+      inset 0 0 0 1px rgba(248, 222, 79, 0.12);
   }
 }

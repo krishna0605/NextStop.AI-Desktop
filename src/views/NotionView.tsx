@@ -279,7 +279,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
             transition={{ delay: 0.1 }}
             className="flex min-h-[70vh] items-center justify-center"
           >
-            <Card className="w-full max-w-2xl border-white/[0.06] bg-[#1C1C1C]">
+            <Card className="brand-card-blue w-full max-w-2xl border-white/[0.06] bg-[#1C1C1C]">
               <CardContent className="flex flex-col items-center px-8 py-12 text-center">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-zinc-800">
                   <FileText className="h-6 w-6 text-zinc-100" />
@@ -307,7 +307,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
             className="mt-8 space-y-8"
           >
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardContent className="space-y-5 p-6">
                   <div className="flex items-center justify-between">
                     <div>
@@ -321,7 +321,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                     </Badge>
                   </div>
 
-                  <div className="rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
+                  <div className="brand-subcard rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
                     <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
                       <CheckCircle2 className="h-4 w-4" />
                       Connected to {notionWorkspace || 'your Notion workspace'}
@@ -333,7 +333,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-500">
                       Simple Setup
                     </p>
@@ -404,7 +404,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       {SECTION_TOGGLES.map((toggle) => (
                         <div
                           key={toggle.key}
-                          className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                          className="brand-subcard flex items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
                         >
                           <div className="space-y-1">
                             <p className="text-sm font-medium text-white">{toggle.label}</p>
@@ -421,7 +421,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       ))}
                     </div>
 
-                    <div className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard flex items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <div className="space-y-1">
                         <p className="text-sm font-medium text-white">Auto Follow-Up Detection</p>
                         <p className="text-[11px] leading-relaxed text-zinc-600">
@@ -467,7 +467,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                 </CardContent>
               </Card>
 
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardContent className="p-6">
                   <div className="mb-4">
                     <h2 className="text-lg font-semibold text-white">Recent Syncs</h2>
@@ -479,7 +479,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                   <Separator className="mb-4 bg-white/[0.04]" />
 
                   <div className="space-y-3">
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                         Current Parent Page
                       </p>
@@ -488,7 +488,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       </p>
                     </div>
 
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                         Available Pages
                       </p>
@@ -497,7 +497,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       </p>
                     </div>
 
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                         Page-First Export
                       </p>
@@ -514,7 +514,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       {syncHistory.map((item) => (
                         <div
                           key={item.id}
-                          className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                          className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div>

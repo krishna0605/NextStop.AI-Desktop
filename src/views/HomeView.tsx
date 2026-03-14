@@ -199,7 +199,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
             />
           </div>
 
-          <Button className="h-[44px] rounded-[14px] bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200">
+          <Button className="brand-float-button-gold h-[44px] rounded-[14px] border border-[rgba(248,222,79,0.12)] bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200">
             <Plus className="h-4 w-4" />
             New Recording
           </Button>
@@ -220,7 +220,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
               {filteredMeetings.map((meeting) => (
                 <div
                   key={meeting.id}
-                  className="group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:border-white/[0.12] hover:bg-white/[0.02]"
+                  className="brand-card-mixed group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:bg-white/[0.02]"
                 >
                   <button
                     onClick={() => onNavigateToReview(meeting.id)}
@@ -228,16 +228,16 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
                   >
                     <div>
                       <div className="flex items-start justify-between gap-3">
-                        <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] bg-[#111521]">
-                          <FileText className="h-5 w-5 text-zinc-300" />
+                        <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] border border-white/[0.05] bg-[#111521] transition-colors duration-200 group-hover:border-[rgba(248,222,79,0.16)] group-hover:bg-[rgba(54,85,185,0.16)]">
+                          <FileText className="h-5 w-5 text-zinc-300 transition-colors duration-200 group-hover:text-white" />
                         </div>
-                        <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors group-hover:text-zinc-300" />
+                        <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors duration-200 group-hover:text-[#f8de4f]" />
                       </div>
 
-                      <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white">
+                      <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white transition-colors duration-200 group-hover:text-white">
                         {meeting.title}
                       </p>
-                      <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
+                      <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-zinc-400 transition-colors duration-200 group-hover:text-zinc-300">
                         <span>{formatMeetingDate(meeting.startTime).replace('Recorded ', '')}</span>
                         <span className="h-1 w-1 rounded-full bg-zinc-700" />
                         <span>{formatDurationLabel(getMeetingDurationMs(meeting))}</span>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { motion } from 'framer-motion';
@@ -106,6 +106,9 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
   const [meetingAttendees, setMeetingAttendees] = useState('');
   const [latestCreatedMeeting, setLatestCreatedMeeting] = useState<ScheduledMeeting | null>(null);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+  const meetingDateInputRef = useRef<HTMLInputElement | null>(null);
+  const meetingStartTimeInputRef = useRef<HTMLInputElement | null>(null);
+  const meetingEndTimeInputRef = useRef<HTMLInputElement | null>(null);
 
   const dateTimeInputClassName =
     'h-10 border-white/[0.06] bg-[#090909] pr-11 text-sm text-zinc-200 [color-scheme:dark] ' +
@@ -127,6 +130,18 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
     meetingDate === minimumMeetingDate
       ? maxTimeValue(meetingStartTime || undefined, minimumStartTime)
       : meetingStartTime || undefined;
+
+  const openNativePicker = (input: HTMLInputElement | null) => {
+    if (!input) {
+      return;
+    }
+
+    input.focus();
+
+    if (typeof input.showPicker === 'function') {
+      input.showPicker();
+    }
+  };
 
   const loadGoogleStatus = async () => {
     const statuses = await invoke<IntegrationStatus[]>('get_integration_status');
@@ -400,7 +415,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
             transition={{ delay: 0.1 }}
             className="flex min-h-[70vh] items-center justify-center"
           >
-            <Card className="w-full max-w-2xl border-white/[0.06] bg-[#1C1C1C]">
+            <Card className="brand-card-blue w-full max-w-2xl border-white/[0.06] bg-[#1C1C1C]">
               <CardContent className="flex flex-col items-center px-8 py-12 text-center">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-zinc-800">
                   <Calendar className="h-6 w-6 text-zinc-200" />
@@ -428,7 +443,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
             className="mt-8 space-y-8"
           >
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardContent className="space-y-5 p-6">
                   <div className="flex items-center justify-between">
                     <div>
@@ -443,7 +458,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                     </Badge>
                   </div>
 
-                  <div className="rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
+                  <div className="brand-subcard rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
                     <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
                       <CheckCircle2 className="h-4 w-4" />
                       Google Calendar connection is active
@@ -454,7 +469,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                   </div>
 
                   {googleNeedsReconnect && (
-                    <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3">
                       <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
                         <Calendar className="h-4 w-4" />
                         Reconnect Google before this session expires
@@ -517,13 +532,21 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                       <Label className="text-xs text-zinc-500">Date</Label>
                       <div className="relative">
                         <Input
+                          ref={meetingDateInputRef}
                           type="date"
                           value={meetingDate}
                           min={minimumMeetingDate}
                           onChange={(event) => handleMeetingDateChange(event.target.value)}
                           className={dateTimeInputClassName}
                         />
-                        <Calendar className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white" />
+                        <button
+                          type="button"
+                          onClick={() => openNativePicker(meetingDateInputRef.current)}
+                          className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-white/90 transition hover:bg-white/5 hover:text-white"
+                          aria-label="Open date picker"
+                        >
+                          <Calendar className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
 
@@ -531,13 +554,21 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                       <Label className="text-xs text-zinc-500">Start Time</Label>
                       <div className="relative">
                         <Input
+                          ref={meetingStartTimeInputRef}
                           type="time"
                           value={meetingStartTime}
                           min={minimumStartTime}
                           onChange={(event) => handleMeetingStartTimeChange(event.target.value)}
                           className={dateTimeInputClassName}
                         />
-                        <Clock3 className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white" />
+                        <button
+                          type="button"
+                          onClick={() => openNativePicker(meetingStartTimeInputRef.current)}
+                          className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-white/90 transition hover:bg-white/5 hover:text-white"
+                          aria-label="Open start time picker"
+                        >
+                          <Clock3 className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
 
@@ -545,13 +576,21 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                       <Label className="text-xs text-zinc-500">End Time</Label>
                       <div className="relative">
                         <Input
+                          ref={meetingEndTimeInputRef}
                           type="time"
                           value={meetingEndTime}
                           min={minimumEndTime}
                           onChange={(event) => handleMeetingEndTimeChange(event.target.value)}
                           className={dateTimeInputClassName}
                         />
-                        <Clock3 className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white" />
+                        <button
+                          type="button"
+                          onClick={() => openNativePicker(meetingEndTimeInputRef.current)}
+                          className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-white/90 transition hover:bg-white/5 hover:text-white"
+                          aria-label="Open end time picker"
+                        >
+                          <Clock3 className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -584,7 +623,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
 
               <div className="space-y-6">
                 {latestCreatedMeeting && (
-                  <Card className="border-sky-500/20 bg-sky-500/10">
+                  <Card className="brand-card-blue border-sky-500/20 bg-sky-500/10">
                     <CardContent className="p-6">
                       <div className="flex items-center gap-2 text-sm font-semibold text-sky-200">
                         <Video className="h-4 w-4" />
@@ -619,7 +658,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                   </Card>
                 )}
 
-                <Card className="border-white/[0.06] bg-[#1C1C1C]">
+                <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                   <CardContent className="p-6">
                     <div className="mb-4">
                       <h2 className="text-lg font-semibold text-white">Scheduled Google Meetings</h2>
@@ -638,7 +677,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                             return (
                           <div
                             key={meeting.id}
-                            className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                            className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
                           >
                             <div className="flex flex-wrap items-start justify-between gap-3">
                               <div>

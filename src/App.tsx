@@ -1180,7 +1180,7 @@ function App() {
               transition={{ delay: 0.1 }}
               className="grid grid-cols-1 gap-6 xl:grid-cols-[1.1fr_0.9fr]"
             >
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <KeyRound className="h-4 w-4 text-zinc-400" /> AI Workspace
@@ -1188,7 +1188,7 @@ function App() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                         Providers Configured
                       </p>
@@ -1197,7 +1197,7 @@ function App() {
                       </p>
                       <p className="mt-1 text-xs text-zinc-600">Bring your own API keys when credits run low.</p>
                     </div>
-                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                         Fallback Provider
                       </p>
@@ -1206,7 +1206,7 @@ function App() {
                       </p>
                       <p className="mt-1 text-xs text-zinc-600">Used when built-in credits or the primary route are unavailable.</p>
                     </div>
-                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                         Local Storage
                       </p>
@@ -1217,7 +1217,7 @@ function App() {
                       </p>
                       <p className="mt-1 text-xs text-zinc-600">Includes recordings, exports, and the desktop database.</p>
                     </div>
-                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                         Recording Defaults
                       </p>
@@ -1230,7 +1230,7 @@ function App() {
                 </CardContent>
               </Card>
 
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <Shield className="h-4 w-4 text-zinc-400" /> Integration Health
@@ -1245,7 +1245,7 @@ function App() {
                   ].map((item) => (
                     <div
                       key={item.label}
-                      className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                      className="brand-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
                     >
                       <div>
                         <p className="text-sm font-medium text-white">{item.label}</p>
@@ -1265,14 +1265,14 @@ function App() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.2 }}
             >
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-4">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <KeyRound className="h-4 w-4 text-zinc-400" /> Bring Your Own AI
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                  <div className="brand-subcard flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                     <div>
                       <p className="text-sm font-semibold text-white">Fallback Provider</p>
                       <p className="mt-1 text-xs text-zinc-600">Used when built-in credits or the primary path are unavailable.</p>
@@ -1292,7 +1292,7 @@ function App() {
                   </div>
 
                   <div className="grid gap-4 xl:grid-cols-[0.42fr_0.58fr]">
-                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
                         Provider
                       </Label>
@@ -1312,7 +1312,7 @@ function App() {
                         </SelectContent>
                       </Select>
 
-                      <div className="mt-4 rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
+                      <div className="brand-subcard mt-4 rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-semibold text-white">{selectedProvider.label}</p>
                           <Badge
@@ -1339,7 +1339,7 @@ function App() {
                       </div>
                     </div>
 
-                    <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="text-sm font-semibold text-white">{selectedProvider.label} Configuration</p>
@@ -1401,7 +1401,7 @@ function App() {
                           />
                         </div>
 
-                        <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
+                        <div className="brand-subcard rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
                           <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">How it works</p>
                           <p className="mt-2 text-sm leading-6 text-zinc-400">
                             Save the provider you want to use. Then choose which model handles summaries, action items, and drafts in the routing section below.
@@ -1420,7 +1420,7 @@ function App() {
               transition={{ delay: 0.24 }}
               className="grid grid-cols-1 gap-6 xl:grid-cols-[1.1fr_0.9fr]"
             >
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <Activity className="h-4 w-4 text-zinc-400" /> Model Routing
@@ -1470,7 +1470,7 @@ function App() {
                 </CardContent>
               </Card>
 
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <Mic className="h-4 w-4 text-zinc-400" /> Recording Defaults
@@ -1501,7 +1501,7 @@ function App() {
                     </Select>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <div>
                       <p className="text-sm font-medium text-white">Open Review After Meeting</p>
                       <p className="text-xs text-zinc-600">Jump straight into Meeting Review when the session ends.</p>
@@ -1515,7 +1515,7 @@ function App() {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <div>
                       <p className="text-sm font-medium text-white">Auto-sync to Notion</p>
                       <p className="text-xs text-zinc-600">Automatically push page-first exports when the meeting ends.</p>
@@ -1537,7 +1537,7 @@ function App() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.28 }}
             >
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-4">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <Mic className="h-4 w-4 text-zinc-400" /> Audio Setup Wizard
@@ -1546,7 +1546,7 @@ function App() {
                 <CardContent>
                   <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
                     <AudioSetupWizard onComplete={() => setSetupComplete(true)} />
-                    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-white/[0.06] bg-[#111111] p-6">
+                    <div className="brand-subcard flex flex-col items-center justify-center gap-3 rounded-xl border border-white/[0.06] bg-[#111111] p-6">
                       <Activity className="h-10 w-10 text-zinc-700" />
                       <p className="text-xs italic text-zinc-600">
                         Waveform will appear here during test
@@ -1563,7 +1563,7 @@ function App() {
               transition={{ delay: 0.32 }}
               className="grid grid-cols-1 gap-6 xl:grid-cols-2"
             >
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <Shield className="h-4 w-4 text-zinc-400" /> Storage & Privacy
@@ -1571,32 +1571,32 @@ function App() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Recordings Stored</p>
                       <p className="mt-2 text-lg font-semibold text-white">{dashboardStats?.recordingsStored ?? 0}</p>
                     </div>
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Hours Captured</p>
                       <p className="mt-2 text-lg font-semibold text-white">{dashboardStats?.hoursCaptured?.toFixed(1) ?? '0.0'} hrs</p>
                     </div>
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Markdown Exports</p>
                       <p className="mt-2 text-lg font-semibold text-white">{formatBytes(dashboardStats?.notionExportBytes)}</p>
                     </div>
-                    <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                       <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Database Size</p>
                       <p className="mt-2 text-lg font-semibold text-white">{formatBytes(dashboardStats?.databaseBytes)}</p>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <div>
                       <p className="text-sm font-medium text-white">Data Collection</p>
                       <p className="text-xs text-zinc-600">Store transcripts locally for review and exports.</p>
                     </div>
                     <Switch defaultChecked className="cursor-pointer" />
                   </div>
-                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <div>
                       <p className="text-sm font-medium text-white">Anonymous Analytics</p>
                       <p className="text-xs text-zinc-600">Share anonymous app health signals to improve stability.</p>
@@ -1606,7 +1606,7 @@ function App() {
                 </CardContent>
               </Card>
 
-              <Card className="border-white/[0.06] bg-[#1C1C1C]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <UserIcon className="h-4 w-4 text-zinc-400" /> User Profile
@@ -1652,7 +1652,7 @@ function App() {
                 </CardContent>
               </Card>
 
-              <Card className="bg-[#1C1C1C] border-white/[0.06]">
+              <Card className="brand-card-blue bg-[#1C1C1C] border-white/[0.06]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
                     <Shield className="h-4 w-4 text-zinc-400" /> Privacy Center
@@ -1785,7 +1785,7 @@ function App() {
               ].map((item) => (
                 <div
                   key={item.label}
-                  className="rounded-2xl border border-white/[0.06] bg-[#111111] px-4 py-4"
+                  className="brand-recording-card rounded-2xl border border-white/[0.06] bg-[#111111] px-4 py-4"
                 >
                   <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                     {item.label}
@@ -1797,7 +1797,7 @@ function App() {
             </div>
 
             <div className="mb-6 grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-              <Card className="border-white/[0.06] bg-[#111111]">
+              <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
                 <CardHeader className="pb-4">
                   <CardTitle className="text-base font-semibold text-white">Session Control</CardTitle>
                 </CardHeader>
@@ -1813,7 +1813,7 @@ function App() {
                     <Button
                       onClick={openGoogleWorkspace}
                       variant="outline"
-                      className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-300 hover:bg-white/[0.06]"
+                      className="brand-chip h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-300 hover:bg-white/[0.06]"
                     >
                       <Chrome className="h-3.5 w-3.5" />
                       Google Workspace
@@ -1823,14 +1823,14 @@ function App() {
                       onClick={highlightLast30s}
                       disabled={!isRecording}
                       variant="outline"
-                      className="h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-400 hover:bg-white/[0.06] disabled:opacity-30"
+                      className="brand-chip h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-400 hover:bg-white/[0.06] disabled:opacity-30"
                     >
                       <Lightbulb className="h-3.5 w-3.5" />
                       Smart Highlight
                     </Button>
                   </div>
 
-                  <div className="rounded-2xl border border-white/[0.06] bg-black/20 p-4">
+                  <div className="brand-recording-subcard rounded-2xl border border-white/[0.06] bg-black/20 p-4">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                       Quick Templates
                     </p>
@@ -1841,7 +1841,7 @@ function App() {
                           variant="outline"
                           size="sm"
                           onClick={() => void openSessionLauncher(template)}
-                          className="cursor-pointer rounded-full border-white/[0.06] bg-[#121212] text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+                          className="brand-chip cursor-pointer rounded-full border-white/[0.06] bg-[#121212] text-zinc-300 hover:bg-white/[0.06] hover:text-white"
                         >
                           {template.label}
                         </Button>
@@ -1852,7 +1852,7 @@ function App() {
                     </p>
                   </div>
 
-                  <div className="rounded-2xl border border-white/[0.06] bg-black/20 p-4">
+                  <div className="brand-recording-subcard rounded-2xl border border-white/[0.06] bg-black/20 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
@@ -1883,7 +1883,7 @@ function App() {
               </Card>
 
               <div className="space-y-6">
-                <Card className="border-white/[0.06] bg-[#111111]">
+                <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-base font-semibold text-white">System Health</CardTitle>
                   </CardHeader>
@@ -1896,7 +1896,7 @@ function App() {
                     ].map((item) => (
                       <div
                         key={item.label}
-                        className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                        className="brand-recording-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
                       >
                         <div>
                           <p className="text-sm font-medium text-white">{item.label}</p>
@@ -1916,7 +1916,7 @@ function App() {
                   </CardContent>
                 </Card>
 
-                <Card className="border-white/[0.06] bg-[#111111]">
+                <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-base font-semibold text-white">Storage Breakdown</CardTitle>
                   </CardHeader>
@@ -1934,19 +1934,19 @@ function App() {
                       />
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                         <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Audio Files</p>
                         <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.audioStorageBytes)}</p>
                       </div>
-                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                         <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Markdown Exports</p>
                         <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.notionExportBytes)}</p>
                       </div>
-                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                         <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Database</p>
                         <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.databaseBytes)}</p>
                       </div>
-                      <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                         <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Free Disk</p>
                         <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.freeStorageBytes)}</p>
                       </div>
@@ -1957,7 +1957,7 @@ function App() {
             </div>
 
             <div className="mb-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-              <Card className="border-white/[0.06] bg-[#111111]">
+              <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base font-semibold text-white">Recent Sessions</CardTitle>
                 </CardHeader>
@@ -1967,7 +1967,7 @@ function App() {
                       <button
                         key={session.id}
                         onClick={() => handleNavigateToReview(session.id)}
-                        className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3 text-left transition-colors hover:bg-white/[0.03]"
+                        className="brand-recording-subcard flex w-full cursor-pointer items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3 text-left transition-colors hover:bg-white/[0.03]"
                       >
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-white">{session.title}</p>
@@ -1997,12 +1997,12 @@ function App() {
                 </CardContent>
               </Card>
 
-              <Card className="border-white/[0.06] bg-[#111111]">
+              <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base font-semibold text-white">Workspace Snapshot</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                       Current Session
                     </p>
@@ -2012,7 +2012,7 @@ function App() {
                         : 'No active recording. Use Start Session or one of the templates above.'}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                       Auto-sync Readiness
                     </p>
@@ -2022,7 +2022,7 @@ function App() {
                         : 'Connect Notion if you want sessions to land directly in your workspace.'}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+                  <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                       Google Meet Launch
                     </p>
@@ -2338,7 +2338,7 @@ function App() {
 
       {isRecording && meetingId && (
         <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 w-full max-w-[720px] -translate-x-1/2 px-4">
-          <div className="pointer-events-auto rounded-[24px] border border-white/[0.08] bg-black/85 px-5 py-4 shadow-[0_20px_80px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+          <div className="brand-recording-card pointer-events-auto rounded-[24px] border border-white/[0.08] bg-black/85 px-5 py-4 shadow-[0_20px_80px_rgba(0,0,0,0.45)] backdrop-blur-xl">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -2377,7 +2377,7 @@ function App() {
                   <Button
                     variant="outline"
                     onClick={() => void invoke('open_external_url', { url: activeSessionMeta.launchUrl })}
-                    className="h-9 cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.06]"
+                    className="brand-chip h-9 cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.06]"
                   >
                     <Link2 className="h-3.5 w-3.5" />
                     Open Meet
@@ -2386,7 +2386,7 @@ function App() {
                 <Button
                   variant="outline"
                   onClick={highlightLast30s}
-                  className="h-9 cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.06]"
+                  className="brand-chip h-9 cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.06]"
                 >
                   <Lightbulb className="h-3.5 w-3.5" />
                   Highlight
@@ -2409,7 +2409,7 @@ function App() {
           <Button
             onClick={() => void openSessionLauncher()}
             disabled={!apiKeyReady}
-            className="pointer-events-auto h-14 cursor-pointer gap-2 rounded-2xl bg-white px-6 text-sm font-semibold text-black shadow-[0_20px_60px_rgba(0,0,0,0.35)] hover:bg-zinc-200 disabled:opacity-50"
+            className="brand-float-button-gold pointer-events-auto h-14 cursor-pointer gap-2 rounded-2xl border border-[rgba(248,222,79,0.12)] bg-white px-6 text-sm font-semibold text-black shadow-[0_20px_60px_rgba(0,0,0,0.35)] hover:bg-zinc-200 disabled:opacity-50"
           >
             <Play className="h-4 w-4" />
             Start Session

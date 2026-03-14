@@ -29,7 +29,7 @@ export const NavSidebar: React.FC<NavSidebarProps> = ({ currentView, onNavigate 
     <nav className="flex h-full w-[78px] shrink-0 flex-col items-center border-r border-white/[0.08] bg-black py-6">
       <button
         onClick={() => onNavigate('home')}
-        className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-[16px] transition-transform hover:scale-[1.02]"
+        className="brand-float-button flex h-12 w-12 items-center justify-center overflow-hidden rounded-[16px] border border-transparent transition-transform hover:scale-[1.02]"
         aria-label="Open home"
       >
         <img
@@ -49,9 +49,9 @@ export const NavSidebar: React.FC<NavSidebarProps> = ({ currentView, onNavigate 
               key={item.id}
               onClick={() => onNavigate(item.id)}
               title={item.label}
-              className={`flex h-12 w-12 items-center justify-center rounded-[17px] transition-colors ${
+              className={`brand-nav-item flex h-12 w-12 items-center justify-center rounded-[17px] border border-transparent transition-colors ${
                 isActive
-                  ? 'bg-white/[0.12] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
+                  ? 'brand-nav-item-active text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
                   : 'text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-300'
               }`}
             >

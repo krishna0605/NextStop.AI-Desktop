@@ -280,7 +280,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <Card className="border-white/[0.06] bg-[#1C1C1C]">
+            <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
               <CardContent className="p-6">
                 <div className="mb-5 flex items-start justify-between">
                   <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/10 bg-zinc-800">
@@ -306,7 +306,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                 </p>
 
                 {googleBusy && (
-                  <div className="mb-4 rounded-xl border border-sky-500/20 bg-sky-500/10 px-4 py-3 text-xs text-sky-100">
+                  <div className="brand-subcard mb-4 rounded-xl border border-sky-500/20 bg-sky-500/10 px-4 py-3 text-xs text-sky-100">
                     <div className="flex items-center gap-2 font-medium">
                       <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                       Waiting for Google approval
@@ -319,7 +319,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
                 {googleConnected ? (
                   <div className="space-y-3">
-                    <div className="rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
                       <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
                         <CheckCircle2 className="h-4 w-4" />
                         Google Calendar connection is active
@@ -354,7 +354,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                       <Button
                         variant="outline"
                         onClick={disconnectGoogle}
-                        className="flex-1 cursor-pointer gap-2 border-white/[0.06] text-zinc-400 hover:bg-white/[0.04] hover:text-white"
+                        className="brand-chip flex-1 cursor-pointer gap-2 border-white/[0.06] text-zinc-400 hover:bg-white/[0.04] hover:text-white"
                       >
                         <Settings className="h-3.5 w-3.5" />
                         Disconnect
@@ -378,7 +378,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
               </CardContent>
             </Card>
 
-            <Card className="border-white/[0.06] bg-[#1C1C1C]">
+            <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
               <CardContent className="p-6">
                 <div className="mb-5 flex items-start justify-between">
                   <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/10 bg-zinc-800">
@@ -404,7 +404,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                 </p>
 
                 {notionBusy && (
-                  <div className="mb-4 rounded-xl border border-sky-500/20 bg-sky-500/10 px-4 py-3 text-xs text-sky-100">
+                  <div className="brand-subcard mb-4 rounded-xl border border-sky-500/20 bg-sky-500/10 px-4 py-3 text-xs text-sky-100">
                     <div className="flex items-center gap-2 font-medium">
                       <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                       Waiting for Notion approval
@@ -417,7 +417,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
                 {notionConnected ? (
                   <div className="space-y-3">
-                    <div className="rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
+                    <div className="brand-subcard rounded-xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
                       <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
                         <CheckCircle2 className="h-4 w-4" />
                         Connected to {notionWorkspace || 'your Notion workspace'}
@@ -439,7 +439,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                       <Button
                         variant="outline"
                         onClick={disconnectNotion}
-                        className="flex-1 cursor-pointer gap-2 border-white/[0.06] text-zinc-400 hover:bg-white/[0.04] hover:text-white"
+                        className="brand-chip flex-1 cursor-pointer gap-2 border-white/[0.06] text-zinc-400 hover:bg-white/[0.04] hover:text-white"
                       >
                         <Settings className="h-3.5 w-3.5" />
                         Disconnect
@@ -478,9 +478,9 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             <Separator className="flex-1 bg-white/[0.04]" />
           </div>
 
-          <Card className="border-white/[0.06] bg-[#1C1C1C]">
+          <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
             <CardContent className="p-0">
-              <div className="flex items-center justify-between px-6 py-5">
+              <div className="brand-subcard m-3 flex items-center justify-between rounded-xl border border-transparent px-6 py-5">
                 <div>
                   <p className="text-sm font-semibold text-white">Follow-up Emails</p>
                   <p className="mt-0.5 max-w-md text-xs text-zinc-500">
@@ -497,7 +497,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
               <Separator className="bg-white/[0.04]" />
 
-              <div className="flex items-center justify-between px-6 py-5">
+              <div className="brand-subcard m-3 flex items-center justify-between rounded-xl border border-transparent px-6 py-5">
                 <div>
                   <p className="text-sm font-semibold text-white">OS Notifications</p>
                   <p className="mt-0.5 max-w-md text-xs text-zinc-500">
@@ -513,7 +513,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
               <Separator className="bg-white/[0.04]" />
 
-              <div className="flex items-center justify-between px-6 py-5">
+              <div className="brand-subcard m-3 flex items-center justify-between rounded-xl border border-transparent px-6 py-5">
                 <div>
                   <p className="text-sm font-semibold text-white">Sync Interval</p>
                   <p className="mt-0.5 max-w-md text-xs text-zinc-500">

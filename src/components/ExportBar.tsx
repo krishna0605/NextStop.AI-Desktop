@@ -189,7 +189,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
           variant="outline"
           onClick={loadNotionPreview}
           disabled={!hasNotion || exporting === 'Notion'}
-          className="pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          className="brand-float-button pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
           title={
             !hasNotion
               ? 'Connect Notion in Integrations first'
@@ -208,7 +208,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
           variant="outline"
           onClick={openEmailDraft}
           disabled={exporting === 'Email'}
-          className="pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          className="brand-float-button-gold pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border border-[rgba(248,222,79,0.1)] bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
           title="Generate and send a follow-up email"
         >
           {exporting === 'Email' ? (
@@ -223,7 +223,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
           variant="outline"
           onClick={copyMarkdown}
           disabled={exporting === 'Copy'}
-          className="pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          className="brand-float-button pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
           title="Copy meeting notes as Markdown to clipboard"
         >
           {exporting === 'Copy' ? (
