@@ -4,6 +4,7 @@ pub mod google_auth;
 pub mod notifier;
 pub mod notion;
 pub mod notion_formatter;
+pub mod notion_schema;
 
 use serde::{Deserialize, Serialize};
 
