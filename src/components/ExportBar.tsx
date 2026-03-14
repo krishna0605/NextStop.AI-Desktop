@@ -206,7 +206,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
         </Card>
 
         <Dialog open={notionPreviewOpen} onOpenChange={setNotionPreviewOpen}>
-          <DialogContent className="max-w-3xl border-white/10 bg-zinc-950">
+          <DialogContent className="max-w-[calc(100%-2rem)] border-white/10 bg-zinc-950 sm:max-w-3xl">
             <div className="mb-2 -mt-6 h-px bg-gradient-to-r from-transparent via-purple-500/30 to-transparent" />
             <DialogHeader>
               <DialogTitle className="bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-lg font-semibold text-transparent">
@@ -215,8 +215,8 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
             </DialogHeader>
 
             {notionPreview && (
-              <div className="space-y-4 py-2">
-                <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+              <div className="w-full space-y-4 py-2">
+                <div className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3">
                   <p className="text-sm font-semibold text-white">{notionPreview.meetingTitle}</p>
                   <p className="mt-1 text-xs text-zinc-500">{notionPreview.destinationSummary}</p>
                   <p className="mt-2 text-xs text-zinc-300">{notionPreview.structuredSummary}</p>
@@ -239,7 +239,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-zinc-900/70 px-4 py-3">
+                <div className="w-full rounded-xl border border-white/10 bg-zinc-900/70 px-4 py-3">
                   <p className="text-sm font-semibold text-white">Structured Sections</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Badge
@@ -282,7 +282,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                 </div>
 
                 {notionPreview.warnings.length > 0 && (
-                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3">
+                  <div className="w-full rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3">
                     <p className="text-sm font-semibold text-amber-200">Before syncing</p>
                     <div className="mt-2 space-y-1">
                       {notionPreview.warnings.map((warning) => (
@@ -296,7 +296,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
 
                 <div className="space-y-2">
                   <Label className="text-sm font-medium text-zinc-300">Markdown Preview</Label>
-                  <div className="max-h-[360px] overflow-y-auto rounded-xl border border-white/10 bg-zinc-900 p-4">
+                  <div className="w-full max-h-[360px] overflow-y-auto rounded-xl border border-white/10 bg-zinc-900 p-4">
                     <pre className="whitespace-pre-wrap font-mono text-xs leading-6 text-zinc-300">
                       {notionPreview.markdown}
                     </pre>
