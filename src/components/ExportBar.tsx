@@ -57,6 +57,8 @@ interface NotionPreview {
 }
 
 const NONE_VALUE = '__none__';
+const REQUIRED_PARENT_PREFIX = 'NextStopAI';
+const AUTO_PAGE_TITLE_TEMPLATE = '{meeting_title} - {date}';
 
 export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) => {
   const [exporting, setExporting] = useState<string | null>(null);
@@ -79,12 +81,19 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
         invoke<NotionConfig>('get_notion_config'),
         invoke<NotionDestination[]>('list_notion_destinations'),
       ]);
+      const nextPages = destinations.filter((destination) => destination.kind === 'page');
 
-      const nextParentPageId = config.parentPageId?.trim() ?? '';
-      const nextParentPageTitle =
-        config.parentPageTitle?.trim() ||
-        destinations.find((destination) => destination.id === nextParentPageId)?.title ||
-        '';
+      const configuredParentPageId = config.parentPageId?.trim() ?? '';
+      const nextParentPageId = nextPages.some((page) => page.id === configuredParentPageId)
+        ? configuredParentPageId
+        : nextPages.length === 1
+          ? nextPages[0].id
+          : '';
+      const nextParentPageTitle = nextParentPageId
+        ? nextPages.find((destination) => destination.id === nextParentPageId)?.title ||
+          config.parentPageTitle?.trim() ||
+          ''
+        : '';
 
       const preview = await invoke<NotionPreview>('preview_notion_export', {
         meetingId,
@@ -93,7 +102,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
         pageTitle: null,
       });
 
-      setPageDestinations(destinations.filter((destination) => destination.kind === 'page'));
+      setPageDestinations(nextPages);
       setSelectedParentPageId(nextParentPageId);
       setSelectedParentPageTitle(nextParentPageTitle);
       setPageTitleDraft(preview.pageTitle);
@@ -279,7 +288,9 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                       }}
                     >
                       <SelectTrigger className="mt-2 h-10 w-full border-white/[0.06] bg-zinc-900 text-sm text-zinc-300">
-                        <SelectValue placeholder="Select a destination page" />
+                        <SelectValue placeholder={`Select a ${REQUIRED_PARENT_PREFIX} page`}>
+                          {selectedParentPageId ? findDestinationTitle(selectedParentPageId) : undefined}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value={NONE_VALUE}>No page selected</SelectItem>
@@ -291,7 +302,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                       </SelectContent>
                     </Select>
                     <p className="mt-2 text-[11px] text-zinc-600">
-                      This meeting will be created as a child page under the selected Notion page.
+                      Only pages whose title starts with {REQUIRED_PARENT_PREFIX} are available here.
                     </p>
                   </div>
 
@@ -303,7 +314,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                       className="mt-2 h-10 border-white/[0.06] bg-zinc-900 text-sm text-zinc-300"
                     />
                     <p className="mt-2 text-[11px] text-zinc-600">
-                      Adjust the final Notion page title for this export if needed.
+                      This defaults to {AUTO_PAGE_TITLE_TEMPLATE} using the saved meeting title and date.
                     </p>
                   </div>
                 </div>

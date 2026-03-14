@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager};
 const NOTION_AUTH_URL: &str = "https://api.notion.com/v1/oauth/authorize";
 const NOTION_API_BASE: &str = "https://api.notion.com/v1";
 const NOTION_API_VERSION: &str = "2022-06-28";
+pub const NEXTSTOP_PARENT_PREFIX: &str = "NextStopAI";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NotionTokenResponse {
@@ -112,6 +113,10 @@ fn extract_notion_page_title(page: &serde_json::Value) -> String {
         .unwrap_or_else(|| "Untitled".to_string())
 }
 
+pub fn is_allowed_notion_parent_page(title: &str) -> bool {
+    title.starts_with(NEXTSTOP_PARENT_PREFIX)
+}
+
 fn slugify(value: &str) -> String {
     let mut slug = String::new();
     let mut previous_dash = false;
@@ -176,7 +181,25 @@ fn validate_basic_config(
         .unwrap_or("");
 
     if parent_page_id.trim().is_empty() {
-        warnings.push("Choose a parent page for page-only Notion sync.".to_string());
+        warnings.push(format!(
+            "Choose a {} page for page-only Notion sync.",
+            NEXTSTOP_PARENT_PREFIX
+        ));
+    }
+
+    let parent_page_title = overrides
+        .and_then(|value| value.parent_page_title.as_deref())
+        .or_else(|| config.parent_page_title.as_deref())
+        .unwrap_or("")
+        .trim();
+
+    if !parent_page_id.trim().is_empty()
+        && (parent_page_title.is_empty() || !is_allowed_notion_parent_page(parent_page_title))
+    {
+        warnings.push(format!(
+            "Only Notion pages whose title starts with {} can be used as parent pages.",
+            NEXTSTOP_PARENT_PREFIX
+        ));
     }
 
     warnings
@@ -342,9 +365,13 @@ pub async fn list_notion_destinations(access_token: &str) -> Result<Vec<NotionDe
             continue;
         };
         if result["object"].as_str().unwrap_or_default() == "page" {
+            let title = extract_notion_page_title(&result);
+            if !is_allowed_notion_parent_page(&title) {
+                continue;
+            }
             destinations.push(NotionDestination {
                 id: id.to_string(),
-                title: extract_notion_page_title(&result),
+                title,
                 kind: "page".to_string(),
                 url: result["url"].as_str().map(|url| url.to_string()),
             });
@@ -375,6 +402,18 @@ pub async fn export_to_notion(
         .and_then(|value| value.parent_page_id.as_deref())
         .or_else(|| config.parent_page_id.as_deref())
         .ok_or("Parent page is required for page-only Notion sync")?;
+    let parent_page_title = overrides
+        .and_then(|value| value.parent_page_title.as_deref())
+        .or_else(|| config.parent_page_title.as_deref())
+        .unwrap_or("")
+        .trim();
+
+    if parent_page_title.is_empty() || !is_allowed_notion_parent_page(parent_page_title) {
+        return Err(format!(
+            "Only Notion pages whose title starts with {} can be used as parent pages.",
+            NEXTSTOP_PARENT_PREFIX
+        ));
+    }
 
     let children_blocks = build_notion_blocks(&export, &config.render_options);
     let client = Client::new();

@@ -665,6 +665,57 @@ pub fn export_meeting_markdown(
         .map_err(|e| e.to_string())
 }
 
+fn remove_meeting_local_files(app: &AppHandle, meeting_id: &str) -> Result<(), String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data directory: {}", e))?;
+
+    let temp_dir = app_data_dir.join("temp");
+    if let Ok(entries) = std::fs::read_dir(&temp_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if name.starts_with(&format!("{}_", meeting_id))
+                && (name.ends_with(".wav") || name.ends_with(".json"))
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    let notion_export_dir = app_data_dir.join("exports").join("notion");
+    if let Ok(entries) = std::fs::read_dir(&notion_export_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if name.starts_with(&format!("{}-", meeting_id)) && name.ends_with(".md") {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_meeting_permanently(
+    app: AppHandle,
+    db: State<'_, Database>,
+    meeting_id: String,
+) -> Result<(), String> {
+    db.delete_meeting_permanently(meeting_id.clone())
+        .map_err(|e| e.to_string())?;
+    remove_meeting_local_files(&app, &meeting_id)?;
+    let _ = app.emit("meetings_changed", ());
+    let _ = app.emit("notion_sync_history_changed", ());
+    Ok(())
+}
+
 // ── Phase 7: Integration Commands ──
 
 #[tauri::command]
@@ -839,14 +890,30 @@ pub fn set_notion_config(
     include_tags: bool,
     auto_follow_up_detection: bool,
 ) -> Result<(), String> {
+    let sanitized_parent_page_id = parent_page_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let sanitized_parent_page_title = parent_page_title
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    if let Some(title) = sanitized_parent_page_title.as_deref() {
+        if !crate::integrations::notion::is_allowed_notion_parent_page(title) {
+            return Err(format!(
+                "Only Notion pages whose title starts with {} can be used as parent pages.",
+                crate::integrations::notion::NEXTSTOP_PARENT_PREFIX
+            ));
+        }
+    }
+
     db.set_setting(
         "notion_parent_page".to_string(),
-        parent_page_id.unwrap_or_default(),
+        sanitized_parent_page_id.unwrap_or_default(),
     )
     .map_err(|e| e.to_string())?;
     db.set_setting(
         "notion_parent_page_title".to_string(),
-        parent_page_title.unwrap_or_default(),
+        sanitized_parent_page_title.unwrap_or_default(),
     )
     .map_err(|e| e.to_string())?;
     db.set_setting(
@@ -1021,6 +1088,13 @@ pub async fn export_to_notion(
             Some(&overrides),
         )
         .await?;
+    if !preview.ready_to_sync {
+        return Err(preview
+            .warnings
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Notion export is not ready to sync.".to_string()));
+    }
     let meeting_title = preview.meeting_title.clone();
     let page_title = preview.page_title.clone();
     let markdown_path = preview.markdown_path.clone();

@@ -17,9 +17,18 @@ import { NotionView } from './views/NotionView';
 import { Toaster } from './components/ui/sonner';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card';
 import { Button } from './components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from './components/ui/dialog';
 import { Input } from './components/ui/input';
 import { Label } from './components/ui/label';
 import { Badge } from './components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select';
 import { Switch } from './components/ui/switch';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Separator } from './components/ui/separator';
@@ -31,11 +40,13 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  Chrome,
   Eye,
   EyeOff,
   KeyRound,
   Lightbulb,
   Mic,
+  Link2,
   Play,
   Shield,
   Square,
@@ -64,6 +75,41 @@ interface ParticipantRenamePayload {
   label?: string | null;
 }
 
+interface IntegrationStatus {
+  provider: 'notion' | 'google_calendar';
+  connected: boolean;
+  workspaceName?: string | null;
+}
+
+interface NotionDestination {
+  id: string;
+  title: string;
+  kind: 'page';
+  url?: string | null;
+}
+
+interface NotionConfig {
+  parentPageId?: string | null;
+  parentPageTitle?: string | null;
+}
+
+interface GoogleMeetLaunchResult {
+  externalMeetUrl?: string | null;
+  externalEventUrl?: string | null;
+  message?: string;
+}
+
+type SessionMode = 'record_existing' | 'instant_google_meet' | 'quick_local_notes';
+
+interface ActiveSessionMeta {
+  mode: SessionMode;
+  tags: string[];
+  notionParentPageId?: string | null;
+  notionParentPageTitle?: string | null;
+  autoSyncToNotion: boolean;
+  launchUrl?: string | null;
+}
+
 const PARTICIPANT_BADGES = [
   'border-blue-500/20 bg-blue-500/15 text-blue-200',
   'border-emerald-500/20 bg-emerald-500/15 text-emerald-200',
@@ -72,6 +118,13 @@ const PARTICIPANT_BADGES = [
   'border-violet-500/20 bg-violet-500/15 text-violet-200',
   'border-sky-500/20 bg-sky-500/15 text-sky-200',
 ];
+const SESSION_TAG_OPTIONS = ['Engineering', 'Product', 'Sales', 'Leadership', 'Follow-up', 'Research'];
+const SESSION_MODE_LABELS: Record<SessionMode, string> = {
+  record_existing: 'Record Existing Meeting',
+  instant_google_meet: 'Instant Google Meet',
+  quick_local_notes: 'Quick Local Notes',
+};
+const NONE_VALUE = '__none__';
 
 function App() {
   const [authViewState, setAuthViewState] = useState<AuthViewState>('checking');
@@ -84,11 +137,26 @@ function App() {
   const [meetingTitle, setMeetingTitle] = useState<string | null>(null);
   const [_setupComplete, setSetupComplete] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [activeSessionMeta, setActiveSessionMeta] = useState<ActiveSessionMeta | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [apiKeyReady, setApiKeyReady] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [liveParticipants, setLiveParticipants] = useState<LiveParticipant[]>([]);
+  const [sessionLauncherOpen, setSessionLauncherOpen] = useState(false);
+  const [sessionMode, setSessionMode] = useState<SessionMode>('record_existing');
+  const [sessionTitleDraft, setSessionTitleDraft] = useState('');
+  const [selectedSessionTag, setSelectedSessionTag] = useState('');
+  const [customSessionTag, setCustomSessionTag] = useState('');
+  const [availableNotionPages, setAvailableNotionPages] = useState<NotionDestination[]>([]);
+  const [selectedNotionPageId, setSelectedNotionPageId] = useState('');
+  const [selectedNotionPageTitle, setSelectedNotionPageTitle] = useState('');
+  const [autoSyncToNotion, setAutoSyncToNotion] = useState(true);
+  const [openReviewAfterFinish, setOpenReviewAfterFinish] = useState(true);
+  const [isPreparingSession, setIsPreparingSession] = useState(false);
+  const [isLoadingSessionOptions, setIsLoadingSessionOptions] = useState(false);
+  const [notionConnected, setNotionConnected] = useState(false);
+  const [googleConnected, setGoogleConnected] = useState(false);
   const accountProfile = toAccountProfile(authStatus);
 
   useEffect(() => {
@@ -136,6 +204,7 @@ function App() {
       setReviewMeetingId(null);
       setMeetingId(null);
       setMeetingTitle(null);
+      setActiveSessionMeta(null);
       setLiveParticipants([]);
       setIsRecording(false);
     });
@@ -307,30 +376,149 @@ function App() {
     }
   };
 
+  const findNotionPageTitle = (pageId: string) =>
+    availableNotionPages.find((page) => page.id === pageId)?.title ?? '';
+
+  const openSessionLauncher = async () => {
+    const defaultTitle = `Meeting - ${new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`;
+
+    setSessionTitleDraft(defaultTitle);
+    setSelectedSessionTag('');
+    setCustomSessionTag('');
+    setSessionMode('record_existing');
+    setAutoSyncToNotion(true);
+    setOpenReviewAfterFinish(true);
+    setSessionLauncherOpen(true);
+    setIsLoadingSessionOptions(true);
+
+    try {
+      const [statuses, destinations, notionConfig] = await Promise.all([
+        invoke<IntegrationStatus[]>('get_integration_status'),
+        invoke<NotionDestination[]>('list_notion_destinations').catch(() => []),
+        invoke<NotionConfig>('get_notion_config').catch(() => ({} as NotionConfig)),
+      ]);
+
+      const notionStatus = statuses.find((status) => status.provider === 'notion');
+      const googleStatus = statuses.find((status) => status.provider === 'google_calendar');
+      const notionPages = destinations.filter((destination) => destination.kind === 'page');
+      const configuredPageId = notionConfig.parentPageId?.trim() ?? '';
+      const resolvedPageId = notionPages.some((page) => page.id === configuredPageId)
+        ? configuredPageId
+        : notionPages.length === 1
+          ? notionPages[0].id
+          : '';
+
+      setNotionConnected(Boolean(notionStatus?.connected));
+      setGoogleConnected(Boolean(googleStatus?.connected));
+      setAvailableNotionPages(notionPages);
+      setSelectedNotionPageId(resolvedPageId);
+      setSelectedNotionPageTitle(
+        resolvedPageId
+          ? notionPages.find((page) => page.id === resolvedPageId)?.title ?? ''
+          : '',
+      );
+    } catch (error) {
+      setNotionConnected(false);
+      setGoogleConnected(false);
+      setAvailableNotionPages([]);
+      setSelectedNotionPageId('');
+      setSelectedNotionPageTitle('');
+      toast.error(`Failed to load session options: ${error}`);
+    } finally {
+      setIsLoadingSessionOptions(false);
+    }
+  };
+
   const startMeeting = async () => {
     if (!apiKeyReady) {
       toast.warning('Configure your Deepgram API key in Settings first.');
       return;
     }
 
+    const title = sessionTitleDraft.trim() || `Meeting - ${new Date().toLocaleTimeString()}`;
+    const tags = [selectedSessionTag.trim(), customSessionTag.trim()]
+      .filter((tag, index, items) => !!tag && items.indexOf(tag) === index);
+    let createdMeetingId: string | null = null;
+
+    if (sessionMode === 'instant_google_meet' && !googleConnected) {
+      toast.error('Connect Google Calendar before starting an instant Google Meet session.');
+      return;
+    }
+
     try {
+      setIsPreparingSession(true);
       const id = crypto.randomUUID();
-      const title = `Meeting - ${new Date().toLocaleTimeString()}`;
+      let meetLaunchUrl: string | null = null;
 
       await invoke('create_meeting', { id, title });
+      createdMeetingId = id;
+
+      if (tags.length > 0) {
+        await invoke('update_meeting_tags', { meetingId: id, tags });
+      }
+
+      if (sessionMode === 'instant_google_meet') {
+        const now = new Date();
+        const end = new Date(now.getTime() + 30 * 60 * 1000);
+        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const calendarId =
+          ((await invoke<string | null>('get_google_calendar_id').catch(() => null)) || 'primary').trim() ||
+          'primary';
+        const result = await invoke<GoogleMeetLaunchResult>('create_google_meet_event', {
+          calendarId,
+          title,
+          description: tags.length ? `Tags: ${tags.join(', ')}` : '',
+          startDatetime: now.toISOString(),
+          endDatetime: end.toISOString(),
+          timeZone,
+          attendees: null,
+        });
+
+        meetLaunchUrl = result.externalMeetUrl || result.externalEventUrl || null;
+        if (meetLaunchUrl) {
+          await invoke('open_external_url', { url: meetLaunchUrl });
+        }
+      }
+
       await invoke('start_audio_capture_to_disk', { meetingId: id });
 
       setMeetingId(id);
       setMeetingTitle(title);
       setLiveParticipants([]);
+      setActiveSessionMeta({
+        mode: sessionMode,
+        tags,
+        notionParentPageId: selectedNotionPageId || null,
+        notionParentPageTitle: selectedNotionPageTitle || null,
+        autoSyncToNotion: Boolean(
+          autoSyncToNotion && notionConnected && selectedNotionPageId && selectedNotionPageTitle,
+        ),
+        launchUrl: meetLaunchUrl,
+      });
       setIsRecording(true);
-      toast.success('Meeting session started');
+      setSessionLauncherOpen(false);
+      toast.success(
+        sessionMode === 'instant_google_meet'
+          ? 'Instant Google Meet launched and local recording started'
+          : 'Meeting session started',
+      );
     } catch (error) {
+      if (createdMeetingId) {
+        try {
+          await invoke('delete_meeting_permanently', { meetingId: createdMeetingId });
+        } catch (_) {}
+      }
       setMeetingId(null);
       setMeetingTitle(null);
       setLiveParticipants([]);
       setIsRecording(false);
+      setActiveSessionMeta(null);
       toast.error(`Error: ${error}`);
+    } finally {
+      setIsPreparingSession(false);
     }
   };
 
@@ -344,12 +532,36 @@ function App() {
           await invoke('end_meeting', { meetingId });
         } catch (_) {}
 
-        setReviewMeetingId(meetingId);
-        setCurrentView('review');
+        if (
+          activeSessionMeta?.autoSyncToNotion &&
+          activeSessionMeta.notionParentPageId &&
+          activeSessionMeta.notionParentPageTitle
+        ) {
+          try {
+            await invoke('export_to_notion', {
+              meetingId,
+              parentPageId: activeSessionMeta.notionParentPageId,
+              parentPageTitle: activeSessionMeta.notionParentPageTitle,
+              pageTitle: null,
+            });
+            toast.success('Meeting synced to Notion automatically');
+          } catch (error) {
+            toast.error(`Meeting ended, but Notion sync failed: ${error}`);
+          }
+        }
+
+        if (openReviewAfterFinish) {
+          setReviewMeetingId(meetingId);
+          setCurrentView('review');
+          toast.info('Meeting ended. Opening review...');
+        } else {
+          setCurrentView('meetings');
+          toast.info('Meeting ended and saved locally');
+        }
         setMeetingId(null);
         setMeetingTitle(null);
+        setActiveSessionMeta(null);
         setLiveParticipants([]);
-        toast.info('Meeting ended. Opening review...');
       }
     } catch (error) {
       toast.error(`Error: ${error}`);
@@ -372,7 +584,7 @@ function App() {
     }
   };
 
-  const openGoogleMeetFlow = () => {
+  const openGoogleWorkspace = () => {
     setCurrentView('google');
     toast.info('Use the Google workspace to create a Meet and schedule it in your calendar.');
   };
@@ -395,6 +607,7 @@ function App() {
   };
 
   const sessionLabel = meetingTitle || (meetingId ? 'Active Meeting' : 'No Active Meeting');
+  const currentSessionTags = activeSessionMeta?.tags ?? [];
 
   const renderContent = () => {
     if (currentView === 'review' && reviewMeetingId) {
@@ -653,21 +866,21 @@ function App() {
                 className="text-4xl font-bold tracking-tight text-white"
               />
               <p className="mt-1 max-w-2xl text-sm text-zinc-500">
-                Start the session here. Once it begins, all transcript, highlights, and insights
-                are saved into this local meeting record.
+                Start the session from a preflight launcher so title, team tag, Notion destination,
+                and meeting mode are set before recording begins.
               </p>
             </div>
 
             <div className="mb-6 flex flex-wrap items-center gap-3">
               {!isRecording ? (
                 <Button
-                  onClick={startMeeting}
+                  onClick={openSessionLauncher}
                   disabled={!apiKeyReady}
                   variant="outline"
                   className="h-9 cursor-pointer gap-2 rounded-lg border-white/10 text-sm text-white hover:bg-white/[0.06]"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  Start Meeting
+                  Start Session
                 </Button>
               ) : (
                 <Button
@@ -681,12 +894,12 @@ function App() {
               )}
 
               <Button
-                onClick={openGoogleMeetFlow}
+                onClick={openGoogleWorkspace}
                 variant="outline"
                 className="h-9 cursor-pointer gap-2 rounded-lg border-white/10 text-sm text-zinc-300 hover:bg-white/[0.06]"
               >
-                <Mic className="h-3.5 w-3.5" />
-                Start Google Meet
+                <Chrome className="h-3.5 w-3.5" />
+                Google Workspace
               </Button>
 
               <Button
@@ -862,6 +1075,239 @@ function App() {
           {renderContent()}
         </main>
       </div>
+
+      <Dialog open={sessionLauncherOpen} onOpenChange={setSessionLauncherOpen}>
+        <DialogContent className="max-w-[calc(100%-2rem)] border-white/10 bg-zinc-950 sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="text-white">Start Session</DialogTitle>
+            <DialogDescription className="text-zinc-400">
+              Set the title, team tag, meeting mode, and Notion destination before recording begins.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-6 py-2">
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-300">Session Type</Label>
+              <div className="grid gap-3 md:grid-cols-3">
+                {(Object.keys(SESSION_MODE_LABELS) as SessionMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={() => setSessionMode(mode)}
+                    className={`rounded-2xl border px-4 py-4 text-left transition-colors ${
+                      sessionMode === mode
+                        ? 'border-sky-500/30 bg-sky-500/10 text-white'
+                        : 'border-white/[0.06] bg-[#111111] text-zinc-400 hover:bg-white/[0.03]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold">{SESSION_MODE_LABELS[mode]}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                      {mode === 'instant_google_meet'
+                        ? 'Create a Google Meet, open it in the browser, and start local recording.'
+                        : mode === 'record_existing'
+                          ? 'Join any existing conversation and capture it locally.'
+                          : 'Start a quick local-only session for notes or voice capture.'}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-[1.2fr_0.8fr]">
+              <div className="space-y-2">
+                <Label className="text-sm font-medium text-zinc-300">Meeting Title</Label>
+                <Input
+                  value={sessionTitleDraft}
+                  onChange={(event) => setSessionTitleDraft(event.target.value)}
+                  placeholder="Product Discussion"
+                  className="h-11 border-white/[0.06] bg-[#090909] text-zinc-200"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-sm font-medium text-zinc-300">Custom Tag</Label>
+                <Input
+                  value={customSessionTag}
+                  onChange={(event) => setCustomSessionTag(event.target.value)}
+                  placeholder="Leadership"
+                  className="h-11 border-white/[0.06] bg-[#090909] text-zinc-200"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-300">Team Tag</Label>
+              <div className="flex flex-wrap gap-2">
+                {SESSION_TAG_OPTIONS.map((tag) => (
+                  <button
+                    key={tag}
+                    onClick={() => setSelectedSessionTag((current) => (current === tag ? '' : tag))}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] transition-colors ${
+                      selectedSessionTag === tag
+                        ? 'border-sky-500/30 bg-sky-500/10 text-sky-200'
+                        : 'border-white/[0.06] bg-[#111111] text-zinc-400 hover:bg-white/[0.03]'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-[1.15fr_0.85fr]">
+              <div className="space-y-2">
+                <Label className="text-sm font-medium text-zinc-300">Notion Destination</Label>
+                <Select
+                  value={selectedNotionPageId || NONE_VALUE}
+                  onValueChange={(value) => {
+                    const nextValue = !value || value === NONE_VALUE ? '' : value;
+                    setSelectedNotionPageId(nextValue);
+                    setSelectedNotionPageTitle(nextValue ? findNotionPageTitle(nextValue) : '');
+                  }}
+                  disabled={!notionConnected || isLoadingSessionOptions}
+                >
+                  <SelectTrigger className="h-11 border-white/[0.06] bg-[#090909] text-zinc-200">
+                    <SelectValue placeholder={notionConnected ? 'Select a Notion page' : 'Connect Notion first'}>
+                      {selectedNotionPageId ? findNotionPageTitle(selectedNotionPageId) : undefined}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE_VALUE}>No page selected</SelectItem>
+                    {availableNotionPages.map((page) => (
+                      <SelectItem key={page.id} value={page.id}>
+                        {page.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-zinc-600">
+                  {notionConnected
+                    ? 'If auto-sync is enabled, the finished meeting will export into this page.'
+                    : 'Connect Notion to enable page routing and auto-sync.'}
+                </p>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-white/[0.06] bg-[#111111] p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">Auto-sync to Notion</p>
+                    <p className="text-xs text-zinc-500">Push the meeting page when the session ends.</p>
+                  </div>
+                  <Switch
+                    checked={autoSyncToNotion}
+                    onCheckedChange={setAutoSyncToNotion}
+                    disabled={!notionConnected}
+                    className="cursor-pointer"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">Open Review After Finish</p>
+                    <p className="text-xs text-zinc-500">Jump straight into Meeting Review when you end.</p>
+                  </div>
+                  <Switch
+                    checked={openReviewAfterFinish}
+                    onCheckedChange={setOpenReviewAfterFinish}
+                    className="cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/[0.06] bg-[#111111] px-4 py-3 text-xs text-zinc-500">
+              {sessionMode === 'instant_google_meet'
+                ? googleConnected
+                  ? 'This will create a Google Meet that starts now, open it in the browser, and begin recording locally.'
+                  : 'Google Calendar must be connected before you can use Instant Google Meet.'
+                : 'This will create the local meeting record first, then begin recording and transcription.'}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => setSessionLauncherOpen(false)}
+              className="cursor-pointer text-zinc-500 hover:text-zinc-300"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void startMeeting()}
+              disabled={isPreparingSession || isLoadingSessionOptions}
+              className="cursor-pointer bg-white font-semibold text-black hover:bg-zinc-200 disabled:opacity-60"
+            >
+              {isPreparingSession ? 'Starting...' : 'Start Session'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {isRecording && meetingId && (
+        <div className="pointer-events-none fixed left-1/2 top-12 z-40 w-full max-w-[720px] -translate-x-1/2 px-4">
+          <div className="pointer-events-auto rounded-[24px] border border-white/[0.08] bg-black/85 px-5 py-4 shadow-[0_20px_80px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="gap-2 border-red-500/20 bg-red-500/15 text-red-300">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
+                      <span className="inline-flex h-2 w-2 rounded-full bg-red-500" />
+                    </span>
+                    Recording
+                  </Badge>
+                  <span className="font-mono text-sm text-white">{formatElapsed(elapsedTime)}</span>
+                  <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                    {SESSION_MODE_LABELS[activeSessionMeta?.mode ?? 'record_existing']}
+                  </Badge>
+                </div>
+                <p className="mt-2 truncate text-sm font-semibold text-white">{sessionLabel}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {currentSessionTags.map((tag) => (
+                    <Badge
+                      key={`active-session-tag-${tag}`}
+                      className="border-sky-500/20 bg-sky-500/10 text-sky-200"
+                    >
+                      {tag}
+                    </Badge>
+                  ))}
+                  {activeSessionMeta?.notionParentPageTitle && (
+                    <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
+                      Notion: {activeSessionMeta.notionParentPageTitle}
+                    </Badge>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {activeSessionMeta?.launchUrl && (
+                  <Button
+                    variant="outline"
+                    onClick={() => void invoke('open_external_url', { url: activeSessionMeta.launchUrl })}
+                    className="h-9 cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.06]"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    Open Meet
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={highlightLast30s}
+                  className="h-9 cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.06]"
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  Highlight
+                </Button>
+                <Button
+                  onClick={stopMeeting}
+                  className="h-9 cursor-pointer gap-2 bg-white font-semibold text-black hover:bg-zinc-200"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  End
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <Toaster position="bottom-right" theme="dark" richColors />
     </div>

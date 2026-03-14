@@ -2,9 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { motion } from 'framer-motion';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ChevronRight, FileText, LoaderCircle, Plus, Search } from 'lucide-react';
+import { ChevronRight, FileText, LoaderCircle, Plus, Search, Trash2 } from 'lucide-react';
 
 interface MeetingListItem {
   id: string;
@@ -101,6 +110,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
   const [meetings, setMeetings] = useState<MeetingListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null);
+  const [meetingPendingDelete, setMeetingPendingDelete] = useState<MeetingListItem | null>(null);
+  const [deletingMeetingId, setDeletingMeetingId] = useState<string | null>(null);
 
   const loadMeetings = async () => {
     try {
@@ -148,6 +159,24 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
   const totalDurationHours =
     meetings.reduce((total, meeting) => total + getMeetingDurationMs(meeting), 0) / 3600000;
 
+  const deleteMeeting = async () => {
+    if (!meetingPendingDelete) {
+      return;
+    }
+
+    try {
+      setDeletingMeetingId(meetingPendingDelete.id);
+      await invoke('delete_meeting_permanently', { meetingId: meetingPendingDelete.id });
+      toast.success('Meeting deleted permanently from this desktop app');
+      setMeetingPendingDelete(null);
+      await loadMeetings();
+    } catch (error) {
+      toast.error(`Failed to delete meeting: ${error}`);
+    } finally {
+      setDeletingMeetingId(null);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-black">
       <motion.header
@@ -189,56 +218,72 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
           <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
               {filteredMeetings.map((meeting) => (
-                <button
+                <div
                   key={meeting.id}
-                  onClick={() => onNavigateToReview(meeting.id)}
                   className="group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:border-white/[0.12] hover:bg-white/[0.02]"
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] bg-[#111521]">
-                        <FileText className="h-5 w-5 text-zinc-300" />
+                  <button
+                    onClick={() => onNavigateToReview(meeting.id)}
+                    className="flex flex-1 cursor-pointer flex-col justify-between text-left"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] bg-[#111521]">
+                          <FileText className="h-5 w-5 text-zinc-300" />
+                        </div>
+                        <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors group-hover:text-zinc-300" />
                       </div>
-                      <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors group-hover:text-zinc-300" />
+
+                      <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white">
+                        {meeting.title}
+                      </p>
+                      <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
+                        <span>{formatMeetingDate(meeting.startTime).replace('Recorded ', '')}</span>
+                        <span className="h-1 w-1 rounded-full bg-zinc-700" />
+                        <span>{formatDurationLabel(getMeetingDurationMs(meeting))}</span>
+                        <span className="h-1 w-1 rounded-full bg-zinc-700" />
+                        <span>{meeting.speakerCount} participant{meeting.speakerCount === 1 ? '' : 's'}</span>
+                      </p>
                     </div>
 
-                    <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white">
-                      {meeting.title}
-                    </p>
-                    <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
-                      <span>{formatMeetingDate(meeting.startTime).replace('Recorded ', '')}</span>
-                      <span className="h-1 w-1 rounded-full bg-zinc-700" />
-                      <span>{formatDurationLabel(getMeetingDurationMs(meeting))}</span>
-                      <span className="h-1 w-1 rounded-full bg-zinc-700" />
-                      <span>{meeting.speakerCount} participant{meeting.speakerCount === 1 ? '' : 's'}</span>
-                    </p>
-                  </div>
-
-                  <div className="mt-5">
-                    {!!meeting.tags?.length && (
-                      <div className="mb-3 flex flex-wrap gap-1.5">
-                        {meeting.tags.slice(0, 3).map((tag) => (
-                          <span
-                            key={`${meeting.id}-${tag}`}
-                            className="rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200"
-                          >
-                            {tag}
-                          </span>
-                        ))}
+                    <div className="mt-5">
+                      {!!meeting.tags?.length && (
+                        <div className="mb-3 flex flex-wrap gap-1.5">
+                          {meeting.tags.slice(0, 3).map((tag) => (
+                            <span
+                              key={`${meeting.id}-${tag}`}
+                              className="rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <p className="line-clamp-3 text-[13px] leading-[1.65] text-zinc-500">
+                        {meeting.summary?.trim()
+                          ? meeting.summary
+                          : 'No AI summary generated yet for this meeting.'}
+                      </p>
+                      <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        <span>{meeting.taskCount} tasks</span>
+                        <span>{meeting.chunkCount} segments</span>
+                        <span>{meeting.status}</span>
                       </div>
-                    )}
-                    <p className="line-clamp-3 text-[13px] leading-[1.65] text-zinc-500">
-                      {meeting.summary?.trim()
-                        ? meeting.summary
-                        : 'No AI summary generated yet for this meeting.'}
-                    </p>
-                    <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                      <span>{meeting.taskCount} tasks</span>
-                      <span>{meeting.chunkCount} segments</span>
-                      <span>{meeting.status}</span>
                     </div>
+                  </button>
+
+                  <div className="mt-4 flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setMeetingPendingDelete(meeting)}
+                      className="cursor-pointer gap-2 border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-red-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </Button>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
           </motion.section>
@@ -274,6 +319,44 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
           Last Sync: <span className="text-zinc-300">{formatLastUpdated(lastLoadedAt)}</span>
         </span>
       </motion.footer>
+
+      <Dialog open={!!meetingPendingDelete} onOpenChange={(open) => !open && setMeetingPendingDelete(null)}>
+        <DialogContent className="max-w-md border-white/10 bg-zinc-950">
+          <DialogHeader>
+            <DialogTitle className="text-white">Delete Meeting Permanently</DialogTitle>
+            <DialogDescription className="text-zinc-400">
+              This will permanently remove the meeting, transcript, highlights, summaries, action
+              items, local audio files, and local export artifacts from this desktop app.
+            </DialogDescription>
+          </DialogHeader>
+
+          {meetingPendingDelete && (
+            <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-100">
+              <p className="font-semibold">{meetingPendingDelete.title}</p>
+              <p className="mt-1 text-xs text-red-100/80">
+                This action cannot be undone.
+              </p>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => setMeetingPendingDelete(null)}
+              className="cursor-pointer text-zinc-500 hover:text-zinc-300"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void deleteMeeting()}
+              disabled={!meetingPendingDelete || deletingMeetingId === meetingPendingDelete?.id}
+              className="cursor-pointer bg-red-600 text-white hover:bg-red-500 disabled:opacity-60"
+            >
+              {deletingMeetingId === meetingPendingDelete?.id ? 'Deleting...' : 'Delete Permanently'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

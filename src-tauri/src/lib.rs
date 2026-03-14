@@ -99,6 +99,7 @@ pub fn run() {
             commands::get_meeting_detail,
             commands::update_meeting_summary_cmd,
             commands::update_meeting_tags,
+            commands::delete_meeting_permanently,
             commands::end_meeting,
             commands::get_meeting_audio_path,
             commands::export_meeting_markdown,

@@ -69,6 +69,8 @@ interface NotionViewProps {
 }
 
 const NONE_VALUE = '__none__';
+const REQUIRED_PARENT_PREFIX = 'NextStopAI';
+const AUTO_PAGE_TITLE_TEMPLATE = '{meeting_title} - {date}';
 
 const getHistoryBadgeClassName = (status: string) =>
   status === 'success'
@@ -92,7 +94,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
   const [destinations, setDestinations] = useState<NotionDestination[]>([]);
   const [syncHistory, setSyncHistory] = useState<NotionSyncHistoryItem[]>([]);
   const [parentPageId, setParentPageId] = useState('');
-  const [pageTitleTemplate, setPageTitleTemplate] = useState('{meeting_title} - {date}');
+  const [pageTitleTemplate] = useState(AUTO_PAGE_TITLE_TEMPLATE);
   const [preferences, setPreferences] = useState({
     includeTranscript: true,
     includeSummary: true,
@@ -110,17 +112,6 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
 
   const findDestinationTitle = (id: string) =>
     destinations.find((destination) => destination.id === id)?.title ?? '';
-
-  const preferredDestinations = destinations.filter((destination) =>
-    destination.title.toLowerCase().includes('nextstop.ai') ||
-    destination.title.toLowerCase().includes('nextstop ai'),
-  );
-  const orderedDestinations = [
-    ...preferredDestinations,
-    ...destinations.filter(
-      (destination) => !preferredDestinations.some((preferred) => preferred.id === destination.id),
-    ),
-  ];
 
   const loadNotionStatus = async () => {
     const statuses = await invoke<IntegrationStatus[]>('get_integration_status');
@@ -140,14 +131,17 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
         invoke<NotionSyncHistoryItem[]>('get_notion_sync_history'),
       ]);
 
-      setDestinations(nextDestinations.filter((destination) => destination.kind === 'page'));
+      const nextPages = nextDestinations.filter((destination) => destination.kind === 'page');
+      const configuredPageId = config.parentPageId?.trim() ?? '';
+      const resolvedParentPageId = nextPages.some((page) => page.id === configuredPageId)
+        ? configuredPageId
+        : nextPages.length === 1
+          ? nextPages[0].id
+          : '';
+
+      setDestinations(nextPages);
       setSyncHistory(history);
-      setParentPageId(config.parentPageId && config.parentPageId.trim() ? config.parentPageId : '');
-      setPageTitleTemplate(
-        config.pageTitleTemplate && config.pageTitleTemplate.trim()
-          ? config.pageTitleTemplate
-          : '{meeting_title} - {date}',
-      );
+      setParentPageId(resolvedParentPageId);
       setPreferences({
         includeTranscript: config.includeTranscript ?? true,
         includeSummary: config.includeSummary ?? true,
@@ -333,8 +327,9 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       Connected to {notionWorkspace || 'your Notion workspace'}
                     </div>
                     <p className="mt-1 text-xs text-emerald-100/75">
-                      Recommended setup: create a top-level page named `NextStop.ai`, then optionally
-                      add sub-pages like `Engineering`, `Product`, or `Leadership` and choose one below.
+                      Recommended setup: create top-level pages named like <span className="font-medium text-emerald-100">NextStopAI</span>,
+                      <span className="font-medium text-emerald-100"> NextStopAI_Engineering</span>, or
+                      <span className="font-medium text-emerald-100"> NextStopAI_Product</span>, then choose one below.
                     </p>
                   </div>
 
@@ -343,7 +338,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       Simple Setup
                     </p>
                     <p className="mt-2 text-sm text-zinc-300">
-                      1. Create a page in Notion like `NextStop.ai`
+                      1. Create a page in Notion whose title starts with <span className="font-medium text-white">{REQUIRED_PARENT_PREFIX}</span>
                     </p>
                     <p className="mt-1 text-sm text-zinc-300">
                       2. Share it with the NextStop AI integration
@@ -352,7 +347,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       3. Select that page here and save
                     </p>
                     <p className="mt-1 text-sm text-zinc-300">
-                      4. Export any meeting and it will appear as a child page
+                      4. Export any meeting and it will appear as a child page with the saved meeting title and date
                     </p>
                   </div>
 
@@ -365,11 +360,13 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       }
                     >
                       <SelectTrigger className="h-10 w-full border-white/[0.06] bg-[#090909] text-sm text-zinc-300">
-                        <SelectValue placeholder="Select a parent page" />
+                        <SelectValue placeholder={`Select a ${REQUIRED_PARENT_PREFIX} page`}>
+                          {parentPageId ? findDestinationTitle(parentPageId) : undefined}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value={NONE_VALUE}>No page selected yet</SelectItem>
-                        {orderedDestinations.map((page) => (
+                        {destinations.map((page) => (
                           <SelectItem key={page.id} value={page.id}>
                             {page.title}
                           </SelectItem>
@@ -377,20 +374,19 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                       </SelectContent>
                     </Select>
                     <p className="text-[11px] text-zinc-600">
-                      You can still override this page during export for a specific meeting.
+                      Only Notion pages whose title starts with `{REQUIRED_PARENT_PREFIX}` are shown here.
                     </p>
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-zinc-500">Page Title Format</Label>
+                    <Label className="text-xs text-zinc-500">Page Title Pattern</Label>
                     <Input
                       value={pageTitleTemplate}
-                      onChange={(event) => setPageTitleTemplate(event.target.value)}
-                      placeholder="{meeting_title} - {date}"
-                      className="h-10 border-white/[0.06] bg-[#090909] text-sm text-zinc-300"
+                      readOnly
+                      className="h-10 border-white/[0.06] bg-[#090909] text-sm text-zinc-300 opacity-80"
                     />
                     <p className="text-[11px] text-zinc-600">
-                      Available variables: {'{meeting_title}'}, {'{date}'}, {'{tags}'}
+                      The page title is auto-built from the saved meeting name in NextStop AI plus the meeting date.
                     </p>
                   </div>
 
@@ -497,7 +493,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
                         Available Pages
                       </p>
                       <p className="mt-2 text-sm font-medium text-white">
-                        {destinations.length} page{destinations.length === 1 ? '' : 's'} available to this integration
+                        {destinations.length} allowed {REQUIRED_PARENT_PREFIX} page{destinations.length === 1 ? '' : 's'} available to this integration
                       </p>
                     </div>
 

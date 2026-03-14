@@ -1055,6 +1055,48 @@ impl Database {
         Ok(None)
     }
 
+    pub fn delete_meeting_permanently(&self, meeting_id: String) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+
+        tx.execute(
+            "DELETE FROM transcript_fts WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM transcript_chunks WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM action_items WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM highlights WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_summaries WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_participants WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM integration_exports WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_embeddings WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute("DELETE FROM meetings WHERE id = ?1", params![meeting_id])?;
+
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Generate meeting markdown export
     pub fn export_meeting_markdown(&self, meeting_id: String) -> Result<String> {
         let detail = self.get_meeting_detail(meeting_id)?;
