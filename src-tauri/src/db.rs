@@ -1105,6 +1105,67 @@ impl Database {
 
     // ── Phase 8: Vector Memory Methods ──
 
+    pub fn save_integration_export(
+        &self,
+        id: String,
+        meeting_id: String,
+        provider: String,
+        external_id: Option<String>,
+        status: String,
+        payload: String,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO integration_exports (id, meeting_id, provider, external_id, status, payload, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, meeting_id, provider, external_id, status, payload, now],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn list_integration_exports(
+        &self,
+        provider: String,
+        limit: usize,
+    ) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, meeting_id, provider, external_id, status, payload, created_at
+             FROM integration_exports
+             WHERE provider = ?1
+             ORDER BY created_at DESC
+             LIMIT ?2",
+        )?;
+
+        let rows = stmt.query_map(params![provider, limit as i64], |row| {
+            let payload_raw: Option<String> = row.get(5)?;
+            let payload_json = payload_raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "meetingId": row.get::<_, String>(1)?,
+                "provider": row.get::<_, String>(2)?,
+                "externalId": row.get::<_, Option<String>>(3)?,
+                "status": row.get::<_, String>(4)?,
+                "payload": payload_json,
+                "createdAt": row.get::<_, String>(6)?,
+            }))
+        })?;
+
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+
+        Ok(items)
+    }
+
     pub fn save_meeting_embedding(
         &self,
         id: String,

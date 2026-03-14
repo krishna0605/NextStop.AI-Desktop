@@ -5,29 +5,62 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { BookOpen, Mail, Loader2, Copy } from 'lucide-react';
+import { BookOpen, Copy, ExternalLink, Loader2, Mail } from 'lucide-react';
 
 interface ExportBarProps {
   meetingId: string;
   hasNotion: boolean;
 }
 
+interface NotionPreview {
+  meetingTitle: string;
+  markdown: string;
+  markdownPath: string;
+  syncMode: string;
+  destinationSummary: string;
+  warnings: string[];
+  readyToSync: boolean;
+}
+
 export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) => {
   const [exporting, setExporting] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
+  const [notionPreviewOpen, setNotionPreviewOpen] = useState(false);
+  const [notionPreview, setNotionPreview] = useState<NotionPreview | null>(null);
   const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string; suggestedRecipients: string[] } | null>(null);
 
-  const runExport = async (target: string, fn: () => Promise<void>) => {
-    try { setExporting(target); await fn(); toast.success(`${target} export successful!`); }
-    catch (e) { toast.error(`${target} export failed: ${e}`); }
-    finally { setExporting(null); }
+  const loadNotionPreview = async () => {
+    try {
+      setExporting('Notion');
+      const preview = await invoke<NotionPreview>('preview_notion_export', { meetingId });
+      setNotionPreview(preview);
+      setNotionPreviewOpen(true);
+    } catch (error) {
+      toast.error(`Failed to prepare Notion preview: ${error}`);
+    } finally {
+      setExporting(null);
+    }
   };
 
-  const exportToNotion = () => runExport('Notion', async () => {
-    await invoke('export_to_notion', { meetingId });
-  });
+  const exportToNotion = async () => {
+    try {
+      setExporting('Notion');
+      const result = await invoke<{ externalUrl?: string | null; message: string }>('export_to_notion', {
+        meetingId,
+      });
+      toast.success(result.message || 'Notion export successful!');
+      if (result.externalUrl) {
+        await invoke('open_external_url', { url: result.externalUrl });
+      }
+      setNotionPreviewOpen(false);
+    } catch (error) {
+      toast.error(`Notion export failed: ${error}`);
+    } finally {
+      setExporting(null);
+    }
+  };
 
   const openEmailDraft = async () => {
     try {
@@ -35,15 +68,18 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
       const draft = await invoke<{ subject: string; body: string; suggestedRecipients: string[] }>('generate_email_draft', { meetingId });
       setEmailDraft(draft);
       setEmailOpen(true);
-    } catch (e) {
-      toast.error(`Failed to generate email draft: ${e}`);
+    } catch (error) {
+      toast.error(`Failed to generate email draft: ${error}`);
     } finally {
       setExporting(null);
     }
   };
 
   const sendEmail = async () => {
-    if (!emailDraft) return;
+    if (!emailDraft) {
+      return;
+    }
+
     try {
       setExporting('Email');
       await invoke('open_mailto', {
@@ -54,8 +90,8 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
       setEmailOpen(false);
       setEmailDraft(null);
       toast.success('Email client opened!');
-    } catch (e) {
-      toast.error(`Failed to open email client: ${e}`);
+    } catch (error) {
+      toast.error(`Failed to open email client: ${error}`);
     } finally {
       setExporting(null);
     }
@@ -67,8 +103,8 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
       const markdown = await invoke<string>('export_meeting_markdown', { meetingId });
       await navigator.clipboard.writeText(markdown);
       toast.success('Meeting notes copied to clipboard!');
-    } catch (e) {
-      toast.error(`Failed to copy: ${e}`);
+    } catch (error) {
+      toast.error(`Failed to copy: ${error}`);
     } finally {
       setExporting(null);
     }
@@ -80,32 +116,52 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
         <Card className="glass-card border-white/[0.06] bg-white/[0.03]">
           <div className="h-px bg-gradient-to-r from-transparent via-purple-500/30 to-transparent" />
 
-          <CardHeader className="py-3 px-5">
-            <CardTitle className="text-sm font-semibold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-400">
+          <CardHeader className="px-5 py-3">
+            <CardTitle className="bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-sm font-semibold text-transparent">
               Export & Share
             </CardTitle>
           </CardHeader>
 
           <CardContent className="px-5 pb-4">
-            <div className="flex gap-2 flex-wrap">
+            <div className="flex flex-wrap gap-2">
               <Tooltip>
                 <TooltipTrigger>
-                  <Button variant="outline" size="sm" onClick={exportToNotion}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={loadNotionPreview}
                     disabled={!hasNotion || exporting === 'Notion'}
-                    className="border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white cursor-pointer disabled:opacity-40 gap-2">
-                    {exporting === 'Notion' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}
+                    className="cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white disabled:opacity-40"
+                  >
+                    {exporting === 'Notion' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <BookOpen className="h-3.5 w-3.5" />
+                    )}
                     Notion
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>{!hasNotion ? 'Connect Notion in Integrations first' : 'Export meeting notes to Notion'}</TooltipContent>
+                <TooltipContent>
+                  {!hasNotion
+                    ? 'Connect Notion in Integrations first'
+                    : 'Preview the markdown export before syncing to Notion'}
+                </TooltipContent>
               </Tooltip>
 
               <Tooltip>
                 <TooltipTrigger>
-                  <Button variant="outline" size="sm" onClick={openEmailDraft}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={openEmailDraft}
                     disabled={exporting === 'Email'}
-                    className="border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white cursor-pointer disabled:opacity-40 gap-2">
-                    {exporting === 'Email' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
+                    className="cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white disabled:opacity-40"
+                  >
+                    {exporting === 'Email' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Mail className="h-3.5 w-3.5" />
+                    )}
                     Email
                   </Button>
                 </TooltipTrigger>
@@ -114,10 +170,18 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
 
               <Tooltip>
                 <TooltipTrigger>
-                  <Button variant="outline" size="sm" onClick={copyMarkdown}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={copyMarkdown}
                     disabled={exporting === 'Copy'}
-                    className="border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white cursor-pointer disabled:opacity-40 gap-2">
-                    {exporting === 'Copy' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
+                    className="cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white disabled:opacity-40"
+                  >
+                    {exporting === 'Copy' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
                     Copy
                   </Button>
                 </TooltipTrigger>
@@ -127,11 +191,93 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
           </CardContent>
         </Card>
 
-        <Dialog open={emailOpen} onOpenChange={setEmailOpen}>
-          <DialogContent className="bg-zinc-950 border-white/10 max-w-md">
-            <div className="h-px bg-gradient-to-r from-transparent via-purple-500/30 to-transparent -mt-6 mb-2" />
+        <Dialog open={notionPreviewOpen} onOpenChange={setNotionPreviewOpen}>
+          <DialogContent className="max-w-3xl border-white/10 bg-zinc-950">
+            <div className="mb-2 -mt-6 h-px bg-gradient-to-r from-transparent via-purple-500/30 to-transparent" />
             <DialogHeader>
-              <DialogTitle className="text-lg font-semibold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-400">
+              <DialogTitle className="bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-lg font-semibold text-transparent">
+                Preview Notion Export
+              </DialogTitle>
+            </DialogHeader>
+
+            {notionPreview && (
+              <div className="space-y-4 py-2">
+                <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+                  <p className="text-sm font-semibold text-white">{notionPreview.meetingTitle}</p>
+                  <p className="mt-1 text-xs text-zinc-500">{notionPreview.destinationSummary}</p>
+                  <p className="mt-1 text-[11px] text-zinc-600">
+                    Markdown artifact: {notionPreview.markdownPath}
+                  </p>
+                </div>
+
+                {notionPreview.warnings.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3">
+                    <p className="text-sm font-semibold text-amber-200">Before syncing</p>
+                    <div className="mt-2 space-y-1">
+                      {notionPreview.warnings.map((warning) => (
+                        <p key={warning} className="text-xs text-amber-100/80">
+                          {warning}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <Label className="text-sm font-medium text-zinc-300">Markdown Preview</Label>
+                  <div className="max-h-[360px] overflow-y-auto rounded-xl border border-white/10 bg-zinc-900 p-4">
+                    <pre className="whitespace-pre-wrap font-mono text-xs leading-6 text-zinc-300">
+                      {notionPreview.markdown}
+                    </pre>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button
+                variant="ghost"
+                onClick={() => setNotionPreviewOpen(false)}
+                className="cursor-pointer text-zinc-500 hover:text-zinc-300"
+              >
+                Close
+              </Button>
+              {notionPreview?.markdownPath && (
+                <Button
+                  variant="outline"
+                  onClick={() => void invoke('open_external_url', { url: notionPreview.markdownPath })}
+                  className="cursor-pointer gap-2 border-white/10 text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  Open Markdown
+                </Button>
+              )}
+              <Button
+                onClick={exportToNotion}
+                disabled={exporting === 'Notion' || !notionPreview?.readyToSync}
+                className="cursor-pointer gap-2 bg-purple-600 text-white hover:bg-purple-500 disabled:opacity-60"
+              >
+                {exporting === 'Notion' ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Syncing...
+                  </>
+                ) : (
+                  <>
+                    <BookOpen className="h-4 w-4" />
+                    Sync To Notion
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={emailOpen} onOpenChange={setEmailOpen}>
+          <DialogContent className="max-w-md border-white/10 bg-zinc-950">
+            <div className="mb-2 -mt-6 h-px bg-gradient-to-r from-transparent via-purple-500/30 to-transparent" />
+            <DialogHeader>
+              <DialogTitle className="bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-lg font-semibold text-transparent">
                 Send Follow-Up Email
               </DialogTitle>
             </DialogHeader>
@@ -141,8 +287,8 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                   <Label className="text-sm font-medium text-zinc-300">Subject</Label>
                   <Input
                     value={emailDraft.subject}
-                    onChange={(e) => setEmailDraft({ ...emailDraft, subject: e.target.value })}
-                    className="bg-zinc-900 border-white/10 text-sm text-zinc-300 h-10"
+                    onChange={(event) => setEmailDraft({ ...emailDraft, subject: event.target.value })}
+                    className="h-10 border-white/10 bg-zinc-900 text-sm text-zinc-300"
                   />
                 </div>
                 <div className="space-y-2">
@@ -150,24 +296,41 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                   <p className="text-xs text-zinc-500">
                     {emailDraft.suggestedRecipients.length > 0
                       ? emailDraft.suggestedRecipients.join(', ')
-                      : 'No recipients detected — they will be editable in your email client.'}
+                      : 'No recipients detected - they will be editable in your email client.'}
                   </p>
                 </div>
                 <div className="space-y-2">
                   <Label className="text-sm font-medium text-zinc-300">Preview</Label>
-                  <div className="bg-zinc-900 border border-white/10 rounded-lg p-3 max-h-48 overflow-y-auto">
-                    <p className="text-xs text-zinc-400 whitespace-pre-wrap">{emailDraft.body}</p>
+                  <div className="max-h-48 overflow-y-auto rounded-lg border border-white/10 bg-zinc-900 p-3">
+                    <p className="whitespace-pre-wrap text-xs text-zinc-400">{emailDraft.body}</p>
                   </div>
                 </div>
               </div>
             )}
             <DialogFooter>
-              <Button variant="ghost" onClick={() => setEmailOpen(false)} className="text-zinc-500 hover:text-zinc-300 cursor-pointer">
+              <Button
+                variant="ghost"
+                onClick={() => setEmailOpen(false)}
+                className="cursor-pointer text-zinc-500 hover:text-zinc-300"
+              >
                 Cancel
               </Button>
-              <Button onClick={sendEmail} disabled={exporting === 'Email'}
-                className="bg-purple-600 hover:bg-purple-500 text-white cursor-pointer gap-2">
-                {exporting === 'Email' ? <><Loader2 className="w-4 h-4 animate-spin" /> Opening...</> : <><Mail className="w-4 h-4" /> Open in Email Client</>}
+              <Button
+                onClick={sendEmail}
+                disabled={exporting === 'Email'}
+                className="cursor-pointer gap-2 bg-purple-600 text-white hover:bg-purple-500"
+              >
+                {exporting === 'Email' ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Opening...
+                  </>
+                ) : (
+                  <>
+                    <Mail className="h-4 w-4" />
+                    Open in Email Client
+                  </>
+                )}
               </Button>
             </DialogFooter>
           </DialogContent>

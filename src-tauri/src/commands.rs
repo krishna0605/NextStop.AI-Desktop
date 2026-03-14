@@ -74,6 +74,42 @@ fn has_valid_google_access_token(db: &Database) -> Result<bool, String> {
     Ok(parsed.with_timezone(&chrono::Utc) > needs_refresh_before)
 }
 
+fn get_notion_sync_config(
+    db: &Database,
+) -> Result<crate::integrations::notion::NotionSyncConfig, String> {
+    Ok(crate::integrations::notion::NotionSyncConfig {
+        sync_mode: as_non_empty(
+            db.get_setting("notion_sync_mode".to_string())
+                .map_err(|e| e.to_string())?,
+        )
+        .unwrap_or_else(|| "database_and_tasks".to_string()),
+        parent_page_id: as_non_empty(
+            db.get_setting("notion_parent_page".to_string())
+                .map_err(|e| e.to_string())?,
+        ),
+        parent_page_title: as_non_empty(
+            db.get_setting("notion_parent_page_title".to_string())
+                .map_err(|e| e.to_string())?,
+        ),
+        meeting_db_id: as_non_empty(
+            db.get_setting("notion_meeting_db".to_string())
+                .map_err(|e| e.to_string())?,
+        ),
+        meeting_db_title: as_non_empty(
+            db.get_setting("notion_meeting_db_title".to_string())
+                .map_err(|e| e.to_string())?,
+        ),
+        tasks_db_id: as_non_empty(
+            db.get_setting("notion_tasks_db".to_string())
+                .map_err(|e| e.to_string())?,
+        ),
+        tasks_db_title: as_non_empty(
+            db.get_setting("notion_tasks_db_title".to_string())
+                .map_err(|e| e.to_string())?,
+        ),
+    })
+}
+
 fn get_google_connection_state(
     db: &Database,
 ) -> Result<(bool, bool, Option<String>), String> {
@@ -695,6 +731,31 @@ pub async fn list_notion_databases(
 }
 
 #[tauri::command]
+pub async fn list_notion_destinations(
+    db: State<'_, Database>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let token = as_non_empty(
+        db.get_setting("notion_access_token".to_string())
+            .map_err(|e| e.to_string())?,
+    )
+    .ok_or("Notion not connected")?;
+
+    let destinations = crate::integrations::notion::list_notion_destinations(&token).await?;
+
+    Ok(destinations
+        .into_iter()
+        .map(|destination| {
+            serde_json::json!({
+                "id": destination.id,
+                "title": destination.title,
+                "kind": destination.kind,
+                "url": destination.url,
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
 pub async fn get_notion_oauth_url(app: AppHandle) -> Result<String, String> {
     crate::engine::oauth::ensure_server_running(app.clone()).await;
     let state = app
@@ -732,63 +793,159 @@ pub async fn get_notion_databases(
 #[tauri::command]
 pub fn set_notion_config(
     db: State<'_, Database>,
+    sync_mode: String,
+    parent_page_id: Option<String>,
+    parent_page_title: Option<String>,
     meeting_db_id: String,
+    meeting_db_title: Option<String>,
     tasks_db_id: String,
+    tasks_db_title: Option<String>,
 ) -> Result<(), String> {
+    db.set_setting("notion_sync_mode".to_string(), sync_mode)
+        .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_parent_page".to_string(),
+        parent_page_id.unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_parent_page_title".to_string(),
+        parent_page_title.unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
     db.set_setting("notion_meeting_db".to_string(), meeting_db_id)
         .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_meeting_db_title".to_string(),
+        meeting_db_title.unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
     db.set_setting("notion_tasks_db".to_string(), tasks_db_id)
         .map_err(|e| e.to_string())?;
+    db.set_setting(
+        "notion_tasks_db_title".to_string(),
+        tasks_db_title.unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn get_notion_config(db: State<'_, Database>) -> Result<serde_json::Value, String> {
-    let meeting_db_id = db
-        .get_setting("notion_meeting_db".to_string())
-        .map_err(|e| e.to_string())?;
-    let tasks_db_id = db
-        .get_setting("notion_tasks_db".to_string())
-        .map_err(|e| e.to_string())?;
+    let config = get_notion_sync_config(&db)?;
 
     Ok(serde_json::json!({
-        "meetingDbId": meeting_db_id,
-        "tasksDbId": tasks_db_id,
+        "syncMode": config.sync_mode,
+        "parentPageId": config.parent_page_id,
+        "parentPageTitle": config.parent_page_title,
+        "meetingDbId": config.meeting_db_id,
+        "meetingDbTitle": config.meeting_db_title,
+        "tasksDbId": config.tasks_db_id,
+        "tasksDbTitle": config.tasks_db_title,
     }))
 }
 
 #[tauri::command]
-pub async fn export_to_notion(
+pub fn preview_notion_export(
+    app: AppHandle,
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<serde_json::Value, String> {
-    let token = db
-        .get_setting("notion_access_token".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Notion not connected")?;
-    let meeting_db = db
-        .get_setting("notion_meeting_db".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Notion meeting database not configured")?;
-    let tasks_db = db
-        .get_setting("notion_tasks_db".to_string())
-        .map_err(|e| e.to_string())?
-        .ok_or("Notion tasks database not configured")?;
+    let config = get_notion_sync_config(&db)?;
+    crate::integrations::notion::build_export_preview(&app, &db, &meeting_id, &config)
+}
 
-    let result = crate::integrations::notion::export_to_notion(
-        &token,
-        &meeting_db,
-        &tasks_db,
-        &db,
-        meeting_id,
+#[tauri::command]
+pub fn get_notion_sync_history(db: State<'_, Database>) -> Result<Vec<serde_json::Value>, String> {
+    db.list_integration_exports("notion".to_string(), 12)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn export_to_notion(
+    app: AppHandle,
+    db: State<'_, Database>,
+    meeting_id: String,
+) -> Result<serde_json::Value, String> {
+    let token = as_non_empty(
+        db.get_setting("notion_access_token".to_string())
+            .map_err(|e| e.to_string())?,
     )
-    .await?;
+    .ok_or("Notion not connected")?;
+    let config = get_notion_sync_config(&db)?;
+    let preview = crate::integrations::notion::build_export_preview(&app, &db, &meeting_id, &config)?;
+    let meeting_title = preview["meetingTitle"]
+        .as_str()
+        .unwrap_or("Meeting")
+        .to_string();
+    let markdown_path = preview["markdownPath"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let export_id = uuid::Uuid::new_v4().to_string();
+    match crate::integrations::notion::export_to_notion(&token, &config, &db, meeting_id.clone()).await {
+        Ok(result) => {
+            let payload = serde_json::json!({
+                "meetingId": meeting_id,
+                "meetingTitle": meeting_title,
+                "markdownPath": markdown_path,
+                "syncMode": config.sync_mode,
+                "destinationSummary": preview["destinationSummary"],
+                "externalUrl": result.external_url,
+            });
 
-    Ok(serde_json::json!({
-        "success": result.success,
-        "externalId": result.external_id,
-        "message": result.message,
-    }))
+            db.save_integration_export(
+                export_id,
+                meeting_id,
+                "notion".to_string(),
+                result.external_id.clone(),
+                "success".to_string(),
+                payload.to_string(),
+            )
+            .map_err(|e| e.to_string())?;
+
+            let _ = app.emit("notion_sync_history_changed", ());
+
+            Ok(serde_json::json!({
+                "success": result.success,
+                "externalId": result.external_id,
+                "externalUrl": result.external_url,
+                "message": result.message,
+            }))
+        }
+        Err(error) => {
+            let payload = serde_json::json!({
+                "meetingId": meeting_id,
+                "meetingTitle": meeting_title,
+                "markdownPath": markdown_path,
+                "syncMode": config.sync_mode,
+                "destinationSummary": preview["destinationSummary"],
+                "error": error,
+            });
+
+            db.save_integration_export(
+                export_id,
+                meeting_id,
+                "notion".to_string(),
+                None,
+                "failed".to_string(),
+                payload.to_string(),
+            )
+            .map_err(|e| e.to_string())?;
+
+            let _ = app.emit("notion_sync_history_changed", ());
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn retry_notion_export(
+    app: AppHandle,
+    db: State<'_, Database>,
+    meeting_id: String,
+) -> Result<serde_json::Value, String> {
+    export_to_notion(app, db, meeting_id).await
 }
 
 #[tauri::command]

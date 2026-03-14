@@ -45,5 +45,6 @@ pub struct IntegrationStatus {
 pub struct ExportResult {
     pub success: bool,
     pub external_id: Option<String>,
+    pub external_url: Option<String>,
     pub message: String,
 }
