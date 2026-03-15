@@ -35,6 +35,14 @@ pub struct GatewayPolicy {
     pub regenerate_enabled: bool,
     #[serde(default)]
     pub gateway_status: Option<String>,
+    #[serde(default)]
+    pub memory_enabled: bool,
+    #[serde(default)]
+    pub embedding_model: Option<String>,
+    #[serde(default)]
+    pub memory_ui_surface: Option<String>,
+    #[serde(default)]
+    pub backfill_mode: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +71,123 @@ pub struct GatewayJobStatusResponse {
     pub accepted_at: String,
     pub cache_hit: bool,
     pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub extraction_model: Option<String>,
+    pub synthesis_model: Option<String>,
+    pub token_estimate: Option<u32>,
+    pub extraction_token_estimate: Option<u32>,
+    pub synthesis_token_estimate: Option<u32>,
+    pub cost_estimate: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiSectionSummary {
+    pub index: i32,
+    pub heading: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiHighlight {
+    pub text: String,
+    pub label: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiDecision {
+    pub text: String,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiActionItem {
+    pub description: String,
+    pub assignee: Option<String>,
+    #[serde(rename = "due_date")]
+    pub due_date: Option<String>,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiRisk {
+    pub text: String,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiFollowUp {
+    pub text: String,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiArtifactMeta {
+    pub extraction_model: String,
+    pub synthesis_model: String,
+    pub prompt_version: String,
+    pub cache_hit: bool,
+    pub created_at: String,
+    pub token_estimate: Option<u32>,
+    pub extraction_token_estimate: Option<u32>,
+    pub synthesis_token_estimate: Option<u32>,
+    pub cost_estimate: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiRelatedMeeting {
+    pub meeting_id: String,
+    pub title: String,
+    pub start_time: Option<String>,
+    pub similarity_score: f64,
+    pub match_reason: String,
+    pub snippet_summary: String,
+    #[serde(default)]
+    pub snippet_decisions: Vec<String>,
+    #[serde(default)]
+    pub snippet_risks: Vec<String>,
+    #[serde(default)]
+    pub snippet_follow_ups: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiArtifactBundle {
+    pub meeting_id: String,
+    pub summary_short: String,
+    pub summary_full: String,
+    pub executive_bullets: Vec<String>,
+    pub section_summaries: Vec<AiSectionSummary>,
+    pub highlights: Vec<AiHighlight>,
+    pub decisions: Vec<AiDecision>,
+    pub action_items: Vec<AiActionItem>,
+    pub risks: Vec<AiRisk>,
+    pub follow_ups: Vec<AiFollowUp>,
+    pub email_draft: Option<AiEmailDraft>,
+    pub memory_status: Option<String>,
+    pub embedding_model: Option<String>,
+    pub embedding_version: Option<String>,
+    pub memory_last_updated_at: Option<String>,
+    #[serde(default)]
+    pub related_meetings: Vec<AiRelatedMeeting>,
+    pub memory_context_used_count: Option<u32>,
+    pub meta: AiArtifactMeta,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiEmailDraft {
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiRelatedMeetingsResponse {
+    pub meeting_id: String,
+    pub memory_status: Option<String>,
+    pub embedding_model: Option<String>,
+    pub embedding_version: Option<String>,
+    pub memory_last_updated_at: Option<String>,
+    #[serde(default)]
+    pub related_meetings: Vec<AiRelatedMeeting>,
+    pub memory_context_used_count: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -405,4 +530,136 @@ pub async fn fetch_job_status(
         .json::<GatewayJobStatusResponse>()
         .await
         .map_err(|e| format!("Failed to parse AI job status: {e}"))
+}
+
+pub async fn fetch_ai_artifacts(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+    meeting_id: &str,
+) -> Result<AiArtifactBundle, String> {
+    let token = ensure_access_token(db, session_state).await?;
+    let gateway = gateway_url(db);
+    let response = client()
+        .get(format!("{gateway}/v1/meetings/{meeting_id}/artifacts"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch AI artifacts: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to fetch AI artifacts: {}", body));
+    }
+
+    response
+        .json::<AiArtifactBundle>()
+        .await
+        .map_err(|e| format!("Failed to parse AI artifacts: {e}"))
+}
+
+pub async fn regenerate_ai_artifacts(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+    meeting_id: &str,
+    target: &str,
+) -> Result<GatewayAnalyzeResponse, String> {
+    let token = ensure_access_token(db, session_state).await?;
+    let gateway = gateway_url(db);
+    let response = client()
+        .post(format!("{gateway}/v1/meetings/{meeting_id}/regenerate"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .header(CONTENT_TYPE, "application/json")
+        .json(&serde_json::json!({ "target": target }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to regenerate AI artifacts: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to regenerate AI artifacts: {}", body));
+    }
+
+    response
+        .json::<GatewayAnalyzeResponse>()
+        .await
+        .map_err(|e| format!("Failed to parse regenerate response: {e}"))
+}
+
+pub async fn fetch_ai_email_draft(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+    meeting_id: &str,
+) -> Result<serde_json::Value, String> {
+    let token = ensure_access_token(db, session_state).await?;
+    let gateway = gateway_url(db);
+    let response = client()
+        .post(format!("{gateway}/v1/meetings/{meeting_id}/email-draft"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .header(CONTENT_TYPE, "application/json")
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch AI email draft: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to fetch AI email draft: {}", body));
+    }
+
+    response
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Failed to parse AI email draft: {e}"))
+}
+
+pub async fn rebuild_meeting_memory(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+    meeting_id: &str,
+) -> Result<AiRelatedMeetingsResponse, String> {
+    let token = ensure_access_token(db, session_state).await?;
+    let gateway = gateway_url(db);
+    let response = client()
+        .post(format!("{gateway}/v1/meetings/{meeting_id}/embed"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .header(CONTENT_TYPE, "application/json")
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to rebuild meeting memory: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to rebuild meeting memory: {}", body));
+    }
+
+    response
+        .json::<AiRelatedMeetingsResponse>()
+        .await
+        .map_err(|e| format!("Failed to parse rebuild memory response: {e}"))
+}
+
+pub async fn fetch_related_meetings(
+    db: &Database,
+    session_state: &std::sync::Mutex<GatewaySessionState>,
+    meeting_id: &str,
+) -> Result<AiRelatedMeetingsResponse, String> {
+    let token = ensure_access_token(db, session_state).await?;
+    let gateway = gateway_url(db);
+    let response = client()
+        .get(format!("{gateway}/v1/meetings/{meeting_id}/related"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch related meetings: {e}"))?;
+
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Failed to fetch related meetings: {}", body));
+    }
+
+    response
+        .json::<AiRelatedMeetingsResponse>()
+        .await
+        .map_err(|e| format!("Failed to parse related meetings response: {e}"))
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -50,7 +50,66 @@ interface MeetingDetail {
     content: string;
   }>;
   actionItems: any[];
+  highlights: Array<{
+    id: string;
+    content: string;
+    label?: string;
+    createdAt?: string;
+  }>;
   summaries: any[];
+  synthesis?: {
+    summaryShort: string;
+    summaryFull: string;
+    executiveBullets: string[];
+    emailSubject?: string | null;
+    emailBody?: string | null;
+    extractionModel?: string | null;
+    synthesisModel?: string | null;
+    tokenEstimate?: number | null;
+    extractionTokenEstimate?: number | null;
+    synthesisTokenEstimate?: number | null;
+    costEstimate?: number | null;
+    createdAt?: string;
+  } | null;
+  decisions: Array<{
+    id: string;
+    content: string;
+    confidence: number;
+    createdAt?: string;
+  }>;
+  risks: Array<{
+    id: string;
+    content: string;
+    confidence: number;
+    createdAt?: string;
+  }>;
+  followUps: Array<{
+    id: string;
+    content: string;
+    confidence: number;
+    createdAt?: string;
+  }>;
+  memory?: {
+    status: string;
+    embeddingModel?: string | null;
+    embeddingVersion?: string | null;
+    artifactHash?: string | null;
+    lastEmbeddedAt?: string | null;
+    memoryContextUsedCount: number;
+  } | null;
+  relatedMeetings: Array<{
+    id: string;
+    meetingId: string;
+    title: string;
+    startTime?: string | null;
+    similarityScore: number;
+    matchReason: string;
+    snippetSummary: string;
+    snippetDecisions: string[];
+    snippetRisks: string[];
+    snippetFollowUps: string[];
+    createdAt?: string;
+  }>;
 }
 
 interface AiJobStatus {
@@ -67,9 +126,17 @@ interface AiJobStatus {
   cacheHit: boolean;
   provider: string;
   mode: string;
+  extractionModel?: string | null;
+  synthesisModel?: string | null;
+  tokenEstimate?: number | null;
+  extractionTokenEstimate?: number | null;
+  synthesisTokenEstimate?: number | null;
+  costEstimate?: number | null;
 }
 
 export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => {
+  const pageScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastAutoMemoryMeetingRef = useRef<string | null>(null);
   const [meetingData, setMeetingData] = useState<MeetingDetail | null>(null);
   const [audioPath, setAudioPath] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -82,6 +149,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const [tagDraft, setTagDraft] = useState('');
   const [aiJob, setAiJob] = useState<AiJobStatus | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
+  const [isMemoryLoading, setIsMemoryLoading] = useState(false);
 
   const suggestedTags = ['Engineering', 'Product', 'Sales', 'Leadership', 'Follow-up', 'Release'];
 
@@ -106,7 +174,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   useEffect(() => {
     let isActive = true;
 
-    const unlistenPromise = listen<{ meetingId?: string }>('participants_changed', (event) => {
+    const participantListener = listen<{ meetingId?: string }>('participants_changed', (event) => {
       if (!isActive || event.payload?.meetingId !== meetingId) {
         return;
       }
@@ -114,11 +182,60 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
       void loadData();
     });
 
+    const meetingListener = listen<{ meetingId?: string }>('meetings_changed', (event) => {
+      if (!isActive || event.payload?.meetingId !== meetingId) {
+        return;
+      }
+
+      void loadData();
+      void loadAiJobStatus();
+    });
+
     return () => {
       isActive = false;
-      void unlistenPromise.then((unlisten) => unlisten());
+      void participantListener.then((unlisten) => unlisten());
+      void meetingListener.then((unlisten) => unlisten());
     };
   }, [meetingId]);
+
+  useEffect(() => {
+    const scrollContainer = pageScrollRef.current;
+    if (!scrollContainer) {
+      return;
+    }
+
+    const frameId = window.requestAnimationFrame(() => {
+      scrollContainer.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [meetingId, isLoading]);
+
+  useEffect(() => {
+    const hasSynthesis = Boolean(meetingData?.synthesis);
+    const memoryStatus = meetingData?.memory?.status ?? 'missing';
+
+    if (!meetingData || isLoading || !hasSynthesis || isMemoryLoading || memoryStatus !== 'missing') {
+      return;
+    }
+
+    if (lastAutoMemoryMeetingRef.current === meetingId) {
+      return;
+    }
+
+    lastAutoMemoryMeetingRef.current = meetingId;
+    setIsMemoryLoading(true);
+    void invoke<MeetingDetail>('rebuild_meeting_memory', { meetingId })
+      .then((detail) => {
+        setMeetingData(detail);
+      })
+      .catch((error) => {
+        console.error('[ReviewView] Failed to auto-build meeting memory:', error);
+      })
+      .finally(() => {
+        setIsMemoryLoading(false);
+      });
+  }, [meetingId, meetingData, isLoading, isMemoryLoading]);
 
   const loadIntegrationStatus = async () => {
     try {
@@ -264,6 +381,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
 
   const isActive = meetingData.meeting.status === 'active';
   const participants = meetingData.participants || [];
+  const synthesis = meetingData.synthesis;
   const participantVisualMap = buildParticipantVisualMap(
     participants.map((participant) => participant.id),
   );
@@ -274,8 +392,90 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
         ? 'border-red-500/20 bg-red-500/10 text-red-300'
         : 'border-sky-500/20 bg-sky-500/10 text-sky-200';
 
+  const retryAiAnalysis = async () => {
+    try {
+      setIsAiLoading(true);
+      await invoke('regenerate_ai_artifacts', { meetingId, target: 'all' });
+      toast.success('Post-meeting AI analysis requeued');
+      await loadAiJobStatus();
+    } catch (error) {
+      toast.error(`Failed to regenerate AI analysis: ${error}`);
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const queueAiAnalysis = async () => {
+    try {
+      setIsAiLoading(true);
+      await invoke('queue_post_meeting_analysis', { meetingId });
+      toast.success('Post-meeting AI analysis queued');
+      await loadAiJobStatus();
+    } catch (error) {
+      toast.error(`Failed to queue AI analysis: ${error}`);
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const regenerateSummary = async () => {
+    try {
+      setIsAiLoading(true);
+      await invoke('regenerate_ai_artifacts', { meetingId, target: 'summary' });
+      toast.success('Summary regeneration queued');
+      await loadAiJobStatus();
+    } catch (error) {
+      toast.error(`Failed to regenerate summary: ${error}`);
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const generateDraft = async () => {
+    try {
+      setIsAiLoading(true);
+      await invoke('generate_email_draft', { meetingId });
+      toast.success('Email draft prepared for export');
+      await loadData();
+      await loadAiJobStatus();
+    } catch (error) {
+      toast.error(`Failed to generate email draft: ${error}`);
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const refreshMemory = async () => {
+    try {
+      setIsMemoryLoading(true);
+      const detail = await invoke<MeetingDetail>('get_related_meetings', { meetingId });
+      setMeetingData(detail);
+      toast.success('Related meeting memory refreshed');
+    } catch (error) {
+      toast.error(`Failed to refresh meeting memory: ${error}`);
+    } finally {
+      setIsMemoryLoading(false);
+    }
+  };
+
+  const rebuildMemory = async () => {
+    try {
+      setIsMemoryLoading(true);
+      const detail = await invoke<MeetingDetail>('rebuild_meeting_memory', { meetingId });
+      setMeetingData(detail);
+      toast.success('Meeting memory rebuilt');
+    } catch (error) {
+      toast.error(`Failed to rebuild meeting memory: ${error}`);
+    } finally {
+      setIsMemoryLoading(false);
+    }
+  };
+
   return (
-    <div className="flex h-full flex-col gap-4 overflow-hidden p-5 pb-24 sm:p-7 sm:pb-28">
+    <div
+      ref={pageScrollRef}
+      className="flex h-full min-h-0 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-none p-5 pb-24 sm:p-7 sm:pb-28"
+    >
       {/* Top bar */}
       <div className="flex flex-wrap items-center gap-3 shrink-0">
         <Button variant="ghost" size="sm" onClick={onBack} className="text-zinc-400 hover:text-white gap-1.5 cursor-pointer">
@@ -465,6 +665,11 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
               {aiJob?.cacheHit && (
                 <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">Cache hit</Badge>
               )}
+              {meetingData.memory && meetingData.memory.memoryContextUsedCount > 0 && (
+                <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
+                  Context reused from {meetingData.memory.memoryContextUsedCount} meeting{meetingData.memory.memoryContextUsedCount === 1 ? '' : 's'}
+                </Badge>
+              )}
             </div>
             <p className="mt-3 text-sm text-zinc-300">
               {aiJob
@@ -476,9 +681,33 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
                 Last updated {new Date(aiJob.updatedAt).toLocaleString()}
               </p>
             )}
+            {(aiJob?.extractionModel || aiJob?.synthesisModel || aiJob?.tokenEstimate || aiJob?.costEstimate) && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {aiJob?.extractionModel && (
+                  <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                    Extract {aiJob.extractionModel}
+                  </Badge>
+                )}
+                {aiJob?.synthesisModel && (
+                  <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                    Synthesize {aiJob.synthesisModel}
+                  </Badge>
+                )}
+                {aiJob?.tokenEstimate ? (
+                  <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                    Tokens ~{aiJob.tokenEstimate}
+                  </Badge>
+                ) : null}
+                {typeof aiJob?.costEstimate === 'number' ? (
+                  <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                    Cost ~${aiJob.costEstimate.toFixed(4)}
+                  </Badge>
+                ) : null}
+              </div>
+            )}
             {aiJob?.errorCode && (
               <p className="mt-2 text-xs text-red-300">
-                Error: {aiJob.errorCode}
+                Error: {aiJob.errorMessage || aiJob.errorCode}
               </p>
             )}
           </div>
@@ -493,58 +722,290 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
               {isAiLoading ? 'Refreshing...' : 'Refresh Status'}
             </Button>
             <Button
-              onClick={async () => {
-                try {
-                  setIsAiLoading(true);
-                  await invoke('queue_post_meeting_analysis', { meetingId });
-                  toast.success('Post-meeting AI analysis queued');
-                  await loadAiJobStatus();
-                } catch (error) {
-                  toast.error(`Failed to queue AI analysis: ${error}`);
-                } finally {
-                  setIsAiLoading(false);
-                }
-              }}
+              variant="outline"
+              onClick={() => void regenerateSummary()}
+              disabled={isAiLoading || !aiJob}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              Regenerate Summary
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void generateDraft()}
+              disabled={isAiLoading || !aiJob}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              Generate Draft
+            </Button>
+            <Button
+              onClick={() => void (aiJob ? retryAiAnalysis() : queueAiAnalysis())}
               className="h-11 cursor-pointer rounded-xl bg-white text-black hover:bg-zinc-200"
             >
-              Queue Analysis
+              {aiJob ? 'Retry Analysis' : 'Queue Analysis'}
             </Button>
           </div>
         </div>
       </div>
 
-      {/* 4-quadrant grid */}
-      <div className="grid grid-cols-1 gap-3 flex-1 min-h-0 overflow-y-auto xl:grid-cols-2 xl:overflow-hidden">
-        {/* Top Left: Audio Player */}
-        <AudioScrubber
-          audioPath={audioPath}
-          currentTime={currentTime}
-          onTimeUpdate={setCurrentTime}
-        />
+      <div className="brand-card-mixed shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-base font-semibold text-zinc-100">Final Summary</p>
+            <p className="mt-1 text-sm text-zinc-500">
+              Polished synthesis built on top of the extracted structure.
+            </p>
+          </div>
+          <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+            {synthesis ? 'Synthesized' : 'Awaiting synthesis'}
+          </Badge>
+        </div>
 
-        {/* Top Right: Summary */}
-        <SummaryEditor
-          meetingTitle={meetingData.meeting.title}
-          meetingDate={meetingData.meeting.startTime}
-          summaries={meetingData.summaries || []}
-          editableSummary={meetingData.meeting.summary || ''}
-          onSummaryChange={handleSummaryChange}
-        />
+        {synthesis ? (
+          <div className="mt-4 grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
+            <div className="brand-subcard rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-4">
+              <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Short Summary</p>
+              <p className="mt-3 text-sm leading-6 text-zinc-200">{synthesis.summaryShort}</p>
+              <p className="mt-5 text-xs uppercase tracking-[0.16em] text-zinc-500">Full Summary</p>
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{synthesis.summaryFull}</p>
+            </div>
+            <div className="brand-subcard rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-4">
+              <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Executive Bullets</p>
+              <div className="mt-3 space-y-3">
+                {synthesis.executiveBullets.length > 0 ? (
+                  synthesis.executiveBullets.map((bullet) => (
+                    <div key={bullet} className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-3 text-sm text-zinc-200">
+                      {bullet}
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-sm text-zinc-500">No executive bullets generated yet.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-4 text-sm text-zinc-500">
+            Queue or regenerate AI analysis to populate the synthesized summary layer.
+          </p>
+        )}
+      </div>
 
-        {/* Bottom Left: Transcript */}
-        <SyncTranscript
-          chunks={meetingData.transcriptChunks || []}
-          currentTimeMs={currentTime * 1000}
-          onSeek={handleSeek}
-          highlightedChunkId={highlightedChunkId}
-        />
+      <div className="brand-card-blue shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-base font-semibold text-zinc-100">Related Meeting Memory</p>
+            <p className="mt-1 text-sm text-zinc-500">
+              Semantic memory surfaces similar prior meetings so regenerated summaries can reuse context safely.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+              {meetingData.memory?.status ?? 'missing'}
+            </Badge>
+            {meetingData.memory?.embeddingModel && (
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.memory.embeddingModel}
+              </Badge>
+            )}
+          </div>
+        </div>
 
-        {/* Bottom Right: Tasks */}
-        <TaskGrid
-          actionItems={meetingData.actionItems || []}
-          onItemHover={setHighlightedChunkId}
-          onItemsChange={loadData}
-        />
+        <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto]">
+          <div className="brand-subcard rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-4">
+            {meetingData.relatedMeetings.length > 0 ? (
+              <div className="space-y-3">
+                {meetingData.relatedMeetings.map((related) => (
+                  <div key={related.id} className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-zinc-100">{related.title}</p>
+                      <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                        Similarity {related.similarityScore.toFixed(2)}
+                      </Badge>
+                    </div>
+                    <p className="mt-2 text-xs text-zinc-500">
+                      {related.startTime ? new Date(related.startTime).toLocaleString() : 'Unknown date'} • {related.matchReason}
+                    </p>
+                    <p className="mt-3 text-sm leading-6 text-zinc-300">{related.snippetSummary || 'No summary snippet available.'}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {related.snippetDecisions.slice(0, 2).map((decision) => (
+                        <Badge key={`${related.id}-decision-${decision}`} className="border-indigo-500/20 bg-indigo-500/10 text-indigo-200">
+                          Decision: {decision}
+                        </Badge>
+                      ))}
+                      {related.snippetRisks.slice(0, 2).map((risk) => (
+                        <Badge key={`${related.id}-risk-${risk}`} className="border-amber-500/20 bg-amber-500/10 text-amber-200">
+                          Risk: {risk}
+                        </Badge>
+                      ))}
+                      {related.snippetFollowUps.slice(0, 2).map((item) => (
+                        <Badge key={`${related.id}-follow-up-${item}`} className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
+                          Follow-up: {item}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : meetingData.memory?.status === 'ready' ? (
+              <p className="text-sm text-zinc-500">No strongly related meetings found yet.</p>
+            ) : (
+              <p className="text-sm text-zinc-500">
+                {isMemoryLoading ? 'Building semantic memory for this meeting...' : 'Memory not built yet.'}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-3 md:flex-col">
+            <Button
+              variant="outline"
+              onClick={() => void refreshMemory()}
+              disabled={isMemoryLoading}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              {isMemoryLoading ? 'Refreshing...' : 'Refresh Memory'}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void rebuildMemory()}
+              disabled={isMemoryLoading || !meetingData.synthesis}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              Rebuild Memory
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3 overflow-x-hidden">
+        {/* 4-quadrant grid */}
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          {/* Top Left: Audio Player */}
+          <AudioScrubber
+            audioPath={audioPath}
+            currentTime={currentTime}
+            onTimeUpdate={setCurrentTime}
+          />
+
+          {/* Top Right: Summary */}
+          <SummaryEditor
+            meetingTitle={meetingData.meeting.title}
+            meetingDate={meetingData.meeting.startTime}
+            summaries={meetingData.summaries || []}
+            editableSummary={meetingData.meeting.summary || ''}
+            onSummaryChange={handleSummaryChange}
+          />
+
+          {/* Bottom Left: Transcript */}
+          <SyncTranscript
+            chunks={meetingData.transcriptChunks || []}
+            currentTimeMs={currentTime * 1000}
+            onSeek={handleSeek}
+            highlightedChunkId={highlightedChunkId}
+          />
+
+          {/* Bottom Right: Tasks */}
+          <TaskGrid
+            actionItems={meetingData.actionItems || []}
+            onItemHover={setHighlightedChunkId}
+            onItemsChange={loadData}
+          />
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Highlights</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.highlights?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.highlights || []).length > 0 ? (
+                (meetingData.highlights || []).map((highlight) => (
+                  <div key={highlight.id} className="brand-subcard rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-medium text-zinc-100">{highlight.content}</p>
+                      <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">
+                        {(highlight.label || 'important').replace('_', ' ')}
+                      </Badge>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No AI highlights generated yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Decisions</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.decisions?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.decisions || []).length > 0 ? (
+                (meetingData.decisions || []).map((decision) => (
+                  <div key={decision.id} className="brand-subcard rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                    <p className="text-sm font-medium text-zinc-100">{decision.content}</p>
+                    <p className="mt-2 text-xs text-zinc-500">
+                      Confidence {(decision.confidence * 100).toFixed(0)}%
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No decisions detected yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Risks</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.risks?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.risks || []).length > 0 ? (
+                (meetingData.risks || []).map((risk) => (
+                  <div key={risk.id} className="brand-subcard rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                    <p className="text-sm font-medium text-zinc-100">{risk.content}</p>
+                    <p className="mt-2 text-xs text-zinc-500">
+                      Confidence {(risk.confidence * 100).toFixed(0)}%
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No risks or blockers extracted yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Follow-Ups</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.followUps?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.followUps || []).length > 0 ? (
+                (meetingData.followUps || []).map((item) => (
+                  <div key={item.id} className="brand-subcard rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                    <p className="text-sm font-medium text-zinc-100">{item.content}</p>
+                    <p className="mt-2 text-xs text-zinc-500">
+                      Confidence {(item.confidence * 100).toFixed(0)}%
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No follow-up context extracted yet.</p>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
       <ExportBar meetingId={meetingId} hasNotion={hasNotion} />

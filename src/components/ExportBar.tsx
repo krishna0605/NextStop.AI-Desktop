@@ -67,7 +67,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
   const [selectedParentPageId, setSelectedParentPageId] = useState('');
   const [selectedParentPageTitle, setSelectedParentPageTitle] = useState('');
   const [pageTitleDraft, setPageTitleDraft] = useState('');
-  const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string; suggestedRecipients: string[] } | null>(null);
+  const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string; suggestedRecipients: string[]; source?: string } | null>(null);
 
   const findDestinationTitle = (id: string) =>
     pageDestinations.find((destination) => destination.id === id)?.title ?? '';
@@ -137,7 +137,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
   const openEmailDraft = async () => {
     try {
       setExporting('Email');
-      const draft = await invoke<{ subject: string; body: string; suggestedRecipients: string[] }>('generate_email_draft', { meetingId });
+      const draft = await invoke<{ subject: string; body: string; suggestedRecipients: string[]; source?: string }>('generate_email_draft', { meetingId });
       setEmailDraft(draft);
       setEmailOpen(true);
     } catch (error) {
@@ -443,6 +443,9 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
                     {emailDraft.suggestedRecipients.length > 0
                       ? emailDraft.suggestedRecipients.join(', ')
                       : 'No recipients detected - they will be editable in your email client.'}
+                  </p>
+                  <p className="text-[11px] text-zinc-600">
+                    Draft source: {emailDraft.source === 'ai' ? 'AI Draft' : 'Fallback Draft'}
                   </p>
                 </div>
                 <div className="space-y-2">

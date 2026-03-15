@@ -137,6 +137,10 @@ interface AiPipelinePolicy {
   cost_mode: string;
   regenerate_enabled: boolean;
   gateway_status?: string | null;
+  memory_enabled?: boolean;
+  embedding_model?: string | null;
+  memory_ui_surface?: string | null;
+  backfill_mode?: string | null;
 }
 
 interface TrayActionPayload {
@@ -1282,11 +1286,15 @@ function App() {
                     </div>
                     <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                        Mode
+                        Memory
                       </p>
-                      <p className="mt-3 text-lg font-semibold text-white">Post-meeting only</p>
+                      <p className="mt-3 text-lg font-semibold text-white">
+                        {aiPipelinePolicy?.memory_enabled ? 'Review memory' : 'Post-meeting only'}
+                      </p>
                       <p className="mt-1 text-xs text-zinc-600">
-                        OpenAI work is queued after the meeting ends to keep runtime cost controlled.
+                        {aiPipelinePolicy?.memory_enabled
+                          ? `Embeddings use ${(aiPipelinePolicy.embedding_model || aiPipelinePolicy.allowed_embedding_models?.[0] || 'text-embedding-3-small')} with ${aiPipelinePolicy.backfill_mode || 'progressive'} backfill on the ${aiPipelinePolicy.memory_ui_surface || 'review'} surface.`
+                          : 'Final summaries, executive bullets, decisions, action items, risks, follow-ups, and AI email drafts are generated after the meeting ends to keep runtime cost controlled.'}
                       </p>
                     </div>
                   </div>
@@ -1302,6 +1310,23 @@ function App() {
                       <p className="mt-2 text-xs text-zinc-600">
                         Finished meetings are submitted here for secure OpenAI processing.
                       </p>
+                      <p className="mt-3 text-xs text-zinc-500">
+                        Features enabled: {(aiPipelinePolicy?.features || []).join(', ') || 'Waiting for gateway policy'}
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-zinc-500">
+                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                          Extraction {(aiPipelinePolicy?.allowed_chat_models || [])[0] || 'gpt-4o-mini'}
+                        </span>
+                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                          Synthesis hybrid {(aiPipelinePolicy?.allowed_chat_models || []).slice(0, 2).join(' -> ') || 'gpt-4o-mini -> gpt-4o'}
+                        </span>
+                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                          Embeddings {aiPipelinePolicy?.embedding_model || aiPipelinePolicy?.allowed_embedding_models?.[0] || 'text-embedding-3-small'}
+                        </span>
+                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                          Backfill {aiPipelinePolicy?.backfill_mode || 'progressive'}
+                        </span>
+                      </div>
                     </div>
                     <div className="brand-subcard flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                       <div>

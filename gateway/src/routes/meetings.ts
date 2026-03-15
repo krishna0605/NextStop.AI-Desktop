@@ -17,6 +17,10 @@ const meetingSchema = z.object({
   speaker_count: z.number().int().nonnegative(),
 });
 
+const regenerateSchema = z.object({
+  target: z.enum(['all', 'summary', 'email_draft']).default('all'),
+});
+
 function readBearerToken(request: FastifyRequest): string | null {
   const header = request.headers.authorization;
   if (!header) {
@@ -116,6 +120,188 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
       accepted_at: job.acceptedAt,
       cache_hit: job.cacheHit,
       error_code: job.errorCode ?? null,
+      error_message: job.errorMessage ?? null,
+      extraction_model: job.extractionModel ?? null,
+      synthesis_model: job.synthesisModel ?? null,
+      token_estimate: job.tokenEstimate ?? null,
+      extraction_token_estimate: job.extractionTokenEstimate ?? null,
+      synthesis_token_estimate: job.synthesisTokenEstimate ?? null,
+      cost_estimate: job.costEstimate ?? null,
+    });
+  });
+
+  app.get('/v1/meetings/:meetingId/artifacts', async (request, reply) => {
+    const auth = await requireAuth(request, reply);
+    if (!auth) {
+      return;
+    }
+
+    const params = request.params as { meetingId?: string };
+    const meetingId = params.meetingId?.trim();
+    if (!meetingId) {
+      return reply.code(400).send({ error: 'missing_meeting_id' });
+    }
+
+    const artifacts = await queue.getRelatedMeetings(meetingId);
+    if (!artifacts) {
+      return reply.code(404).send({ error: 'artifacts_not_found' });
+    }
+
+    return reply.send({
+      meeting_id: artifacts.meetingId,
+      summary_short: artifacts.summaryShort,
+      summary_full: artifacts.summaryFull,
+      executive_bullets: artifacts.executiveBullets,
+      section_summaries: artifacts.sectionSummaries,
+      highlights: artifacts.highlights,
+      decisions: artifacts.decisions,
+      action_items: artifacts.actionItems.map((item) => ({
+        description: item.description,
+        assignee: item.assignee,
+        due_date: item.dueDate,
+        confidence: item.confidence,
+      })),
+      risks: artifacts.risks,
+      follow_ups: artifacts.followUps,
+      email_draft: artifacts.emailDraft,
+      memory_status: artifacts.memoryStatus ?? 'missing',
+      embedding_model: artifacts.embeddingModel ?? null,
+      embedding_version: artifacts.embeddingVersion ?? null,
+      memory_last_updated_at: artifacts.memoryLastUpdatedAt ?? null,
+      related_meetings: artifacts.relatedMeetings ?? [],
+      memory_context_used_count: artifacts.memoryContextUsedCount ?? 0,
+      meta: {
+        extraction_model: artifacts.extractionModel,
+        synthesis_model: artifacts.synthesisModel,
+        prompt_version: artifacts.promptVersion,
+        cache_hit: artifacts.cacheHit,
+        created_at: artifacts.createdAt,
+        token_estimate: artifacts.tokenEstimate,
+        extraction_token_estimate: artifacts.extractionTokenEstimate,
+        synthesis_token_estimate: artifacts.synthesisTokenEstimate,
+        cost_estimate: artifacts.costEstimate,
+      },
+    });
+  });
+
+  app.post('/v1/meetings/:meetingId/embed', async (request, reply) => {
+    const auth = await requireAuth(request, reply);
+    if (!auth) {
+      return;
+    }
+
+    const params = request.params as { meetingId?: string };
+    const meetingId = params.meetingId?.trim();
+    if (!meetingId) {
+      return reply.code(400).send({ error: 'missing_meeting_id' });
+    }
+
+    const artifacts = await queue.rebuildMemory(meetingId);
+    if (!artifacts) {
+      return reply.code(404).send({ error: 'artifacts_not_found' });
+    }
+
+    return reply.send({
+      meeting_id: artifacts.meetingId,
+      memory_status: artifacts.memoryStatus ?? 'missing',
+      embedding_model: artifacts.embeddingModel ?? null,
+      embedding_version: artifacts.embeddingVersion ?? null,
+      memory_last_updated_at: artifacts.memoryLastUpdatedAt ?? null,
+      related_meetings: artifacts.relatedMeetings ?? [],
+      memory_context_used_count: artifacts.memoryContextUsedCount ?? 0,
+    });
+  });
+
+  app.get('/v1/meetings/:meetingId/related', async (request, reply) => {
+    const auth = await requireAuth(request, reply);
+    if (!auth) {
+      return;
+    }
+
+    const params = request.params as { meetingId?: string };
+    const meetingId = params.meetingId?.trim();
+    if (!meetingId) {
+      return reply.code(400).send({ error: 'missing_meeting_id' });
+    }
+
+    const artifacts = await queue.getRelatedMeetings(meetingId);
+    if (!artifacts) {
+      return reply.code(404).send({ error: 'artifacts_not_found' });
+    }
+
+    return reply.send({
+      meeting_id: artifacts.meetingId,
+      memory_status: artifacts.memoryStatus ?? 'missing',
+      embedding_model: artifacts.embeddingModel ?? null,
+      embedding_version: artifacts.embeddingVersion ?? null,
+      memory_last_updated_at: artifacts.memoryLastUpdatedAt ?? null,
+      related_meetings: artifacts.relatedMeetings ?? [],
+      memory_context_used_count: artifacts.memoryContextUsedCount ?? 0,
+    });
+  });
+
+  app.post('/v1/meetings/:meetingId/email-draft', async (request, reply) => {
+    const auth = await requireAuth(request, reply);
+    if (!auth) {
+      return;
+    }
+
+    const params = request.params as { meetingId?: string };
+    const meetingId = params.meetingId?.trim();
+    if (!meetingId) {
+      return reply.code(400).send({ error: 'missing_meeting_id' });
+    }
+
+    const artifacts = await queue.generateEmailDraft(meetingId);
+    if (!artifacts?.emailDraft) {
+      return reply.code(404).send({ error: 'email_draft_not_available' });
+    }
+
+    return reply.send({
+      meeting_id: artifacts.meetingId,
+      email_draft: artifacts.emailDraft,
+      meta: {
+        extraction_model: artifacts.extractionModel,
+        synthesis_model: artifacts.synthesisModel,
+        prompt_version: artifacts.promptVersion,
+        cache_hit: artifacts.cacheHit,
+        created_at: artifacts.createdAt,
+        token_estimate: artifacts.tokenEstimate,
+        extraction_token_estimate: artifacts.extractionTokenEstimate,
+        synthesis_token_estimate: artifacts.synthesisTokenEstimate,
+        cost_estimate: artifacts.costEstimate,
+      },
+    });
+  });
+
+  app.post('/v1/meetings/:meetingId/regenerate', async (request, reply) => {
+    const auth = await requireAuth(request, reply);
+    if (!auth) {
+      return;
+    }
+
+    const params = request.params as { meetingId?: string };
+    const meetingId = params.meetingId?.trim();
+    if (!meetingId) {
+      return reply.code(400).send({ error: 'missing_meeting_id' });
+    }
+
+    const parsed = regenerateSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'invalid_request', details: parsed.error.flatten() });
+    }
+
+    const job = queue.regenerate(meetingId, parsed.data.target);
+    if (!job) {
+      return reply.code(404).send({ error: 'meeting_job_not_found_or_unsupported_target' });
+    }
+
+    return reply.send({
+      job_id: job.jobId,
+      status: job.status,
+      stage: job.stage,
+      accepted_at: job.acceptedAt,
+      cache_hit: job.cacheHit,
     });
   });
 }

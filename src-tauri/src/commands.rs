@@ -27,6 +27,12 @@ fn upsert_ai_job_record(
     error_code: Option<String>,
     error_message: Option<String>,
     cache_hit: bool,
+    extraction_model: Option<String>,
+    synthesis_model: Option<String>,
+    token_estimate: Option<i64>,
+    extraction_token_estimate: Option<i64>,
+    synthesis_token_estimate: Option<i64>,
+    cost_estimate: Option<f64>,
 ) -> Result<(), String> {
     db.upsert_ai_job(
         uuid::Uuid::new_v4().to_string(),
@@ -42,8 +48,138 @@ fn upsert_ai_job_record(
         cache_hit,
         "openai".to_string(),
         "server_managed".to_string(),
+        extraction_model,
+        synthesis_model,
+        token_estimate,
+        extraction_token_estimate,
+        synthesis_token_estimate,
+        cost_estimate,
     )
     .map_err(|e| e.to_string())
+}
+
+fn apply_ai_artifact_bundle(
+    db: &Database,
+    meeting_id: &str,
+    artifacts: &crate::api::ai_gateway::AiArtifactBundle,
+) -> Result<(), String> {
+    db.update_meeting_summary(meeting_id.to_string(), artifacts.summary_short.clone())
+        .map_err(|e| e.to_string())?;
+    db.upsert_meeting_synthesis(
+        meeting_id.to_string(),
+        artifacts.summary_short.clone(),
+        artifacts.summary_full.clone(),
+        artifacts.executive_bullets.clone(),
+        artifacts.email_draft.as_ref().map(|draft| draft.subject.clone()),
+        artifacts.email_draft.as_ref().map(|draft| draft.body.clone()),
+        Some(artifacts.meta.extraction_model.clone()),
+        Some(artifacts.meta.synthesis_model.clone()),
+        Some(artifacts.meta.prompt_version.clone()),
+        artifacts.meta.token_estimate.map(|value| value as i64),
+        artifacts.meta.extraction_token_estimate.map(|value| value as i64),
+        artifacts.meta.synthesis_token_estimate.map(|value| value as i64),
+        artifacts.meta.cost_estimate,
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_meeting_summaries(
+        meeting_id.to_string(),
+        artifacts
+            .section_summaries
+            .iter()
+            .map(|item| (item.index, item.heading.clone(), item.summary.clone()))
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_highlights(
+        meeting_id.to_string(),
+        artifacts
+            .highlights
+            .iter()
+            .map(|item| (item.text.clone(), item.label.clone()))
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_action_items(
+        meeting_id.to_string(),
+        artifacts
+            .action_items
+            .iter()
+            .map(|item| {
+                (
+                    item.description.clone(),
+                    item.assignee.clone(),
+                    item.due_date.clone(),
+                )
+            })
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_meeting_decisions(
+        meeting_id.to_string(),
+        artifacts
+            .decisions
+            .iter()
+            .map(|item| (item.text.clone(), item.confidence))
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_meeting_risks(
+        meeting_id.to_string(),
+        artifacts
+            .risks
+            .iter()
+            .map(|item| (item.text.clone(), item.confidence))
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_meeting_follow_ups(
+        meeting_id.to_string(),
+        artifacts
+            .follow_ups
+            .iter()
+            .map(|item| (item.text.clone(), item.confidence))
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    db.upsert_meeting_memory(
+        meeting_id.to_string(),
+        artifacts
+            .memory_status
+            .clone()
+            .unwrap_or_else(|| "missing".to_string()),
+        artifacts.embedding_model.clone(),
+        artifacts.embedding_version.clone(),
+        None,
+        artifacts.memory_last_updated_at.clone(),
+        artifacts
+            .memory_context_used_count
+            .map(|value| value as i64),
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_related_meetings(
+        meeting_id.to_string(),
+        artifacts
+            .related_meetings
+            .iter()
+            .map(|item| {
+                (
+                    item.meeting_id.clone(),
+                    item.title.clone(),
+                    item.start_time.clone(),
+                    item.similarity_score,
+                    item.match_reason.clone(),
+                    item.snippet_summary.clone(),
+                    item.snippet_decisions.clone(),
+                    item.snippet_risks.clone(),
+                    item.snippet_follow_ups.clone(),
+                )
+            })
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 fn as_non_empty(value: Option<String>) -> Option<String> {
@@ -515,7 +651,19 @@ pub async fn queue_post_meeting_analysis(
         None,
         None,
         queued.cache_hit,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
     )?;
+
+    if queued.status == "completed" {
+        let artifacts =
+            crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await?;
+        apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+    }
 
     let payload = db
         .get_ai_job_by_meeting(meeting_id.clone())
@@ -535,6 +683,13 @@ pub async fn queue_post_meeting_analysis(
         });
 
     let _ = app.emit("ai_pipeline_status_update", &payload);
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": "ai_analysis_queued",
+        }),
+    );
 
     Ok(payload)
 }
@@ -582,9 +737,30 @@ pub async fn get_ai_job_status(
         &refreshed.updated_at,
         completed_at,
         refreshed.error_code.clone(),
-        None,
+        refreshed.error_message.clone(),
         refreshed.cache_hit,
+        refreshed.extraction_model.clone(),
+        refreshed.synthesis_model.clone(),
+        refreshed.token_estimate.map(|value| value as i64),
+        refreshed.extraction_token_estimate.map(|value| value as i64),
+        refreshed.synthesis_token_estimate.map(|value| value as i64),
+        refreshed.cost_estimate,
     )?;
+
+    if refreshed.status == "completed" || refreshed.status == "failed" {
+        let artifacts =
+            crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await;
+        if let Ok(artifacts) = artifacts {
+            apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+            let _ = app.emit(
+                "meetings_changed",
+                serde_json::json!({
+                    "meetingId": meeting_id.clone(),
+                    "reason": "ai_artifacts_applied",
+                }),
+            );
+        }
+    }
 
     let updated = db
         .get_ai_job_by_meeting(meeting_id.clone())
@@ -595,6 +771,185 @@ pub async fn get_ai_job_status(
     }
 
     Ok(updated)
+}
+
+#[tauri::command]
+pub async fn get_ai_artifacts(
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+    meeting_id: String,
+) -> Result<crate::api::ai_gateway::AiArtifactBundle, String> {
+    crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await
+}
+
+#[tauri::command]
+pub async fn apply_ai_artifacts_to_meeting(
+    app: AppHandle,
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+    meeting_id: String,
+) -> Result<serde_json::Value, String> {
+    let artifacts =
+        crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await?;
+    apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id.clone(),
+            "reason": "ai_artifacts_applied",
+        }),
+    );
+
+    db.get_meeting_detail(meeting_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_related_meetings(
+    app: AppHandle,
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+    meeting_id: String,
+) -> Result<serde_json::Value, String> {
+    let payload =
+        crate::api::ai_gateway::fetch_related_meetings(&db, &gateway_session, &meeting_id).await?;
+
+    db.upsert_meeting_memory(
+        meeting_id.clone(),
+        payload
+            .memory_status
+            .clone()
+            .unwrap_or_else(|| "missing".to_string()),
+        payload.embedding_model.clone(),
+        payload.embedding_version.clone(),
+        None,
+        payload.memory_last_updated_at.clone(),
+        payload
+            .memory_context_used_count
+            .map(|value| value as i64),
+    )
+    .map_err(|e| e.to_string())?;
+    db.replace_related_meetings(
+        meeting_id.clone(),
+        payload
+            .related_meetings
+            .iter()
+            .map(|item| {
+                (
+                    item.meeting_id.clone(),
+                    item.title.clone(),
+                    item.start_time.clone(),
+                    item.similarity_score,
+                    item.match_reason.clone(),
+                    item.snippet_summary.clone(),
+                    item.snippet_decisions.clone(),
+                    item.snippet_risks.clone(),
+                    item.snippet_follow_ups.clone(),
+                )
+            })
+            .collect(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id.clone(),
+            "reason": "meeting_memory_refreshed",
+        }),
+    );
+
+    db.get_meeting_detail(meeting_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn rebuild_meeting_memory(
+    app: AppHandle,
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+    meeting_id: String,
+) -> Result<serde_json::Value, String> {
+    let _ =
+        crate::api::ai_gateway::rebuild_meeting_memory(&db, &gateway_session, &meeting_id).await?;
+    let artifacts =
+        crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await?;
+    apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id.clone(),
+            "reason": "meeting_memory_rebuilt",
+        }),
+    );
+
+    db.get_meeting_detail(meeting_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn regenerate_ai_artifacts(
+    app: AppHandle,
+    db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
+    meeting_id: String,
+    target: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let target = target.unwrap_or_else(|| "all".to_string());
+    let queued = crate::api::ai_gateway::regenerate_ai_artifacts(
+        &db,
+        &gateway_session,
+        &meeting_id,
+        &target,
+    )
+    .await?;
+
+    upsert_ai_job_record(
+        &db,
+        &meeting_id,
+        &queued.job_id,
+        &queued.status,
+        &queued.stage,
+        &queued.accepted_at,
+        &queued.accepted_at,
+        None,
+        None,
+        None,
+        queued.cache_hit,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )?;
+
+    let payload = db
+        .get_ai_job_by_meeting(meeting_id.clone())
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "meetingId": meeting_id,
+                "jobId": queued.job_id,
+                "status": queued.status,
+                "stage": queued.stage,
+                "submittedAt": queued.accepted_at,
+                "updatedAt": queued.accepted_at,
+                "cacheHit": queued.cache_hit,
+                "provider": "openai",
+                "mode": "server_managed",
+            })
+        });
+
+    let _ = app.emit("ai_pipeline_status_update", &payload);
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": format!("ai_analysis_regenerated_{}", target),
+        }),
+    );
+
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -1717,10 +2072,29 @@ pub fn schedule_reminder(
 }
 
 #[tauri::command]
-pub fn generate_email_draft(
+pub async fn generate_email_draft(
     db: State<'_, Database>,
+    gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
     meeting_id: String,
 ) -> Result<serde_json::Value, String> {
+    if let Ok(payload) =
+        crate::api::ai_gateway::fetch_ai_email_draft(&db, &gateway_session, &meeting_id).await
+    {
+        if let Ok(artifacts) =
+            crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await
+        {
+            apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+        }
+        if let Some(email_draft) = payload["email_draft"].as_object() {
+            return Ok(serde_json::json!({
+                "subject": email_draft.get("subject").and_then(|value| value.as_str()).unwrap_or_default(),
+                "body": email_draft.get("body").and_then(|value| value.as_str()).unwrap_or_default(),
+                "suggestedRecipients": Vec::<String>::new(),
+                "source": "ai",
+            }));
+        }
+    }
+
     let sender = db
         .get_setting("user_name".to_string())
         .map_err(|e| e.to_string())?
@@ -1733,6 +2107,7 @@ pub fn generate_email_draft(
         "subject": draft.subject,
         "body": draft.body,
         "suggestedRecipients": draft.suggested_recipients,
+        "source": "fallback",
     }))
 }
 

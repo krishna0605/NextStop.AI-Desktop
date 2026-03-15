@@ -184,6 +184,24 @@ impl Database {
             )",
             [],
         )?;
+        if !Self::has_column(&conn, "ai_jobs", "extraction_model")? {
+            conn.execute("ALTER TABLE ai_jobs ADD COLUMN extraction_model TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "ai_jobs", "synthesis_model")? {
+            conn.execute("ALTER TABLE ai_jobs ADD COLUMN synthesis_model TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "ai_jobs", "token_estimate")? {
+            conn.execute("ALTER TABLE ai_jobs ADD COLUMN token_estimate INTEGER", [])?;
+        }
+        if !Self::has_column(&conn, "ai_jobs", "extraction_token_estimate")? {
+            conn.execute("ALTER TABLE ai_jobs ADD COLUMN extraction_token_estimate INTEGER", [])?;
+        }
+        if !Self::has_column(&conn, "ai_jobs", "synthesis_token_estimate")? {
+            conn.execute("ALTER TABLE ai_jobs ADD COLUMN synthesis_token_estimate INTEGER", [])?;
+        }
+        if !Self::has_column(&conn, "ai_jobs", "cost_estimate")? {
+            conn.execute("ALTER TABLE ai_jobs ADD COLUMN cost_estimate REAL", [])?;
+        }
 
         // speaker_profiles table
         conn.execute(
@@ -219,12 +237,20 @@ impl Database {
                 id TEXT PRIMARY KEY,
                 meeting_id TEXT NOT NULL,
                 content TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT 'important',
                 source_chunk_ids TEXT,
                 created_at DATETIME NOT NULL,
                 FOREIGN KEY(meeting_id) REFERENCES meetings(id)
             )",
             [],
         )?;
+
+        if !Self::has_column(&conn, "highlights", "label")? {
+            conn.execute(
+                "ALTER TABLE highlights ADD COLUMN label TEXT NOT NULL DEFAULT 'important'",
+                [],
+            )?;
+        }
 
         // meeting_summaries table
         conn.execute(
@@ -233,6 +259,63 @@ impl Database {
                 meeting_id TEXT NOT NULL,
                 chunk_index INTEGER NOT NULL,
                 summary TEXT NOT NULL,
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_decisions (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_risks (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_follow_ups (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_synthesis (
+                meeting_id TEXT PRIMARY KEY,
+                summary_short TEXT NOT NULL,
+                summary_full TEXT NOT NULL,
+                executive_bullets_json TEXT NOT NULL,
+                email_subject TEXT,
+                email_body TEXT,
+                extraction_model TEXT,
+                synthesis_model TEXT,
+                prompt_version TEXT,
+                token_estimate INTEGER,
+                extraction_token_estimate INTEGER,
+                synthesis_token_estimate INTEGER,
+                cost_estimate REAL,
                 created_at DATETIME NOT NULL,
                 FOREIGN KEY(meeting_id) REFERENCES meetings(id)
             )",
@@ -254,6 +337,39 @@ impl Database {
                 external_id TEXT,
                 status TEXT NOT NULL,
                 payload TEXT,
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_memory (
+                meeting_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                embedding_model TEXT,
+                embedding_version TEXT,
+                artifact_hash TEXT,
+                last_embedded_at DATETIME,
+                memory_context_used_count INTEGER DEFAULT 0,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_related_meetings (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                related_meeting_id TEXT NOT NULL,
+                related_title TEXT NOT NULL,
+                related_start_time DATETIME,
+                similarity_score REAL NOT NULL,
+                match_reason TEXT NOT NULL,
+                snippet_summary TEXT,
+                snippet_decisions_json TEXT NOT NULL,
+                snippet_risks_json TEXT NOT NULL,
+                snippet_follow_ups_json TEXT NOT NULL,
                 created_at DATETIME NOT NULL,
                 FOREIGN KEY(meeting_id) REFERENCES meetings(id)
             )",
@@ -681,13 +797,20 @@ impl Database {
         cache_hit: bool,
         provider: String,
         mode: String,
+        extraction_model: Option<String>,
+        synthesis_model: Option<String>,
+        token_estimate: Option<i64>,
+        extraction_token_estimate: Option<i64>,
+        synthesis_token_estimate: Option<i64>,
+        cost_estimate: Option<f64>,
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO ai_jobs (
                 id, meeting_id, job_id, status, stage, submitted_at, updated_at, completed_at,
-                error_code, error_message, cache_hit, provider, mode
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                error_code, error_message, cache_hit, provider, mode, extraction_model,
+                synthesis_model, token_estimate, extraction_token_estimate, synthesis_token_estimate, cost_estimate
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
             ON CONFLICT(meeting_id) DO UPDATE SET
                 id = excluded.id,
                 job_id = excluded.job_id,
@@ -700,7 +823,13 @@ impl Database {
                 error_message = excluded.error_message,
                 cache_hit = excluded.cache_hit,
                 provider = excluded.provider,
-                mode = excluded.mode",
+                mode = excluded.mode,
+                extraction_model = excluded.extraction_model,
+                synthesis_model = excluded.synthesis_model,
+                token_estimate = excluded.token_estimate,
+                extraction_token_estimate = excluded.extraction_token_estimate,
+                synthesis_token_estimate = excluded.synthesis_token_estimate,
+                cost_estimate = excluded.cost_estimate",
             params![
                 id,
                 meeting_id,
@@ -714,7 +843,13 @@ impl Database {
                 error_message,
                 if cache_hit { 1 } else { 0 },
                 provider,
-                mode
+                mode,
+                extraction_model,
+                synthesis_model,
+                token_estimate,
+                extraction_token_estimate,
+                synthesis_token_estimate,
+                cost_estimate
             ],
         )?;
         Ok(())
@@ -724,7 +859,8 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT id, meeting_id, job_id, status, stage, submitted_at, updated_at, completed_at,
-                    error_code, error_message, cache_hit, provider, mode
+                    error_code, error_message, cache_hit, provider, mode, extraction_model,
+                    synthesis_model, token_estimate, extraction_token_estimate, synthesis_token_estimate, cost_estimate
              FROM ai_jobs WHERE meeting_id = ?1",
             params![meeting_id],
             |row| {
@@ -742,6 +878,12 @@ impl Database {
                     "cacheHit": row.get::<_, i32>(10)? == 1,
                     "provider": row.get::<_, String>(11)?,
                     "mode": row.get::<_, String>(12)?,
+                    "extractionModel": row.get::<_, Option<String>>(13)?,
+                    "synthesisModel": row.get::<_, Option<String>>(14)?,
+                    "tokenEstimate": row.get::<_, Option<i64>>(15)?,
+                    "extractionTokenEstimate": row.get::<_, Option<i64>>(16)?,
+                    "synthesisTokenEstimate": row.get::<_, Option<i64>>(17)?,
+                    "costEstimate": row.get::<_, Option<f64>>(18)?,
                 }))
             },
         )
@@ -815,22 +957,279 @@ impl Database {
 
     pub fn get_highlights(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, content, created_at FROM highlights WHERE meeting_id = ?1 ORDER BY created_at ASC")?;
+        let mut stmt = conn.prepare("SELECT id, content, created_at, label FROM highlights WHERE meeting_id = ?1 ORDER BY created_at ASC")?;
         let mut items = Vec::new();
         let rows = stmt.query_map([&meeting_id], |row| {
             let id: String = row.get(0)?;
             let content: String = row.get(1)?;
             let created_at: String = row.get(2)?;
+            let label: String = row.get(3)?;
             Ok(serde_json::json!({
                 "id": id,
                 "content": content,
-                "created_at": created_at
+                "created_at": created_at,
+                "label": label,
             }))
         })?;
         for row in rows {
             items.push(row?);
         }
         Ok(items)
+    }
+
+    pub fn replace_meeting_summaries(
+        &self,
+        meeting_id: String,
+        summaries: Vec<(i32, String, String)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM meeting_summaries WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (chunk_index, heading, summary) in summaries {
+            let summary_text = if heading.trim().is_empty() {
+                summary
+            } else {
+                format!("{}: {}", heading.trim(), summary.trim())
+            };
+
+            tx.execute(
+                "INSERT INTO meeting_summaries (id, meeting_id, chunk_index, summary, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id.clone(),
+                    chunk_index,
+                    summary_text,
+                    now.clone()
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_highlights(
+        &self,
+        meeting_id: String,
+        highlights: Vec<(String, String)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM highlights WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (content, label) in highlights {
+            tx.execute(
+                "INSERT INTO highlights (id, meeting_id, content, label, source_chunk_ids, created_at)
+                 VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id.clone(),
+                    content,
+                    label,
+                    now.clone()
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_action_items(
+        &self,
+        meeting_id: String,
+        items: Vec<(String, Option<String>, Option<String>)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM action_items WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (description, assignee, due_date) in items {
+            tx.execute(
+                "INSERT INTO action_items (id, meeting_id, description, assignee, due_date, status, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?6)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id.clone(),
+                    description,
+                    assignee,
+                    due_date,
+                    now.clone()
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_meeting_decisions(
+        &self,
+        meeting_id: String,
+        items: Vec<(String, f64)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM meeting_decisions WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (content, confidence) in items {
+            tx.execute(
+                "INSERT INTO meeting_decisions (id, meeting_id, content, confidence, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id.clone(),
+                    content,
+                    confidence,
+                    now.clone()
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_meeting_risks(
+        &self,
+        meeting_id: String,
+        items: Vec<(String, f64)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM meeting_risks WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (content, confidence) in items {
+            tx.execute(
+                "INSERT INTO meeting_risks (id, meeting_id, content, confidence, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id.clone(),
+                    content,
+                    confidence,
+                    now.clone()
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_meeting_follow_ups(
+        &self,
+        meeting_id: String,
+        items: Vec<(String, f64)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM meeting_follow_ups WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (content, confidence) in items {
+            tx.execute(
+                "INSERT INTO meeting_follow_ups (id, meeting_id, content, confidence, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id.clone(),
+                    content,
+                    confidence,
+                    now.clone()
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn upsert_meeting_synthesis(
+        &self,
+        meeting_id: String,
+        summary_short: String,
+        summary_full: String,
+        executive_bullets: Vec<String>,
+        email_subject: Option<String>,
+        email_body: Option<String>,
+        extraction_model: Option<String>,
+        synthesis_model: Option<String>,
+        prompt_version: Option<String>,
+        token_estimate: Option<i64>,
+        extraction_token_estimate: Option<i64>,
+        synthesis_token_estimate: Option<i64>,
+        cost_estimate: Option<f64>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        let executive_bullets_json =
+            serde_json::to_string(&executive_bullets).unwrap_or_else(|_| "[]".to_string());
+
+        conn.execute(
+            "INSERT INTO meeting_synthesis (
+                meeting_id, summary_short, summary_full, executive_bullets_json, email_subject, email_body,
+                extraction_model, synthesis_model, prompt_version, token_estimate,
+                extraction_token_estimate, synthesis_token_estimate, cost_estimate, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            ON CONFLICT(meeting_id) DO UPDATE SET
+                summary_short = excluded.summary_short,
+                summary_full = excluded.summary_full,
+                executive_bullets_json = excluded.executive_bullets_json,
+                email_subject = excluded.email_subject,
+                email_body = excluded.email_body,
+                extraction_model = excluded.extraction_model,
+                synthesis_model = excluded.synthesis_model,
+                prompt_version = excluded.prompt_version,
+                token_estimate = excluded.token_estimate,
+                extraction_token_estimate = excluded.extraction_token_estimate,
+                synthesis_token_estimate = excluded.synthesis_token_estimate,
+                cost_estimate = excluded.cost_estimate,
+                created_at = excluded.created_at",
+            params![
+                meeting_id,
+                summary_short,
+                summary_full,
+                executive_bullets_json,
+                email_subject,
+                email_body,
+                extraction_model,
+                synthesis_model,
+                prompt_version,
+                token_estimate,
+                extraction_token_estimate,
+                synthesis_token_estimate,
+                cost_estimate,
+                now,
+            ],
+        )?;
+
+        Ok(())
     }
 
     pub fn get_summaries(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {
@@ -1058,7 +1457,7 @@ impl Database {
 
         // Highlights
         let mut hl_stmt = conn.prepare(
-            "SELECT id, content, created_at FROM highlights WHERE meeting_id = ?1 ORDER BY created_at ASC"
+            "SELECT id, content, created_at, label FROM highlights WHERE meeting_id = ?1 ORDER BY created_at ASC"
         )?;
         let highlights: Vec<serde_json::Value> = hl_stmt
             .query_map(params![meeting_id], |row| {
@@ -1066,6 +1465,7 @@ impl Database {
                     "id": row.get::<_, String>(0)?,
                     "content": row.get::<_, String>(1)?,
                     "createdAt": row.get::<_, String>(2)?,
+                    "label": row.get::<_, String>(3)?,
                 }))
             })?
             .filter_map(|r| r.ok())
@@ -1087,6 +1487,126 @@ impl Database {
             .filter_map(|r| r.ok())
             .collect();
 
+        let synthesis: Option<serde_json::Value> = conn
+            .query_row(
+                "SELECT summary_short, summary_full, executive_bullets_json, email_subject, email_body,
+                        extraction_model, synthesis_model, prompt_version, token_estimate,
+                        extraction_token_estimate, synthesis_token_estimate, cost_estimate, created_at
+                 FROM meeting_synthesis WHERE meeting_id = ?1",
+                params![meeting_id.clone()],
+                |row| {
+                    let executive_bullets_raw: String = row.get(2)?;
+                    let executive_bullets =
+                        serde_json::from_str::<Vec<String>>(&executive_bullets_raw).unwrap_or_default();
+                    Ok(serde_json::json!({
+                        "summaryShort": row.get::<_, String>(0)?,
+                        "summaryFull": row.get::<_, String>(1)?,
+                        "executiveBullets": executive_bullets,
+                        "emailSubject": row.get::<_, Option<String>>(3)?,
+                        "emailBody": row.get::<_, Option<String>>(4)?,
+                        "extractionModel": row.get::<_, Option<String>>(5)?,
+                        "synthesisModel": row.get::<_, Option<String>>(6)?,
+                        "promptVersion": row.get::<_, Option<String>>(7)?,
+                        "tokenEstimate": row.get::<_, Option<i64>>(8)?,
+                        "extractionTokenEstimate": row.get::<_, Option<i64>>(9)?,
+                        "synthesisTokenEstimate": row.get::<_, Option<i64>>(10)?,
+                        "costEstimate": row.get::<_, Option<f64>>(11)?,
+                        "createdAt": row.get::<_, String>(12)?,
+                    }))
+                },
+            )
+            .optional()?;
+
+        let mut decisions_stmt = conn.prepare(
+            "SELECT id, content, confidence, created_at FROM meeting_decisions WHERE meeting_id = ?1 ORDER BY created_at ASC"
+        )?;
+        let decisions: Vec<serde_json::Value> = decisions_stmt
+            .query_map(params![meeting_id.clone()], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "content": row.get::<_, String>(1)?,
+                    "confidence": row.get::<_, f64>(2)?,
+                    "createdAt": row.get::<_, String>(3)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        let mut risks_stmt = conn.prepare(
+            "SELECT id, content, confidence, created_at FROM meeting_risks WHERE meeting_id = ?1 ORDER BY created_at ASC"
+        )?;
+        let risks: Vec<serde_json::Value> = risks_stmt
+            .query_map(params![meeting_id.clone()], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "content": row.get::<_, String>(1)?,
+                    "confidence": row.get::<_, f64>(2)?,
+                    "createdAt": row.get::<_, String>(3)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        let mut follow_ups_stmt = conn.prepare(
+            "SELECT id, content, confidence, created_at FROM meeting_follow_ups WHERE meeting_id = ?1 ORDER BY created_at ASC"
+        )?;
+        let follow_ups: Vec<serde_json::Value> = follow_ups_stmt
+            .query_map(params![meeting_id.clone()], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "content": row.get::<_, String>(1)?,
+                    "confidence": row.get::<_, f64>(2)?,
+                    "createdAt": row.get::<_, String>(3)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        let memory: Option<serde_json::Value> = conn
+            .query_row(
+                "SELECT status, embedding_model, embedding_version, artifact_hash, last_embedded_at, memory_context_used_count
+                 FROM meeting_memory WHERE meeting_id = ?1",
+                params![meeting_id.clone()],
+                |row| {
+                    Ok(serde_json::json!({
+                        "status": row.get::<_, String>(0)?,
+                        "embeddingModel": row.get::<_, Option<String>>(1)?,
+                        "embeddingVersion": row.get::<_, Option<String>>(2)?,
+                        "artifactHash": row.get::<_, Option<String>>(3)?,
+                        "lastEmbeddedAt": row.get::<_, Option<String>>(4)?,
+                        "memoryContextUsedCount": row.get::<_, i64>(5)?,
+                    }))
+                },
+            )
+            .optional()?;
+
+        let mut related_stmt = conn.prepare(
+            "SELECT id, related_meeting_id, related_title, related_start_time, similarity_score, match_reason,
+                    snippet_summary, snippet_decisions_json, snippet_risks_json, snippet_follow_ups_json, created_at
+             FROM meeting_related_meetings WHERE meeting_id = ?1 ORDER BY similarity_score DESC, created_at ASC"
+        )?;
+        let related_meetings: Vec<serde_json::Value> = related_stmt
+            .query_map(params![meeting_id.clone()], |row| {
+                let decisions_raw: String = row.get(7)?;
+                let risks_raw: String = row.get(8)?;
+                let follow_ups_raw: String = row.get(9)?;
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "meetingId": row.get::<_, String>(1)?,
+                    "title": row.get::<_, String>(2)?,
+                    "startTime": row.get::<_, Option<String>>(3)?,
+                    "similarityScore": row.get::<_, f64>(4)?,
+                    "matchReason": row.get::<_, String>(5)?,
+                    "snippetSummary": row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    "snippetDecisions": serde_json::from_str::<Vec<String>>(&decisions_raw).unwrap_or_default(),
+                    "snippetRisks": serde_json::from_str::<Vec<String>>(&risks_raw).unwrap_or_default(),
+                    "snippetFollowUps": serde_json::from_str::<Vec<String>>(&follow_ups_raw).unwrap_or_default(),
+                    "createdAt": row.get::<_, String>(10)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
         Ok(serde_json::json!({
             "meeting": meeting,
             "participants": participants,
@@ -1094,6 +1614,12 @@ impl Database {
             "actionItems": action_items,
             "highlights": highlights,
             "summaries": summaries,
+            "synthesis": synthesis,
+            "decisions": decisions,
+            "risks": risks,
+            "followUps": follow_ups,
+            "memory": memory,
+            "relatedMeetings": related_meetings,
         }))
     }
 
@@ -1105,6 +1631,94 @@ impl Database {
             "UPDATE meetings SET summary = ?1, updated_at = ?2 WHERE id = ?3",
             params![summary, now, meeting_id],
         )?;
+        Ok(())
+    }
+
+    pub fn upsert_meeting_memory(
+        &self,
+        meeting_id: String,
+        status: String,
+        embedding_model: Option<String>,
+        embedding_version: Option<String>,
+        artifact_hash: Option<String>,
+        last_embedded_at: Option<String>,
+        memory_context_used_count: Option<i64>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO meeting_memory (
+                meeting_id, status, embedding_model, embedding_version, artifact_hash,
+                last_embedded_at, memory_context_used_count
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(meeting_id) DO UPDATE SET
+                status = excluded.status,
+                embedding_model = excluded.embedding_model,
+                embedding_version = excluded.embedding_version,
+                artifact_hash = excluded.artifact_hash,
+                last_embedded_at = excluded.last_embedded_at,
+                memory_context_used_count = excluded.memory_context_used_count",
+            params![
+                meeting_id,
+                status,
+                embedding_model,
+                embedding_version,
+                artifact_hash,
+                last_embedded_at,
+                memory_context_used_count.unwrap_or(0),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn replace_related_meetings(
+        &self,
+        meeting_id: String,
+        items: Vec<(String, String, Option<String>, f64, String, String, Vec<String>, Vec<String>, Vec<String>)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM meeting_related_meetings WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (
+            related_meeting_id,
+            related_title,
+            related_start_time,
+            similarity_score,
+            match_reason,
+            snippet_summary,
+            snippet_decisions,
+            snippet_risks,
+            snippet_follow_ups,
+        ) in items
+        {
+            tx.execute(
+                "INSERT INTO meeting_related_meetings (
+                    id, meeting_id, related_meeting_id, related_title, related_start_time,
+                    similarity_score, match_reason, snippet_summary, snippet_decisions_json,
+                    snippet_risks_json, snippet_follow_ups_json, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id,
+                    related_meeting_id,
+                    related_title,
+                    related_start_time,
+                    similarity_score,
+                    match_reason,
+                    snippet_summary,
+                    serde_json::to_string(&snippet_decisions).unwrap_or_else(|_| "[]".to_string()),
+                    serde_json::to_string(&snippet_risks).unwrap_or_else(|_| "[]".to_string()),
+                    serde_json::to_string(&snippet_follow_ups).unwrap_or_else(|_| "[]".to_string()),
+                    now,
+                ],
+            )?;
+        }
+
+        tx.commit()?;
         Ok(())
     }
 
@@ -1182,6 +1796,30 @@ impl Database {
             params![meeting_id],
         )?;
         tx.execute(
+            "DELETE FROM meeting_decisions WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_risks WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_follow_ups WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_synthesis WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_memory WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_related_meetings WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
             "DELETE FROM meeting_participants WHERE meeting_id = ?1",
             params![meeting_id],
         )?;
@@ -1208,6 +1846,7 @@ impl Database {
         let action_items = detail["actionItems"].as_array();
         let summaries = detail["summaries"].as_array();
         let highlights = detail["highlights"].as_array();
+        let synthesis = detail["synthesis"].as_object();
 
         let mut md = String::new();
         md.push_str(&format!(
@@ -1220,7 +1859,23 @@ impl Database {
         ));
 
         // Summary
-        if let Some(sums) = summaries {
+        if let Some(synth) = synthesis {
+            md.push_str("## Summary\n\n");
+            md.push_str(synth["summaryFull"].as_str().unwrap_or_default());
+            md.push_str("\n\n");
+
+            if let Some(bullets) = synth["executiveBullets"].as_array() {
+                if !bullets.is_empty() {
+                    md.push_str("## Executive Bullets\n\n");
+                    for bullet in bullets {
+                        if let Some(text) = bullet.as_str() {
+                            md.push_str(&format!("- {}\n", text));
+                        }
+                    }
+                    md.push('\n');
+                }
+            }
+        } else if let Some(sums) = summaries {
             if !sums.is_empty() {
                 md.push_str("## Summary\n\n");
                 for s in sums {

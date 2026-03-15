@@ -15,12 +15,17 @@ pub fn generate_email_draft(
     let summaries = detail["summaries"].as_array();
     let action_items = detail["actionItems"].as_array();
 
-    let combined_summary = summaries
-        .map(|s| {
-            s.iter()
-                .filter_map(|x| x["summary"].as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
+    let combined_summary = detail["synthesis"]["summaryFull"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| value.trim().to_string())
+        .or_else(|| {
+            summaries.map(|s| {
+                s.iter()
+                    .filter_map(|x| x["summary"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
         })
         .unwrap_or_else(|| "Meeting summary not available.".to_string());
 

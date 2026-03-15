@@ -131,6 +131,12 @@ fn format_duration(start: Option<DateTime<Utc>>, end: Option<DateTime<Utc>>) -> 
 }
 
 fn extract_summary(detail: &serde_json::Value) -> String {
+    if let Some(summary_full) = detail["synthesis"]["summaryFull"].as_str() {
+        if !summary_full.trim().is_empty() {
+            return summary_full.trim().to_string();
+        }
+    }
+
     let combined = detail["summaries"]
         .as_array()
         .map(|summaries| {
@@ -178,7 +184,21 @@ fn clean_sentence(candidate: &str) -> String {
         .to_string()
 }
 
-fn extract_decisions(summary_text: &str, highlights: &[StructuredHighlight]) -> Vec<String> {
+fn extract_decisions(detail: &serde_json::Value, summary_text: &str, highlights: &[StructuredHighlight]) -> Vec<String> {
+    let direct = detail["decisions"]
+        .as_array()
+        .map(|items| {
+            items.iter()
+                .filter_map(|item| item["content"].as_str())
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !direct.is_empty() {
+        return direct;
+    }
+
     let mut seen = HashSet::new();
     let mut decisions = Vec::new();
     let decision_markers = [
@@ -267,11 +287,70 @@ fn extract_tags(detail: &serde_json::Value) -> Vec<String> {
 }
 
 fn extract_risks_and_blockers(highlights: &[StructuredHighlight]) -> Vec<String> {
-    highlights
+    let direct = highlights
         .iter()
         .filter(|highlight| matches!(highlight.label.as_str(), "Risk" | "Blocker"))
         .map(|highlight| format!("{}: {}", highlight.label, highlight.content))
-        .collect()
+        .collect::<Vec<_>>();
+    direct
+}
+
+fn extract_risks_and_blockers_from_detail(
+    detail: &serde_json::Value,
+    highlights: &[StructuredHighlight],
+) -> Vec<String> {
+    let direct = detail["risks"]
+        .as_array()
+        .map(|items| {
+            items.iter()
+                .filter_map(|item| item["content"].as_str())
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !direct.is_empty() {
+        return direct;
+    }
+
+    extract_risks_and_blockers(highlights)
+}
+
+fn extract_follow_up_context_direct(
+    detail: &serde_json::Value,
+    summary_text: &str,
+    highlights: &[StructuredHighlight],
+    tags: &[String],
+    auto_follow_up_detection: bool,
+) -> Vec<String> {
+    let direct = detail["followUps"]
+        .as_array()
+        .map(|items| {
+            items.iter()
+                .filter_map(|item| item["content"].as_str())
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !direct.is_empty() {
+        return direct;
+    }
+
+    extract_follow_up_context(summary_text, highlights, tags, auto_follow_up_detection)
+}
+
+fn extract_executive_bullets(detail: &serde_json::Value) -> Vec<String> {
+    detail["synthesis"]["executiveBullets"]
+        .as_array()
+        .map(|items| {
+            items.iter()
+                .filter_map(|item| item.as_str())
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
 }
 
 fn extract_follow_up_context(
@@ -365,12 +444,18 @@ pub fn build_structured_export(
         })
         .unwrap_or_default();
 
-    let decisions = extract_decisions(&summary_text, &highlights);
+    let decisions = extract_decisions(detail, &summary_text, &highlights);
     let action_items = extract_action_items(detail);
-    let risks_and_blockers = extract_risks_and_blockers(&highlights);
-    let follow_up_context =
-        extract_follow_up_context(&summary_text, &highlights, &tags, options.auto_follow_up_detection);
+    let risks_and_blockers = extract_risks_and_blockers_from_detail(detail, &highlights);
+    let follow_up_context = extract_follow_up_context_direct(
+        detail,
+        &summary_text,
+        &highlights,
+        &tags,
+        options.auto_follow_up_detection,
+    );
     let transcript_lines = extract_transcript_lines(detail);
+    let executive_bullets = extract_executive_bullets(detail);
 
     let mut metadata = Vec::new();
     if let Some(start_value) = start.as_ref() {
@@ -401,10 +486,16 @@ pub fn build_structured_export(
         label: "Status".to_string(),
         value: title_case_label(meeting["status"].as_str().unwrap_or("complete")),
     });
-    metadata.push(StructuredMetadataField {
-        label: "Source".to_string(),
-        value: "NextStop AI desktop app".to_string(),
-    });
+        metadata.push(StructuredMetadataField {
+            label: "Source".to_string(),
+            value: "NextStop AI desktop app".to_string(),
+        });
+    if !executive_bullets.is_empty() {
+        metadata.push(StructuredMetadataField {
+            label: "Executive Bullets".to_string(),
+            value: executive_bullets.join(" • "),
+        });
+    }
 
     StructuredMeetingExport {
         meeting_title,
