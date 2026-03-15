@@ -4,10 +4,10 @@
       "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
       "platform": "windows",
       "appVersion": "1.0.0",
-      "refreshTokenHash": "07452637ddc6d672b79d6cebe857d6c4d83a103f49d016ba0970a6b4d2b8d4ac",
-      "refreshTokenExpiresAt": "2026-04-14T10:58:44.309Z",
-      "refreshTokenIssuedAt": "2026-03-15T10:58:44.309Z",
-      "lastSeenAt": "2026-03-15T10:58:44.309Z"
+      "refreshTokenHash": "73b0801d62bd7009c033da7656ffb57fa3fa5aacb7a4aafbdb779e179c0bf48a",
+      "refreshTokenExpiresAt": "2026-04-14T14:58:54.464Z",
+      "refreshTokenIssuedAt": "2026-03-15T14:58:54.464Z",
+      "lastSeenAt": "2026-03-15T14:58:54.464Z"
     },
     "11111111-1111-4111-8111-111111111111": {
       "deviceId": "11111111-1111-4111-8111-111111111111",
@@ -57,7 +57,14 @@
       "memoryStatus": "failed",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "23679eb7-41dc-4001-bf13-234eb611451b": {
       "jobId": "23679eb7-41dc-4001-bf13-234eb611451b",
@@ -87,7 +94,14 @@
       "memoryStatus": "failed",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "798d7ce2-8d8b-46ac-a8cb-4bed7a6a1ad6": {
       "jobId": "798d7ce2-8d8b-46ac-a8cb-4bed7a6a1ad6",
@@ -117,7 +131,14 @@
       "memoryStatus": "failed",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "58c4683e-ea98-45d4-879f-eccc6086dac0": {
       "jobId": "58c4683e-ea98-45d4-879f-eccc6086dac0",
@@ -147,7 +168,14 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "622705f8-e247-4f29-bdf6-0a936db8310a": {
       "jobId": "622705f8-e247-4f29-bdf6-0a936db8310a",
@@ -177,7 +205,14 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "7d171e2d-114c-45c2-8dad-a788d68add8d": {
       "jobId": "7d171e2d-114c-45c2-8dad-a788d68add8d",
@@ -207,7 +242,14 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "371b14bc-b01e-41d9-852b-e06566f1a624": {
       "jobId": "371b14bc-b01e-41d9-852b-e06566f1a624",
@@ -237,7 +279,14 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "3284bbb2-8421-45ed-aed0-080362b2adae": {
       "jobId": "3284bbb2-8421-45ed-aed0-080362b2adae",
@@ -267,7 +316,14 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "b84eb58b-a056-46e5-ab20-08b0c2ab5681": {
       "jobId": "b84eb58b-a056-46e5-ab20-08b0c2ab5681",
@@ -308,7 +364,14 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "923179d3-6bcc-4a2f-9adc-e4b80f2f7b58": {
       "jobId": "923179d3-6bcc-4a2f-9adc-e4b80f2f7b58",
@@ -348,7 +411,14 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
     },
     "5db3db8e-b07c-4d49-a516-417cfd7b7030": {
       "jobId": "5db3db8e-b07c-4d49-a516-417cfd7b7030",
@@ -388,13 +458,97 @@
       "memoryStatus": "ready",
       "failedStage": null,
       "failedTarget": null,
-      "partialOutputAvailable": false
+      "partialOutputAvailable": false,
+      "correlationId": null,
+      "retryable": false,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": null
+    },
+    "a8a47436-d516-4ebd-9283-1fc78c99db67": {
+      "jobId": "a8a47436-d516-4ebd-9283-1fc78c99db67",
+      "meetingId": "phase2-fixture-meeting-001",
+      "transcriptHash": "f2ff35b973f92c5f8185180bbca06132f6fcc0e86b1f9c61dc991588ef87236f",
+      "status": "processing",
+      "stage": "embedding",
+      "acceptedAt": "2026-03-15T14:58:54.471Z",
+      "updatedAt": "2026-03-15T14:59:12.798Z",
+      "cacheHit": false,
+      "transcriptText": "Krishna: Thanks everyone for joining. The main goal today is to finalize the Phase 2 desktop rollout and confirm who owns each deliverable.\nAnanya: I reviewed the current build this morning. The AI pipeline is connected, but we still need a stronger test plan before we roll it to more users.\nRahul: From engineering, the desktop app is stable enough for internal testing. The only blocker is that the export retry flow needs a clearer error message.\nKrishna: Okay, decision one: we will ship the internal beta to the engineering team on Monday, March 18.\nAnanya: I can own the QA checklist. I will finish the release checklist by Sunday evening.\nRahul: I will update the retry error handling and review the gateway logs by tomorrow at 6 PM.\nKrishna: Good. Please also add one transcript fixture so we can validate summaries, risks, and action items without recording a real meeting.\nAnanya: There is one risk: if the OpenAI model allowlist is wrong in production, the extraction step will silently fail for users.\nRahul: Agreed. Another blocker is that we have not yet tested a long transcript with chunked extraction.\nKrishna: Then decision two: chunked extraction testing is mandatory before the customer demo.\nAnanya: Follow-up item: let us run one 30-minute mock meeting tomorrow at 4 PM and verify summaries, highlights, decisions, and tasks.\nRahul: I will prepare the mock transcript and upload the test evidence to Notion.\nKrishna: Perfect. Final action items are: Ananya owns the QA checklist for Sunday, Rahul owns retry handling for tomorrow 6 PM, and I will review the complete beta build on Monday morning.",
+      "title": "Phase 2 Extraction Test Meeting",
+      "tags": [
+        "Engineering",
+        "Release",
+        "Follow-up"
+      ],
+      "participants": [
+        "Krishna"
+      ],
+      "startTime": "2026-03-15T07:30:00+00:00",
+      "endTime": "2026-03-15T07:52:00+00:00",
+      "chunkCount": 13,
+      "speakerCount": 1,
+      "requestedTarget": "all",
+      "overallStatus": "processing",
+      "summaryStatus": "queued",
+      "tasksStatus": "queued",
+      "draftStatus": "not_generated",
+      "memoryStatus": "queued",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": true,
+      "correlationId": "91ef771f-aa94-42f3-abc3-8c350499be7c",
+      "retryable": true,
+      "userMessage": null,
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotentReuse": false,
+      "acceptedPolicyState": {
+        "gatewayHealth": "healthy",
+        "rolloutMode": "normal",
+        "requestedTarget": "all",
+        "capabilities": {
+          "analysis": {
+            "enabled": true,
+            "reason": "read_only_results",
+            "userMessage": "Fresh AI analysis is temporarily paused while existing results remain available."
+          },
+          "summary": {
+            "enabled": true,
+            "reason": "read_only_results",
+            "userMessage": "Summary regeneration is temporarily paused while existing results remain available."
+          },
+          "action_items": {
+            "enabled": true,
+            "reason": "read_only_results",
+            "userMessage": "Task regeneration is temporarily paused while existing results remain available."
+          },
+          "email_draft": {
+            "enabled": true,
+            "reason": "read_only_results",
+            "userMessage": "AI draft generation is temporarily paused. You can still use the fallback draft path."
+          },
+          "memory": {
+            "enabled": true,
+            "reason": "read_only_results",
+            "userMessage": "Meeting memory refresh is temporarily paused while existing context remains visible."
+          },
+          "premium_escalation": {
+            "enabled": true,
+            "reason": null,
+            "userMessage": null
+          }
+        },
+        "partialOutputBehavior": "preserve"
+      }
     }
   },
   "meetingJobs": {
     "f41a3410-d310-4dcc-921a-57327a57ac75": "798d7ce2-8d8b-46ac-a8cb-4bed7a6a1ad6",
     "2193e689-3ff6-4ca5-aac6-6c4af3f49950": "3284bbb2-8421-45ed-aed0-080362b2adae",
-    "phase2-fixture-meeting-001": "5db3db8e-b07c-4d49-a516-417cfd7b7030"
+    "phase2-fixture-meeting-001": "a8a47436-d516-4ebd-9283-1fc78c99db67"
   },
   "artifacts": {
     "2193e689-3ff6-4ca5-aac6-6c4af3f49950": {
@@ -486,7 +640,12 @@
         "startedAt": "2026-03-15T08:58:36.666Z",
         "completedAt": "2026-03-15T08:58:36.666Z",
         "updatedAt": "2026-03-15T08:58:36.666Z"
-      }
+      },
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotencyEnabled": true,
+      "acceptedPolicyState": null,
+      "diagnostics": null
     },
     "phase2-fixture-meeting-001": {
       "meetingId": "phase2-fixture-meeting-001",
@@ -649,7 +808,7 @@
           "target": "memory",
           "status": "ready",
           "artifactState": "ready",
-          "updatedAt": "2026-03-15T09:48:39.605Z",
+          "updatedAt": "2026-03-15T10:22:55.345Z",
           "errorCode": null,
           "errorMessage": null,
           "lastRegeneratedAt": null
@@ -674,7 +833,12 @@
         "startedAt": "2026-03-15T09:48:39.605Z",
         "completedAt": "2026-03-15T09:48:39.605Z",
         "updatedAt": "2026-03-15T09:48:39.605Z"
-      }
+      },
+      "gatewayHealth": "healthy",
+      "rolloutMode": "normal",
+      "idempotencyEnabled": true,
+      "acceptedPolicyState": null,
+      "diagnostics": null
     }
   },
   "memories": {
@@ -2233,5 +2397,102 @@
       "createdAt": "2026-03-15T10:12:09.159Z",
       "updatedAt": "2026-03-15T10:22:55.345Z"
     }
-  }
+  },
+  "idempotency": {
+    "phase2-fixture-meeting-001:f2ff35b973f92c5f8185180bbca06132f6fcc0e86b1f9c61dc991588ef87236f:all:phase6-analysis-v1:gpt-4.1-mini|gpt-4.1-mini|gpt-4.1|text-embedding-3-small": {
+      "key": "phase2-fixture-meeting-001:f2ff35b973f92c5f8185180bbca06132f6fcc0e86b1f9c61dc991588ef87236f:all:phase6-analysis-v1:gpt-4.1-mini|gpt-4.1-mini|gpt-4.1|text-embedding-3-small",
+      "meetingId": "phase2-fixture-meeting-001",
+      "jobId": "a8a47436-d516-4ebd-9283-1fc78c99db67",
+      "transcriptHash": "f2ff35b973f92c5f8185180bbca06132f6fcc0e86b1f9c61dc991588ef87236f",
+      "requestedTarget": "all",
+      "promptVersion": "phase6-analysis-v1",
+      "modelRoute": "gpt-4.1-mini|gpt-4.1-mini|gpt-4.1|text-embedding-3-small",
+      "correlationId": "91ef771f-aa94-42f3-abc3-8c350499be7c",
+      "createdAt": "2026-03-15T14:58:54.492Z",
+      "lastSeenAt": "2026-03-15T14:58:54.492Z",
+      "expiresAt": "2026-03-15T15:03:54.492Z"
+    }
+  },
+  "replayGuards": {},
+  "rateLimits": {},
+  "metrics": {
+    "counters": {
+      "auth_register_success": 3,
+      "last_policy_sync_at": 1773586266428,
+      "accepted_jobs": 1
+    },
+    "modelUsage": {},
+    "updatedAt": "2026-03-15T14:58:54.472Z"
+  },
+  "featureFlags": {
+    "analysisEnabled": true,
+    "summaryEnabled": true,
+    "tasksEnabled": true,
+    "draftEnabled": true,
+    "memoryEnabled": true,
+    "premiumEscalationEnabled": true,
+    "rolloutMode": "normal",
+    "updatedAt": "2026-03-15T14:16:38.861Z"
+  },
+  "diagnostics": {
+    "gatewayHealth": "healthy",
+    "message": null,
+    "updatedAt": "2026-03-15T14:16:38.861Z"
+  },
+  "audits": [
+    {
+      "id": "36456ed9-0456-4602-bbd0-bcf17a140032",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T14:29:51.989Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "ef07d35d-592a-45cc-b41b-ab383ec7a31e",
+      "type": "policy_sync",
+      "message": "Gateway policy was refreshed",
+      "createdAt": "2026-03-15T14:29:51.997Z",
+      "metadata": null
+    },
+    {
+      "id": "3b3d62d0-24ad-496c-a0f1-7b4e0073b52a",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T14:43:15.402Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "eeb35d0a-9e8c-4394-85d7-81bacddc6656",
+      "type": "policy_sync",
+      "message": "Gateway policy was refreshed",
+      "createdAt": "2026-03-15T14:43:15.410Z",
+      "metadata": null
+    },
+    {
+      "id": "82963183-87f7-4d65-9bd9-23280db0c641",
+      "type": "policy_sync",
+      "message": "Gateway policy was refreshed",
+      "createdAt": "2026-03-15T14:51:06.428Z",
+      "metadata": null
+    },
+    {
+      "id": "abdaa93f-1713-4184-8be9-dce5978765b8",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T14:58:54.466Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    }
+  ]
 }

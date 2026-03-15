@@ -81,6 +81,13 @@ fn upsert_meeting_ai_state(
     model_embedding: Option<String>,
     error_code: Option<String>,
     error_message: Option<String>,
+    gateway_health: Option<String>,
+    rollout_mode: Option<String>,
+    retryable: bool,
+    user_message: Option<String>,
+    correlation_id: Option<String>,
+    capabilities: Option<serde_json::Value>,
+    diagnostics_summary: Option<serde_json::Value>,
 ) -> Result<(), String> {
     db.upsert_meeting_ai_state(
         meeting_id.to_string(),
@@ -95,6 +102,13 @@ fn upsert_meeting_ai_state(
         model_embedding,
         error_code,
         error_message,
+        gateway_health,
+        rollout_mode,
+        retryable,
+        user_message,
+        correlation_id,
+        capabilities.and_then(|value| serde_json::to_string(&value).ok()),
+        diagnostics_summary.and_then(|value| serde_json::to_string(&value).ok()),
     )
     .map_err(|e| e.to_string())
 }
@@ -124,6 +138,13 @@ fn apply_ai_job_snapshot(
         None,
         job.error_code.clone(),
         job.error_message.clone(),
+        job.gateway_health.clone(),
+        job.rollout_mode.clone(),
+        job.retryable.unwrap_or(true),
+        job.user_message.clone(),
+        job.correlation_id.clone(),
+        None,
+        None,
     )?;
 
     replace_meeting_ai_targets(
@@ -391,6 +412,26 @@ fn apply_ai_artifact_bundle(
             .failure
             .as_ref()
             .and_then(|failure| failure.error_message.clone()),
+        artifacts.gateway_health.clone(),
+        artifacts.rollout_mode.clone(),
+        artifacts
+            .diagnostics
+            .as_ref()
+            .and_then(|value| value.get("retryable"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true),
+        artifacts
+            .diagnostics
+            .as_ref()
+            .and_then(|value| value.get("userMessage").or_else(|| value.get("user_message")))
+            .and_then(|value| value.as_str().map(|item| item.to_string())),
+        artifacts
+            .diagnostics
+            .as_ref()
+            .and_then(|value| value.get("correlationId").or_else(|| value.get("correlation_id")))
+            .and_then(|value| value.as_str().map(|item| item.to_string())),
+        artifacts.capabilities.clone(),
+        artifacts.diagnostics_summary.clone(),
     )?;
 
     let target_rows = if artifacts.target_states.is_empty() {
@@ -926,7 +967,12 @@ pub async fn get_ai_pipeline_policy(
     db: State<'_, Database>,
     gateway_session: State<'_, Mutex<crate::api::ai_gateway::GatewaySessionState>>,
 ) -> Result<crate::api::ai_gateway::GatewayPolicy, String> {
-    crate::api::ai_gateway::fetch_policy(&db, &gateway_session).await
+    let policy = crate::api::ai_gateway::fetch_policy(&db, &gateway_session).await?;
+    let _ = db.set_setting(
+        "ai_policy_last_sync".to_string(),
+        chrono::Utc::now().to_rfc3339(),
+    );
+    Ok(policy)
 }
 
 #[tauri::command]
@@ -967,6 +1013,19 @@ pub async fn queue_post_meeting_analysis(
         extraction_token_estimate: None,
         synthesis_token_estimate: None,
         cost_estimate: None,
+        correlation_id: queued.correlation_id.clone(),
+        retryable: Some(true),
+        user_message: None,
+        gateway_health: queued
+            .accepted_policy_state
+            .as_ref()
+            .and_then(|value| value.get("gatewayHealth").or_else(|| value.get("gateway_health")))
+            .and_then(|value| value.as_str().map(|item| item.to_string())),
+        rollout_mode: queued
+            .accepted_policy_state
+            .as_ref()
+            .and_then(|value| value.get("rolloutMode").or_else(|| value.get("rollout_mode")))
+            .and_then(|value| value.as_str().map(|item| item.to_string())),
     };
 
     upsert_ai_job_record(
@@ -1280,6 +1339,19 @@ pub async fn regenerate_ai_artifacts(
         extraction_token_estimate: None,
         synthesis_token_estimate: None,
         cost_estimate: None,
+        correlation_id: queued.correlation_id.clone(),
+        retryable: Some(true),
+        user_message: None,
+        gateway_health: queued
+            .accepted_policy_state
+            .as_ref()
+            .and_then(|value| value.get("gatewayHealth").or_else(|| value.get("gateway_health")))
+            .and_then(|value| value.as_str().map(|item| item.to_string())),
+        rollout_mode: queued
+            .accepted_policy_state
+            .as_ref()
+            .and_then(|value| value.get("rolloutMode").or_else(|| value.get("rollout_mode")))
+            .and_then(|value| value.as_str().map(|item| item.to_string())),
     };
 
     upsert_ai_job_record(
@@ -1359,6 +1431,41 @@ pub fn get_app_preference(
 
     db.get_setting(trimmed_key.to_string())
         .map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+pub struct UiPreferencesResponse {
+    mode: String,
+}
+
+#[tauri::command]
+pub fn get_ui_preferences(db: State<'_, Database>) -> Result<UiPreferencesResponse, String> {
+    let mode = db
+        .get_setting("ui_mode".to_string())
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| "simple".to_string());
+
+    let normalized = if mode.trim().eq_ignore_ascii_case("advanced") {
+        "advanced".to_string()
+    } else {
+        "simple".to_string()
+    };
+
+    Ok(UiPreferencesResponse { mode: normalized })
+}
+
+#[tauri::command]
+pub fn set_ui_preferences(db: State<'_, Database>, mode: String) -> Result<UiPreferencesResponse, String> {
+    let normalized = if mode.trim().eq_ignore_ascii_case("advanced") {
+        "advanced".to_string()
+    } else {
+        "simple".to_string()
+    };
+
+    db.set_setting("ui_mode".to_string(), normalized.clone())
+        .map_err(|e| e.to_string())?;
+
+    Ok(UiPreferencesResponse { mode: normalized })
 }
 
 #[tauri::command]

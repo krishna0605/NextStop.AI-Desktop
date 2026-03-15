@@ -331,4 +331,18 @@
       0 14px 30px rgba(65, 90, 178, 0.22),
       inset 0 0 0 1px rgba(248, 222, 79, 0.12);
   }
+
+  .brand-mode-toggle:hover,
+  .brand-mode-toggle:focus-visible {
+    transform: translateY(-1px) scale(1.02);
+    border-color: rgba(248, 222, 79, 0.26);
+    background-image:
+      radial-gradient(circle at 20% 20%, rgba(248, 222, 79, 0.16), transparent 38%),
+      radial-gradient(circle at 80% 80%, rgba(65, 90, 178, 0.20), transparent 42%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02));
+    box-shadow:
+      0 18px 42px rgba(65, 90, 178, 0.2),
+      0 0 24px rgba(241, 118, 53, 0.14),
+      inset 0 0 0 1px rgba(248, 222, 79, 0.1);
+  }
 }

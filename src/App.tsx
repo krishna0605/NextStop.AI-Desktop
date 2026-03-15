@@ -14,6 +14,7 @@ import { ReviewView } from './views/ReviewView';
 import { IntegrationsView } from './views/IntegrationsView';
 import { GoogleView } from './views/GoogleView';
 import { NotionView } from './views/NotionView';
+import { SimpleSettingsView } from './views/SimpleSettingsView';
 import { Toaster } from './components/ui/sonner';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card';
 import { Button } from './components/ui/button';
@@ -35,6 +36,7 @@ import { Separator } from './components/ui/separator';
 import { Alert, AlertDescription } from './components/ui/alert';
 import { TextGenerateEffect } from './components/ui/text-generate-effect';
 import { type AuthStatus, type AuthViewState, toAccountProfile } from './lib/auth';
+import { DEFAULT_UI_MODE, type UiMode } from './lib/uiMode';
 import {
   Activity,
   AlertCircle,
@@ -146,6 +148,24 @@ interface AiPipelinePolicy {
   default_synthesis_model?: string | null;
   escalation_model?: string | null;
   partial_output_behavior?: string | null;
+  gateway_health?: string | null;
+  rollout_mode?: string | null;
+  capabilities?: Record<string, { enabled?: boolean; reason?: string | null; userMessage?: string | null }> | null;
+  diagnostics_summary?: {
+    recentCriticalErrors?: number;
+    recentWarnings?: number;
+    queueHealth?: string;
+    lastPolicySync?: string;
+    featureFlagDenials?: number;
+    rateLimitRejections?: number;
+    quotaRejections?: number;
+  } | null;
+  rate_limit_policy?: {
+    window_seconds?: number;
+    max_requests?: number;
+    scope?: string;
+  } | null;
+  idempotency_enabled?: boolean | null;
   ui_capabilities?: {
     summary_regenerate?: boolean;
     tasks_regenerate?: boolean;
@@ -157,6 +177,10 @@ interface AiPipelinePolicy {
 
 interface TrayActionPayload {
   action?: string;
+}
+
+interface UiPreferences {
+  mode: UiMode;
 }
 
 interface SessionTemplatePreset {
@@ -233,7 +257,7 @@ const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
     label: 'OpenAI',
     description: 'Best for polished final summaries and flexible downstream workflows.',
     placeholder: 'sk-...',
-    defaultModel: 'gpt-4.1-mini',
+    defaultModel: 'gpt-4o-mini',
     keyLabel: 'LLM',
     supportsFallback: true,
   },
@@ -242,7 +266,7 @@ const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
     label: 'OpenRouter',
     description: 'Route across multiple models from one API key and use it as a fallback hub.',
     placeholder: 'sk-or-...',
-    defaultModel: 'openai/gpt-4.1-mini',
+    defaultModel: 'openai/gpt-4o-mini',
     keyLabel: 'Router',
     supportsFallback: true,
   },
@@ -315,8 +339,8 @@ const DEFAULT_PROVIDER_VISIBILITY = AI_PROVIDER_DEFINITIONS.reduce(
 );
 const DEFAULT_MODEL_ROUTING = {
   liveIntelligence: 'deepgram / nova-3',
-  finalSummary: 'openai / gpt-4.1-mini',
-  actionItems: 'openrouter / openai/gpt-4.1-mini',
+  finalSummary: 'openai / gpt-4o-mini',
+  actionItems: 'openrouter / openai/gpt-4o-mini',
   emailDrafts: 'anthropic / claude-3-5-sonnet-latest',
 };
 const DEFAULT_RECORDING_DEFAULTS = {
@@ -332,6 +356,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [currentView, setCurrentView] = useState('home');
   const [reviewMeetingId, setReviewMeetingId] = useState<string | null>(null);
+  const [uiMode, setUiMode] = useState<UiMode>(DEFAULT_UI_MODE);
 
   const [meetingId, setMeetingId] = useState<string | null>(null);
   const [meetingTitle, setMeetingTitle] = useState<string | null>(null);
@@ -432,6 +457,30 @@ function App() {
       void authConnectedPromise.then((unlisten) => unlisten());
       void authSignedOutPromise.then((unlisten) => unlisten());
       void authErrorPromise.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadUiPreferences = async () => {
+      try {
+        const preferences = await invoke<UiPreferences>('get_ui_preferences');
+        if (isMounted) {
+          setUiMode(preferences.mode === 'advanced' ? 'advanced' : DEFAULT_UI_MODE);
+        }
+      } catch (error) {
+        console.error('[UI Mode] Failed to load UI preferences:', error);
+        if (isMounted) {
+          setUiMode(DEFAULT_UI_MODE);
+        }
+      }
+    };
+
+    void loadUiPreferences();
+
+    return () => {
+      isMounted = false;
     };
   }, []);
 
@@ -635,6 +684,7 @@ function App() {
         nextAutoSyncToNotion,
         nextAiGatewayUrl,
         nextAiPipelinePolicy,
+        integrationStatuses,
       ] = await Promise.all([
         Promise.all(
           AI_PROVIDER_DEFINITIONS.map(async (provider) => [
@@ -662,6 +712,7 @@ function App() {
         invoke<string | null>('get_app_preference', { key: 'recording_default_auto_sync_notion' }),
         invoke<string | null>('get_app_preference', { key: 'ai_gateway_url' }),
         invoke<AiPipelinePolicy>('get_ai_pipeline_policy').catch(() => null as unknown as AiPipelinePolicy),
+        invoke<IntegrationStatus[]>('get_integration_status').catch(() => []),
       ]);
 
       const nextProviderKeys = { ...DEFAULT_PROVIDER_KEYS };
@@ -705,6 +756,8 @@ function App() {
       setAiGatewayUrl(nextAiGatewayUrl || 'http://127.0.0.1:8787');
       setAiPipelinePolicy(nextAiPipelinePolicy || null);
       setAiPipelineError(null);
+      setNotionConnected(Boolean(integrationStatuses.find((status) => status.provider === 'notion')?.connected));
+      setGoogleConnected(Boolean(integrationStatuses.find((status) => status.provider === 'google_calendar')?.connected));
     } catch (error) {
       console.error('[Settings] Failed to load AI workspace:', error);
       setAiPipelinePolicy(null);
@@ -730,6 +783,21 @@ function App() {
       }
     } finally {
       setIsTestingAiPipeline(false);
+    }
+  };
+
+  const changeUiMode = async (nextMode: UiMode) => {
+    const normalizedMode = nextMode === 'advanced' ? 'advanced' : 'simple';
+    const previousMode = uiMode;
+    setUiMode(normalizedMode);
+
+    try {
+      const response = await invoke<UiPreferences>('set_ui_preferences', { mode: normalizedMode });
+      setUiMode(response.mode === 'advanced' ? 'advanced' : 'simple');
+      toast.success(`${response.mode === 'advanced' ? 'Advanced' : 'Simple'} mode enabled`);
+    } catch (error) {
+      setUiMode(previousMode);
+      toast.error(`Failed to switch UI mode: ${error}`);
     }
   };
 
@@ -1199,8 +1267,9 @@ function App() {
       return (
         <ReviewView
           meetingId={reviewMeetingId}
+          uiMode={uiMode}
           onBack={() => {
-            setCurrentView('home');
+            setCurrentView(uiMode === 'simple' ? 'meetings' : 'home');
             setReviewMeetingId(null);
           }}
         />
@@ -1208,7 +1277,21 @@ function App() {
     }
 
     if (currentView === 'home') {
-      return <HomeView onNavigateToReview={handleNavigateToReview} />;
+      return (
+        <HomeView
+          onNavigateToReview={handleNavigateToReview}
+          uiMode={uiMode}
+          variant="home"
+          onStartSession={() => void openSessionLauncher()}
+          onOpenGoogle={() => setCurrentView('google')}
+          onOpenNotion={() => setCurrentView('notion')}
+          onOpenSettings={() => setCurrentView('settings')}
+          googleConnected={googleConnected}
+          notionConnected={notionConnected}
+          aiReady={Boolean(aiPipelinePolicy) && aiPipelinePolicy?.gateway_status !== 'missing_openai_key'}
+          accountProfile={accountProfile}
+        />
+      );
     }
 
     if (currentView === 'integrations') {
@@ -1221,14 +1304,45 @@ function App() {
     }
 
     if (currentView === 'google') {
-      return <GoogleView onNavigateToIntegrations={() => setCurrentView('integrations')} />;
+      return <GoogleView uiMode={uiMode} onNavigateToIntegrations={() => setCurrentView('integrations')} />;
     }
 
     if (currentView === 'notion') {
-      return <NotionView onNavigateToIntegrations={() => setCurrentView('integrations')} />;
+      return <NotionView uiMode={uiMode} onNavigateToIntegrations={() => setCurrentView('integrations')} />;
+    }
+
+    if (currentView === 'meetings' && uiMode === 'simple') {
+      return (
+        <HomeView
+          onNavigateToReview={handleNavigateToReview}
+          uiMode={uiMode}
+          variant="recordings"
+          onStartSession={() => void openSessionLauncher()}
+          onOpenGoogle={() => setCurrentView('google')}
+          googleConnected={googleConnected}
+          notionConnected={notionConnected}
+          aiReady={Boolean(aiPipelinePolicy) && aiPipelinePolicy?.gateway_status !== 'missing_openai_key'}
+          accountProfile={accountProfile}
+        />
+      );
     }
 
     if (currentView === 'settings') {
+      if (uiMode === 'simple') {
+        return (
+          <SimpleSettingsView
+            uiMode={uiMode}
+            onModeChange={(mode) => void changeUiMode(mode)}
+            accountProfile={accountProfile}
+            aiReady={Boolean(aiPipelinePolicy) && aiPipelinePolicy?.gateway_status !== 'missing_openai_key'}
+            googleConnected={googleConnected}
+            notionConnected={notionConnected}
+            audioInputDevice={dashboardStats?.audioInputDevice}
+            onRefreshPipeline={() => void refreshAiPipelinePolicy(true)}
+          />
+        );
+      }
+
       const selectedProvider =
         AI_PROVIDER_DEFINITIONS.find((provider) => provider.id === selectedSettingsProvider) ??
         AI_PROVIDER_DEFINITIONS[0];
@@ -1336,6 +1450,10 @@ function App() {
                         </p>
                         <p>Cache policy: Reuses unchanged meeting results</p>
                         <p>Cost visibility: Approximate meeting-level cost</p>
+                        <p>Gateway health: {aiPipelinePolicy?.gateway_health || 'unknown'}</p>
+                        <p>Rollout mode: {(aiPipelinePolicy?.rollout_mode || 'normal').replace('_', ' ')}</p>
+                        <p>Rate limits: {aiPipelinePolicy?.rate_limit_policy?.max_requests || 120} req / {aiPipelinePolicy?.rate_limit_policy?.window_seconds || 60}s</p>
+                        <p>Idempotency: {aiPipelinePolicy?.idempotency_enabled ? 'Replay protection enabled' : 'Unavailable'}</p>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-zinc-500">
                         <span className="rounded-full border border-white/[0.08] px-2 py-1">
@@ -1349,6 +1467,9 @@ function App() {
                         </span>
                         <span className="rounded-full border border-white/[0.08] px-2 py-1">
                           Backfill {aiPipelinePolicy?.backfill_mode || 'progressive'}
+                        </span>
+                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                          Gateway {(aiPipelinePolicy?.gateway_health || 'unknown').replace('_', ' ')}
                         </span>
                       </div>
                     </div>
@@ -1366,6 +1487,23 @@ function App() {
                       >
                         {isTestingAiPipeline ? 'Testing...' : 'Test AI Pipeline'}
                       </Button>
+                    </div>
+                  </div>
+                  <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Diagnostics</p>
+                    <div className="mt-3 space-y-2 text-sm text-zinc-300">
+                      <p>
+                        Recent gateway errors: {aiPipelinePolicy?.diagnostics_summary?.recentCriticalErrors ?? 0} critical / {aiPipelinePolicy?.diagnostics_summary?.recentWarnings ?? 0} warnings
+                      </p>
+                      <p>Queue health: {aiPipelinePolicy?.diagnostics_summary?.queueHealth || 'normal'}</p>
+                      <p>
+                        Last policy sync:{' '}
+                        {aiPipelinePolicy?.diagnostics_summary?.lastPolicySync
+                          ? new Date(aiPipelinePolicy.diagnostics_summary.lastPolicySync).toLocaleString()
+                          : 'unknown'}
+                      </p>
+                      <p>Feature-flag denials: {aiPipelinePolicy?.diagnostics_summary?.featureFlagDenials ?? 0}</p>
+                      <p>Rate-limit rejections: {aiPipelinePolicy?.diagnostics_summary?.rateLimitRejections ?? 0}</p>
                     </div>
                   </div>
                 </CardContent>
@@ -2336,7 +2474,13 @@ function App() {
 
   return (
     <div className="relative flex h-screen overflow-hidden bg-black font-sans text-white antialiased selection:bg-white/20">
-      <NavSidebar currentView={currentView} onNavigate={handleNavigate} isRecording={isRecording} />
+      <NavSidebar
+        currentView={currentView}
+        onNavigate={handleNavigate}
+        uiMode={uiMode}
+        onModeChange={(mode) => void changeUiMode(mode)}
+        isRecording={isRecording}
+      />
 
       <div className="flex min-w-0 flex-1 flex-col bg-black">
         {isTauriDesktop && (
@@ -2586,7 +2730,7 @@ function App() {
         </div>
       )}
 
-      {authViewState === 'authenticated' && currentView === 'meetings' && !isRecording && (
+      {authViewState === 'authenticated' && currentView === 'meetings' && uiMode === 'advanced' && !isRecording && (
         <div className="pointer-events-none fixed bottom-6 right-6 z-30">
           <Button
             onClick={() => void openSessionLauncher()}

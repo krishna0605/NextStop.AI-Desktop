@@ -22,6 +22,7 @@ export type AiArtifactState = 'ready' | 'cached' | 'regenerated' | 'failed' | 'n
 export type AiTargetStatus = 'idle' | 'queued' | 'processing' | 'ready' | 'failed' | 'not_generated';
 export type JobStage =
   | 'queued'
+  | 'policy_check'
   | 'validating'
   | 'normalizing'
   | 'extracting'
@@ -31,6 +32,44 @@ export type JobStage =
   | 'persisting'
   | 'complete'
   | 'failed';
+
+export type GatewayHealth = 'healthy' | 'degraded' | 'blocked';
+export type RolloutMode = 'normal' | 'degraded' | 'read_only_results' | 'blocked';
+export type CapabilityKey =
+  | 'analysis'
+  | 'summary'
+  | 'action_items'
+  | 'email_draft'
+  | 'memory'
+  | 'premium_escalation';
+export type GatewayErrorCode =
+  | 'auth_invalid'
+  | 'auth_expired'
+  | 'rate_limited'
+  | 'quota_exceeded'
+  | 'feature_disabled'
+  | 'idempotency_conflict'
+  | 'replay_rejected'
+  | 'provider_timeout'
+  | 'provider_unavailable'
+  | 'model_not_allowed'
+  | 'invalid_model_output'
+  | 'memory_unavailable'
+  | 'email_draft_not_available'
+  | 'artifact_not_found'
+  | 'transcript_missing'
+  | 'target_not_supported'
+  | 'gateway_degraded'
+  | 'gateway_unavailable'
+  | 'invalid_request'
+  | 'missing_authorization'
+  | 'invalid_access_token'
+  | 'invalid_refresh_token'
+  | 'refresh_token_expired'
+  | 'missing_meeting_id'
+  | 'missing_job_id'
+  | 'job_not_found'
+  | 'artifacts_not_found';
 
 export type HighlightLabel =
   | 'important'
@@ -116,12 +155,45 @@ export type TargetState = {
   lastRegeneratedAt?: string | null;
 };
 
+export type CapabilityState = {
+  enabled: boolean;
+  reason?: string | null;
+  userMessage?: string | null;
+};
+
+export type DiagnosticsSummary = {
+  recentCriticalErrors: number;
+  recentWarnings: number;
+  queueHealth: 'normal' | 'busy' | 'degraded';
+  lastPolicySync: string;
+  featureFlagDenials: number;
+  rateLimitRejections: number;
+  quotaRejections: number;
+};
+
+export type RateLimitPolicy = {
+  window_seconds: number;
+  max_requests: number;
+  scope: 'device_or_ip_and_route';
+};
+
+export type AcceptedPolicyState = {
+  gatewayHealth: GatewayHealth;
+  rolloutMode: RolloutMode;
+  requestedTarget: RegenerateTarget | 'memory';
+  capabilities: Record<CapabilityKey, CapabilityState>;
+  partialOutputBehavior: 'preserve';
+};
+
 export type FailureState = {
   failedStage?: JobStage | null;
   failedTarget?: RegenerateTarget | 'memory' | null;
-  errorCode?: string | null;
+  errorCode?: GatewayErrorCode | string | null;
   errorMessage?: string | null;
   partialOutputAvailable: boolean;
+  retryable?: boolean;
+  userMessage?: string | null;
+  correlationId?: string | null;
 };
 
 export type CostSnapshot = {
@@ -137,6 +209,13 @@ export type LastRunState = {
   startedAt: string;
   completedAt?: string | null;
   updatedAt: string;
+};
+
+export type ArtifactDiagnostics = {
+  correlationId?: string | null;
+  retryable?: boolean;
+  userMessage?: string | null;
+  lastSuccessfulRunAt?: string | null;
 };
 
 export type ArtifactBundle = {
@@ -174,6 +253,14 @@ export type ArtifactBundle = {
   failure?: FailureState;
   costSnapshot?: CostSnapshot;
   lastRun?: LastRunState;
+  gatewayHealth?: GatewayHealth;
+  rolloutMode?: RolloutMode;
+  capabilities?: Record<CapabilityKey, CapabilityState>;
+  diagnosticsSummary?: DiagnosticsSummary;
+  rateLimitPolicy?: RateLimitPolicy;
+  idempotencyEnabled?: boolean;
+  acceptedPolicyState?: AcceptedPolicyState | null;
+  diagnostics?: ArtifactDiagnostics | null;
 };
 
 export type JobRecord = {
@@ -185,7 +272,7 @@ export type JobRecord = {
   acceptedAt: string;
   updatedAt: string;
   cacheHit: boolean;
-  errorCode?: string;
+  errorCode?: GatewayErrorCode | string;
   errorMessage?: string;
   transcriptText?: string;
   title: string;
@@ -211,6 +298,72 @@ export type JobRecord = {
   failedStage?: JobStage | null;
   failedTarget?: RegenerateTarget | 'memory' | null;
   partialOutputAvailable?: boolean;
+  correlationId?: string | null;
+  retryable?: boolean;
+  userMessage?: string | null;
+  gatewayHealth?: GatewayHealth;
+  rolloutMode?: RolloutMode;
+  idempotentReuse?: boolean;
+  acceptedPolicyState?: AcceptedPolicyState | null;
+};
+
+export type IdempotencyRecord = {
+  key: string;
+  meetingId: string;
+  jobId: string;
+  transcriptHash: string;
+  requestedTarget: RegenerateTarget;
+  promptVersion: string;
+  modelRoute: string;
+  correlationId: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+};
+
+export type ReplayGuardRecord = {
+  key: string;
+  count: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+};
+
+export type RateLimitCounter = {
+  key: string;
+  count: number;
+  resetAt: string;
+};
+
+export type MetricsState = {
+  counters: Record<string, number>;
+  modelUsage: Record<string, { count: number; estimatedCost: number }>;
+  updatedAt: string;
+};
+
+export type FeatureFlags = {
+  analysisEnabled: boolean;
+  summaryEnabled: boolean;
+  tasksEnabled: boolean;
+  draftEnabled: boolean;
+  memoryEnabled: boolean;
+  premiumEscalationEnabled: boolean;
+  rolloutMode: RolloutMode;
+  updatedAt: string;
+};
+
+export type DiagnosticsSnapshot = {
+  gatewayHealth: GatewayHealth;
+  message?: string | null;
+  updatedAt: string;
+};
+
+export type AuditEvent = {
+  id: string;
+  type: string;
+  message: string;
+  createdAt: string;
+  metadata?: Record<string, unknown> | null;
 };
 
 export type StoreData = {
@@ -219,6 +372,13 @@ export type StoreData = {
   meetingJobs: Record<string, string>;
   artifacts: Record<string, ArtifactBundle>;
   memories: Record<string, MeetingMemoryRecord>;
+  idempotency: Record<string, IdempotencyRecord>;
+  replayGuards: Record<string, ReplayGuardRecord>;
+  rateLimits: Record<string, RateLimitCounter>;
+  metrics: MetricsState;
+  featureFlags: FeatureFlags;
+  diagnostics: DiagnosticsSnapshot;
+  audits: AuditEvent[];
 };
 
 export type GatewayPolicy = {
@@ -240,6 +400,12 @@ export type GatewayPolicy = {
   default_synthesis_model: string;
   escalation_model: string;
   partial_output_behavior: 'preserve';
+  gateway_health: GatewayHealth;
+  rollout_mode: RolloutMode;
+  capabilities: Record<CapabilityKey, CapabilityState>;
+  diagnostics_summary: DiagnosticsSummary;
+  rate_limit_policy: RateLimitPolicy;
+  idempotency_enabled: boolean;
   ui_capabilities: {
     summary_regenerate: true;
     tasks_regenerate: true;

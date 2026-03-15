@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import Fastify from 'fastify';
 import { Store } from './lib/store.js';
 import { QueueManager } from './lib/queue.js';
+import { getGatewayPolicy } from './lib/policy.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerMeetingRoutes } from './routes/meetings.js';
 
@@ -23,7 +24,16 @@ const app = Fastify({
   logger: {
     level: 'info',
     redact: {
-      paths: ['req.headers.authorization', 'body.refresh_token', 'response.refresh_token', 'body.transcript_text'],
+      paths: [
+        'req.headers.authorization',
+        'body.refresh_token',
+        'response.refresh_token',
+        'body.transcript_text',
+        'body.prompt',
+        'body.memory_document',
+        'body.email_draft.body',
+        'response.email_draft.body',
+      ],
       censor: '[REDACTED]',
     },
   },
@@ -31,8 +41,6 @@ const app = Fastify({
 
 const store = new Store();
 const queue = new QueueManager(store);
-
-const rateLimits = new Map<string, { count: number; resetAt: number }>();
 const localhostIps = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 function rateLimitMaxPerMinute() {
@@ -53,26 +61,35 @@ app.addHook('onRequest', async (request, reply) => {
   }
 
   const key = `${request.ip}:${request.url}`;
-  const now = Date.now();
-  const current = rateLimits.get(key);
-  if (!current || current.resetAt <= now) {
-    rateLimits.set(key, { count: 1, resetAt: now + 60_000 });
-    return;
-  }
-
-  current.count += 1;
-  if (current.count > rateLimitMaxPerMinute()) {
-    await reply.code(429).send({ error: 'rate_limited' });
+  const rateLimit = store.consumeRateLimit(key, 60, rateLimitMaxPerMinute());
+  if (!rateLimit.allowed) {
+    store.recordAuditEvent('rate_limit_denied', 'Request denied by gateway rate limit', {
+      ip: request.ip,
+      url: request.url,
+      count: rateLimit.count,
+    });
+    await reply.code(429).send({
+      error_code: 'rate_limited',
+      user_message: 'The AI gateway is receiving too many requests right now. Please retry in a moment.',
+      retryable: true,
+      correlation_id: request.id,
+    });
   }
 });
 
-app.get('/health', async () => ({
-  ok: true,
-  service: 'nextstop-ai-gateway',
-}));
+app.get('/health', async () => {
+  const policy = getGatewayPolicy(store);
+  return {
+    ok: policy.gateway_health !== 'blocked',
+    service: 'nextstop-ai-gateway',
+    gateway_health: policy.gateway_health,
+    rollout_mode: policy.rollout_mode,
+    diagnostics_summary: policy.diagnostics_summary,
+  };
+});
 
 registerAuthRoutes(app, store);
-registerMeetingRoutes(app, queue);
+registerMeetingRoutes(app, queue, store);
 
 const port = Number(process.env.PORT || 8787);
 app

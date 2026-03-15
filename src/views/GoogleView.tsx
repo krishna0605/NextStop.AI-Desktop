@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
+import { type UiMode } from '@/lib/uiMode';
 import {
   ArrowRight,
   Calendar,
@@ -52,6 +53,7 @@ interface ScheduledMeeting {
 
 interface GoogleViewProps {
   onNavigateToIntegrations: () => void;
+  uiMode?: UiMode;
 }
 
 function isGoogleReconnectRequiredError(error: unknown) {
@@ -90,7 +92,7 @@ function maxTimeValue(...values: Array<string | undefined>) {
   return validValues.length > 0 ? validValues[validValues.length - 1] : undefined;
 }
 
-export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations }) => {
+export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations, uiMode = 'advanced' }) => {
   const [googleConnected, setGoogleConnected] = useState(false);
   const [googleNeedsReconnect, setGoogleNeedsReconnect] = useState(false);
   const [googleWarningMessage, setGoogleWarningMessage] = useState('');
@@ -334,6 +336,47 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
     }
   };
 
+  const quickCreateGoogleMeet = async () => {
+    if (!googleConnected) {
+      toast.error('Connect Google Calendar in Integrations first.');
+      return;
+    }
+
+    const now = new Date();
+    const start = new Date(now.getTime() + 5 * 60 * 1000);
+    const end = new Date(start.getTime() + 30 * 60 * 1000);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+    try {
+      setIsCreatingGoogleMeet(true);
+      const result = await invoke<ScheduledMeeting>('create_google_meet_event', {
+        calendarId: selectedGoogleCalendarId || 'primary',
+        title: `NextStop AI Meeting - ${start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`,
+        description: 'Quick meeting created from NextStop AI simple mode.',
+        startDatetime: start.toISOString(),
+        endDatetime: end.toISOString(),
+        timeZone,
+        attendees: null,
+      });
+
+      setLatestCreatedMeeting(result);
+      toast.success('Google Meet created with your default settings');
+      await loadGoogleSchedulingData();
+    } catch (error) {
+      if (isGoogleReconnectRequiredError(error)) {
+        setGoogleConnected(false);
+        setGoogleNeedsReconnect(false);
+        setGoogleWarningMessage('');
+        setGoogleCalendars([]);
+        toast.error('Google Calendar needs to be reconnected. Open Integrations and connect Google again.');
+        return;
+      }
+      toast.error(`Failed to create Google Meet: ${error}`);
+    } finally {
+      setIsCreatingGoogleMeet(false);
+    }
+  };
+
   const openExternalUrl = async (url?: string | null) => {
     if (!url) {
       return;
@@ -381,6 +424,155 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
       className: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300',
     };
   };
+
+  if (uiMode === 'simple') {
+    return (
+      <ScrollArea className="h-full">
+        <div className="relative mx-auto max-w-[1080px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="flex flex-wrap items-start justify-between gap-4"
+          >
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight text-white">Google</h1>
+              <p className="mt-1.5 text-sm text-zinc-500">
+                Connect once, then create a Meet link in one click.
+              </p>
+            </div>
+
+            <Button
+              variant="outline"
+              onClick={onNavigateToIntegrations}
+              className="cursor-pointer gap-2 border-white/[0.06] text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              <ArrowRight className="h-4 w-4" />
+              Manage Integrations
+            </Button>
+          </motion.div>
+
+          {!googleConnected ? (
+            <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
+              <CardContent className="space-y-4 p-6">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-zinc-800">
+                    <Calendar className="h-5 w-5 text-zinc-200" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-semibold text-white">Google is not connected</h2>
+                    <p className="mt-1 text-sm text-zinc-500">
+                      Open Integrations to connect your calendar once. After that, simple mode can create Meet links for you.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  onClick={onNavigateToIntegrations}
+                  className="h-11 cursor-pointer gap-2 rounded-2xl bg-white font-semibold text-black hover:bg-zinc-200"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  Go To Integrations
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
+              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
+                <CardContent className="space-y-5 p-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-lg font-semibold text-white">One-click Google Meet</h2>
+                      <p className="mt-1 text-sm text-zinc-500">
+                        We use your saved calendar and create a meeting starting shortly from now.
+                      </p>
+                    </div>
+                    <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
+                      Connected
+                    </Badge>
+                  </div>
+
+                  <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Default Calendar</p>
+                    <p className="mt-2 text-sm font-medium text-white">
+                      {googleCalendars.find((calendar) => calendar.id === selectedGoogleCalendarId)?.summary || 'Primary Calendar'}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      Advanced mode lets you choose attendees, title, and exact meeting time.
+                    </p>
+                  </div>
+
+                  {googleNeedsReconnect && (
+                    <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 px-4 py-4 text-sm text-amber-200">
+                      {googleWarningMessage ||
+                        'The current Google access token works, but the app could not store a refresh token for long-term access.'}
+                    </div>
+                  )}
+
+                  <Button
+                    onClick={quickCreateGoogleMeet}
+                    disabled={isCreatingGoogleMeet}
+                    className="h-12 w-full cursor-pointer gap-2 rounded-2xl bg-white font-semibold text-black hover:bg-zinc-200 disabled:opacity-60"
+                  >
+                    {isCreatingGoogleMeet ? (
+                      <LoaderCircle className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Video className="h-4 w-4" />
+                    )}
+                    {isCreatingGoogleMeet ? 'Creating Meet Link...' : 'Create Meet Link'}
+                  </Button>
+                </CardContent>
+              </Card>
+
+              <div className="space-y-6">
+                {latestCreatedMeeting ? (
+                  <Card className="brand-card-blue border-sky-500/20 bg-sky-500/10">
+                    <CardContent className="space-y-4 p-6">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-sky-200">
+                        <Video className="h-4 w-4" />
+                        Latest meeting
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-white">{latestCreatedMeeting.title}</p>
+                        <p className="mt-1 text-xs text-sky-100/80">
+                          {formatMeetingWindow(latestCreatedMeeting.startTime, latestCreatedMeeting.endTime)}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          onClick={() => void openExternalUrl(latestCreatedMeeting.externalEventUrl)}
+                          className="cursor-pointer gap-2 border-white/[0.06] text-zinc-200 hover:bg-white/[0.04] hover:text-white"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Open Event
+                        </Button>
+                        <Button
+                          variant="outline"
+                          onClick={() => void openExternalUrl(latestCreatedMeeting.externalMeetUrl)}
+                          className="cursor-pointer gap-2 border-white/[0.06] text-zinc-200 hover:bg-white/[0.04] hover:text-white"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          Join Meet
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ) : null}
+
+                <Card className="brand-card-mixed border-white/[0.06] bg-[#111111]">
+                  <CardContent className="space-y-3 p-6">
+                    <p className="text-sm font-semibold text-white">Need more control?</p>
+                    <p className="text-sm leading-6 text-zinc-500">
+                      Switch to Advanced mode if you want custom titles, attendees, date selection, or full scheduling controls.
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+          )}
+        </div>
+      </ScrollArea>
+    );
+  }
 
   return (
     <ScrollArea className="h-full">

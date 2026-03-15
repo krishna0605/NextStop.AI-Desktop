@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
   DialogContent,
@@ -13,7 +14,20 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ChevronRight, FileText, LoaderCircle, Plus, Search, Trash2 } from 'lucide-react';
+import { type AccountProfile } from '@/lib/auth';
+import { type UiMode } from '@/lib/uiMode';
+import {
+  ChevronRight,
+  Chrome,
+  FileText,
+  LoaderCircle,
+  Play,
+  Plus,
+  Puzzle,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 
 interface MeetingListItem {
   id: string;
@@ -30,6 +44,16 @@ interface MeetingListItem {
 
 interface HomeViewProps {
   onNavigateToReview: (meetingId: string) => void;
+  uiMode?: UiMode;
+  variant?: 'home' | 'recordings';
+  onStartSession?: () => void;
+  onOpenGoogle?: () => void;
+  onOpenNotion?: () => void;
+  onOpenSettings?: () => void;
+  googleConnected?: boolean;
+  notionConnected?: boolean;
+  aiReady?: boolean;
+  accountProfile?: AccountProfile | null;
 }
 
 function formatMeetingDate(isoDate: string) {
@@ -105,7 +129,19 @@ function formatLastUpdated(date: Date | null) {
   return `${deltaHours} hr${deltaHours === 1 ? '' : 's'} ago`;
 }
 
-export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
+export const HomeView: React.FC<HomeViewProps> = ({
+  onNavigateToReview,
+  uiMode = 'advanced',
+  variant = 'home',
+  onStartSession,
+  onOpenGoogle,
+  onOpenNotion,
+  onOpenSettings,
+  googleConnected = false,
+  notionConnected = false,
+  aiReady = false,
+  accountProfile = null,
+}) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [meetings, setMeetings] = useState<MeetingListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -177,6 +213,268 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
     }
   };
 
+  const renderMeetingGrid = (compact = false) => {
+    if (isLoading) {
+      return (
+        <div className="flex min-h-[280px] items-center justify-center rounded-[22px] border border-white/[0.08] bg-[#04060c]">
+          <div className="flex items-center gap-3 text-sm text-zinc-400">
+            <LoaderCircle className="h-4 w-4 animate-spin" />
+            Loading recent meetings...
+          </div>
+        </div>
+      );
+    }
+
+    if (filteredMeetings.length === 0) {
+      return (
+        <div className="flex min-h-[280px] flex-col items-center justify-center rounded-[22px] border border-dashed border-white/[0.08] bg-[#04060c] px-6 text-center">
+          <h2 className="text-xl font-semibold text-white">
+            {meetings.length === 0 ? 'No meetings recorded yet' : 'No matching meetings found'}
+          </h2>
+          <p className="mt-3 max-w-md text-sm leading-relaxed text-zinc-500">
+            {meetings.length === 0
+              ? 'Start a recording and your latest meetings will appear here automatically.'
+              : 'Try a different search term to find a recording by title or summary.'}
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}>
+        <div className={`grid grid-cols-1 gap-4 ${compact ? 'xl:grid-cols-1 2xl:grid-cols-2' : 'md:grid-cols-2 2xl:grid-cols-3'}`}>
+          {filteredMeetings.map((meeting) => (
+            <div
+              key={meeting.id}
+              className="brand-card-mixed group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:bg-white/[0.02]"
+            >
+              <button
+                onClick={() => onNavigateToReview(meeting.id)}
+                className="flex flex-1 cursor-pointer flex-col justify-between text-left"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] border border-white/[0.05] bg-[#111521] transition-colors duration-200 group-hover:border-[rgba(248,222,79,0.16)] group-hover:bg-[rgba(54,85,185,0.16)]">
+                      <FileText className="h-5 w-5 text-zinc-300 transition-colors duration-200 group-hover:text-white" />
+                    </div>
+                    <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors duration-200 group-hover:text-[#f8de4f]" />
+                  </div>
+
+                  <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white transition-colors duration-200 group-hover:text-white">
+                    {meeting.title}
+                  </p>
+                  <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-zinc-400 transition-colors duration-200 group-hover:text-zinc-300">
+                    <span>{formatMeetingDate(meeting.startTime).replace('Recorded ', '')}</span>
+                    <span className="h-1 w-1 rounded-full bg-zinc-700" />
+                    <span>{formatDurationLabel(getMeetingDurationMs(meeting))}</span>
+                    <span className="h-1 w-1 rounded-full bg-zinc-700" />
+                    <span>{meeting.speakerCount} participant{meeting.speakerCount === 1 ? '' : 's'}</span>
+                  </p>
+                </div>
+
+                <div className="mt-5">
+                  {!!meeting.tags?.length && (
+                    <div className="mb-3 flex flex-wrap gap-1.5">
+                      {meeting.tags.slice(0, 3).map((tag) => (
+                        <span
+                          key={`${meeting.id}-${tag}`}
+                          className="rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="line-clamp-3 text-[13px] leading-[1.65] text-zinc-500">
+                    {meeting.summary?.trim()
+                      ? meeting.summary
+                      : 'No AI summary generated yet for this meeting.'}
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                    <span>{meeting.taskCount} tasks</span>
+                    <span>{meeting.chunkCount} segments</span>
+                    <span>{meeting.status}</span>
+                  </div>
+                </div>
+              </button>
+
+              {uiMode === 'advanced' && (
+                <div className="mt-4 flex justify-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setMeetingPendingDelete(meeting)}
+                    className="cursor-pointer gap-2 border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-red-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </motion.section>
+    );
+  };
+
+  if (uiMode === 'simple' && variant === 'home') {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-black">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
+          <motion.section
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mx-auto max-w-[1100px] space-y-6"
+          >
+            <div className="brand-card-blue rounded-[28px] border border-white/[0.06] bg-[#04060c] p-7 sm:p-9">
+              <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
+                Simple Mode
+              </Badge>
+              <h1 className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-white sm:text-4xl">
+                Welcome{accountProfile?.displayName ? `, ${accountProfile.displayName}` : ''} to NextStop AI
+              </h1>
+              <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-400 sm:text-base">
+                Record meetings, capture decisions, and sync the important parts automatically. This version keeps things guided and easy to navigate.
+              </p>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <Button
+                  onClick={onStartSession}
+                  className="h-12 cursor-pointer gap-2 rounded-2xl bg-white px-5 font-semibold text-black hover:bg-zinc-200"
+                >
+                  <Play className="h-4 w-4" />
+                  Start Recording
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={onOpenGoogle}
+                  className="h-12 cursor-pointer gap-2 rounded-2xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+                >
+                  <Chrome className="h-4 w-4" />
+                  {googleConnected ? 'Open Google' : 'Connect Google'}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={onOpenNotion}
+                  className="h-12 cursor-pointer gap-2 rounded-2xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+                >
+                  <Puzzle className="h-4 w-4" />
+                  {notionConnected ? 'Open Notion' : 'Connect Notion'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
+              <div className="brand-card-mixed rounded-[24px] border border-white/[0.06] bg-[#04060c] p-6">
+                <h2 className="text-lg font-semibold text-white">How it works</h2>
+                <div className="mt-5 space-y-4">
+                  {[
+                    'Start a session and let NextStop AI capture the meeting locally.',
+                    'Open the meeting review to see the summary, tasks, and decisions.',
+                    'Copy, email, or sync the final output in one click.',
+                  ].map((step, index) => (
+                    <div key={step} className="flex items-start gap-3">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-500/20 bg-sky-500/10 text-sm font-semibold text-sky-200">
+                        {index + 1}
+                      </div>
+                      <p className="pt-1 text-sm leading-6 text-zinc-400">{step}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="brand-card-blue rounded-[24px] border border-white/[0.06] bg-[#04060c] p-6">
+                <h2 className="text-lg font-semibold text-white">Status</h2>
+                <div className="mt-5 space-y-3">
+                  {[
+                    { label: 'Account', value: accountProfile ? 'Signed in' : 'Not signed in', ready: Boolean(accountProfile) },
+                    { label: 'AI Pipeline', value: aiReady ? 'Ready' : 'Needs attention', ready: aiReady },
+                    { label: 'Google', value: googleConnected ? 'Connected' : 'Not connected', ready: googleConnected },
+                    { label: 'Notion', value: notionConnected ? 'Connected' : 'Not connected', ready: notionConnected },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-3"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-white">{item.label}</p>
+                        <p className="mt-1 text-xs text-zinc-500">{item.value}</p>
+                      </div>
+                      <Badge className={item.ready ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'}>
+                        {item.ready ? 'Ready' : 'Setup'}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+                <Button
+                  variant="outline"
+                  onClick={onOpenSettings}
+                  className="mt-5 h-11 w-full cursor-pointer rounded-2xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+                >
+                  <ShieldCheck className="mr-2 h-4 w-4" />
+                  Open Settings
+                </Button>
+              </div>
+            </div>
+          </motion.section>
+        </div>
+      </div>
+    );
+  }
+
+  if (uiMode === 'simple' && variant === 'recordings') {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-black">
+        <motion.header
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex shrink-0 flex-col gap-5 border-b border-white/[0.08] px-4 py-5 sm:px-6 lg:px-8"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-white lg:text-[32px]">
+                Recordings
+              </h1>
+              <p className="mt-2 text-sm text-zinc-500">
+                Start a session, search past meetings, and open any review in one place.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                onClick={onStartSession}
+                className="brand-float-button-gold h-[44px] rounded-[14px] border border-[rgba(248,222,79,0.12)] bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200"
+              >
+                <Play className="h-4 w-4" />
+                Start Session
+              </Button>
+              <Button
+                variant="outline"
+                onClick={onOpenGoogle}
+                className="h-[44px] rounded-[14px] border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+              >
+                <Chrome className="h-4 w-4" />
+                Quick Google Meet
+              </Button>
+            </div>
+          </div>
+          <div className="relative min-w-0 max-w-[420px]">
+            <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search recordings..."
+              className="h-[44px] rounded-[14px] border-white/[0.08] bg-[#03050b] pl-11 pr-4 text-sm text-zinc-200 placeholder:text-zinc-600 [&:focus-visible]:ring-white/20"
+            />
+          </div>
+        </motion.header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
+          {renderMeetingGrid(true)}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-black">
       <motion.header
@@ -199,7 +497,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
             />
           </div>
 
-          <Button className="brand-float-button-gold h-[44px] rounded-[14px] border border-[rgba(248,222,79,0.12)] bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200">
+          <Button
+            onClick={onStartSession}
+            className="brand-float-button-gold h-[44px] rounded-[14px] border border-[rgba(248,222,79,0.12)] bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200"
+          >
             <Plus className="h-4 w-4" />
             New Recording
           </Button>
@@ -207,98 +508,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigateToReview }) => {
       </motion.header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
-        {isLoading ? (
-          <div className="flex min-h-[280px] items-center justify-center rounded-[22px] border border-white/[0.08] bg-[#04060c]">
-            <div className="flex items-center gap-3 text-sm text-zinc-400">
-              <LoaderCircle className="h-4 w-4 animate-spin" />
-              Loading recent meetings...
-            </div>
-          </div>
-        ) : filteredMeetings.length > 0 ? (
-          <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
-              {filteredMeetings.map((meeting) => (
-                <div
-                  key={meeting.id}
-                  className="brand-card-mixed group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:bg-white/[0.02]"
-                >
-                  <button
-                    onClick={() => onNavigateToReview(meeting.id)}
-                    className="flex flex-1 cursor-pointer flex-col justify-between text-left"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] border border-white/[0.05] bg-[#111521] transition-colors duration-200 group-hover:border-[rgba(248,222,79,0.16)] group-hover:bg-[rgba(54,85,185,0.16)]">
-                          <FileText className="h-5 w-5 text-zinc-300 transition-colors duration-200 group-hover:text-white" />
-                        </div>
-                        <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors duration-200 group-hover:text-[#f8de4f]" />
-                      </div>
-
-                      <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white transition-colors duration-200 group-hover:text-white">
-                        {meeting.title}
-                      </p>
-                      <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-zinc-400 transition-colors duration-200 group-hover:text-zinc-300">
-                        <span>{formatMeetingDate(meeting.startTime).replace('Recorded ', '')}</span>
-                        <span className="h-1 w-1 rounded-full bg-zinc-700" />
-                        <span>{formatDurationLabel(getMeetingDurationMs(meeting))}</span>
-                        <span className="h-1 w-1 rounded-full bg-zinc-700" />
-                        <span>{meeting.speakerCount} participant{meeting.speakerCount === 1 ? '' : 's'}</span>
-                      </p>
-                    </div>
-
-                    <div className="mt-5">
-                      {!!meeting.tags?.length && (
-                        <div className="mb-3 flex flex-wrap gap-1.5">
-                          {meeting.tags.slice(0, 3).map((tag) => (
-                            <span
-                              key={`${meeting.id}-${tag}`}
-                              className="rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      <p className="line-clamp-3 text-[13px] leading-[1.65] text-zinc-500">
-                        {meeting.summary?.trim()
-                          ? meeting.summary
-                          : 'No AI summary generated yet for this meeting.'}
-                      </p>
-                      <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                        <span>{meeting.taskCount} tasks</span>
-                        <span>{meeting.chunkCount} segments</span>
-                        <span>{meeting.status}</span>
-                      </div>
-                    </div>
-                  </button>
-
-                  <div className="mt-4 flex justify-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setMeetingPendingDelete(meeting)}
-                      className="cursor-pointer gap-2 border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-red-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </motion.section>
-        ) : (
-          <div className="flex min-h-[280px] flex-col items-center justify-center rounded-[22px] border border-dashed border-white/[0.08] bg-[#04060c] px-6 text-center">
-            <h2 className="text-xl font-semibold text-white">
-              {meetings.length === 0 ? 'No meetings recorded yet' : 'No matching meetings found'}
-            </h2>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-zinc-500">
-              {meetings.length === 0
-                ? 'Start a recording and your latest meetings will appear here automatically.'
-                : 'Try a different search term to find a recording by title or summary.'}
-            </p>
-          </div>
-        )}
+        {renderMeetingGrid()}
       </div>
 
       <motion.footer

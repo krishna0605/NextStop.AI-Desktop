@@ -140,24 +140,49 @@ export class QueueManager {
     return 'failed';
   }
 
-  private classifyFailure(error: unknown): { errorCode: string; errorMessage: string } {
+  private classifyFailure(error: unknown): { errorCode: string; errorMessage: string; internalDetail: string; retryable: boolean } {
     const message = error instanceof Error ? error.message : String(error);
     const normalized = message.toLowerCase();
 
     if (normalized.includes('timeout')) {
-      return { errorCode: 'openai_timeout', errorMessage: message };
+      return {
+        errorCode: 'provider_timeout',
+        errorMessage: 'The AI provider timed out while processing this meeting. Please retry.',
+        internalDetail: message,
+        retryable: true,
+      };
     }
     if (normalized.includes('model_not_found') || normalized.includes('does not have access to model')) {
-      return { errorCode: 'model_not_allowed', errorMessage: message };
+      return {
+        errorCode: 'model_not_allowed',
+        errorMessage: 'The configured AI model is not available for this project. Please update the gateway policy.',
+        internalDetail: message,
+        retryable: false,
+      };
     }
     if (normalized.includes('invalid json') || normalized.includes('invalid model output')) {
-      return { errorCode: 'invalid_model_output', errorMessage: message };
+      return {
+        errorCode: 'invalid_model_output',
+        errorMessage: 'The AI provider returned an invalid structured response. Please retry.',
+        internalDetail: message,
+        retryable: true,
+      };
     }
     if (normalized.includes('transcript') && normalized.includes('missing')) {
-      return { errorCode: 'transcript_missing', errorMessage: message };
+      return {
+        errorCode: 'transcript_missing',
+        errorMessage: 'No transcript is available for this meeting yet.',
+        internalDetail: message,
+        retryable: false,
+      };
     }
 
-    return { errorCode: 'gateway_unavailable', errorMessage: message };
+    return {
+      errorCode: 'gateway_unavailable',
+      errorMessage: 'The AI gateway could not complete this request right now. Please retry shortly.',
+      internalDetail: message,
+      retryable: true,
+    };
   }
 
   private createFailureState(
@@ -185,6 +210,9 @@ export class QueueManager {
         errorCode,
         errorMessage,
         partialOutputAvailable: true,
+        retryable: true,
+        userMessage: errorMessage,
+        correlationId: job.correlationId ?? null,
       },
       lastRun: {
         requestedTarget: job.requestedTarget ?? 'all',
@@ -212,6 +240,9 @@ export class QueueManager {
         errorCode: null,
         errorMessage: null,
         partialOutputAvailable: true,
+        retryable: true,
+        userMessage: null,
+        correlationId: job.correlationId ?? null,
       },
       costSnapshot: overrides.costSnapshot ?? {
         approximateTotalCost: overrides.costEstimate ?? bundle.costEstimate,
@@ -349,6 +380,8 @@ export class QueueManager {
         overallStatus: 'cached_complete',
       };
       this.store.upsertJob(cached);
+      this.store.incrementMetric('accepted_jobs');
+      this.store.incrementMetric('cache_hits');
       return cached;
     }
 
@@ -382,6 +415,7 @@ export class QueueManager {
     };
 
     this.store.upsertJob(record);
+    this.store.incrementMetric('accepted_jobs');
     void this.process(record.jobId);
     return record;
   }
@@ -706,12 +740,14 @@ export class QueueManager {
         errorCode: undefined,
         errorMessage: undefined,
       });
+      this.store.incrementMetric('completed_jobs');
+      this.store.recordModelUsage(nextBundle.synthesisModel, 'email_draft', draftResult.costEstimate);
       return nextBundle;
     } catch (error) {
       const failure = this.classifyFailure(error);
       const failedBundle = this.createFailureState(bundle, 'email_draft', existing, failure.errorCode, failure.errorMessage);
       this.store.upsertArtifacts(failedBundle);
-      this.fail(existing.jobId, failure.errorCode, failure.errorMessage, {
+      this.fail(existing.jobId, failure.errorCode, failure.errorMessage, failure.internalDetail, {
         draftStatus: 'failed',
         failedStage: 'drafting',
         failedTarget: 'email_draft',
@@ -748,6 +784,7 @@ export class QueueManager {
     jobId: string,
     errorCode: string,
     errorMessage: string,
+    internalDetail?: string,
     patch: Partial<JobRecord> = {},
   ) {
     const existing = this.store.getJob(jobId);
@@ -776,7 +813,8 @@ export class QueueManager {
         partialOutputAvailable,
       });
     }
-    console.error(`[AI Gateway] ${jobId} failed: ${errorCode} - ${errorMessage}`);
+    this.store.incrementMetric(partialOutputAvailable ? 'partial_failures' : 'failed_jobs');
+    console.error(`[AI Gateway] ${jobId} failed: ${errorCode} - ${internalDetail ?? errorMessage}`);
   }
 
   private async process(jobId: string) {
@@ -786,7 +824,7 @@ export class QueueManager {
     }
 
     if (!queued.transcriptText?.trim()) {
-      this.fail(jobId, 'transcript_missing', 'No transcript is available for extraction', {
+      this.fail(jobId, 'transcript_missing', 'No transcript is available for extraction', undefined, {
         failedStage: 'validating',
       });
       return;
@@ -796,7 +834,7 @@ export class QueueManager {
       if (queued.requestedTarget === 'summary' || queued.requestedTarget === 'action_items') {
         const existingBundle = this.store.getArtifacts(queued.meetingId);
         if (!existingBundle) {
-          this.fail(jobId, 'artifact_not_found', 'No existing artifacts are available for targeted regeneration', {
+          this.fail(jobId, 'artifact_not_found', 'No existing artifacts are available for targeted regeneration', undefined, {
             failedStage: 'validating',
             failedTarget: queued.requestedTarget,
           });
@@ -829,6 +867,9 @@ export class QueueManager {
           failedTarget: null,
           partialOutputAvailable: true,
         });
+        this.store.incrementMetric('completed_jobs');
+        this.store.recordModelUsage(targetBundle.extractionModel, queued.requestedTarget ?? 'all', targetBundle.costEstimate);
+        this.store.recordModelUsage(targetBundle.synthesisModel, 'summary', targetBundle.costEstimate);
         return;
       }
 
@@ -999,6 +1040,10 @@ export class QueueManager {
         failedTarget: null,
         partialOutputAvailable: true,
       });
+      this.store.incrementMetric('completed_jobs');
+      this.store.recordModelUsage(hydratedArtifacts.extractionModel, 'analysis', hydratedArtifacts.costEstimate);
+      this.store.recordModelUsage(hydratedArtifacts.synthesisModel, 'summary', hydratedArtifacts.costEstimate);
+      this.store.recordModelUsage(hydratedArtifacts.embeddingModel, 'memory', hydratedArtifacts.costEstimate);
     } catch (error) {
       const failure = this.classifyFailure(error);
       const existingBundle = this.store.getArtifacts(queued.meetingId);
@@ -1020,7 +1065,7 @@ export class QueueManager {
         );
         this.store.upsertArtifacts(failedBundle);
       }
-      this.fail(jobId, failure.errorCode, failure.errorMessage, {
+      this.fail(jobId, failure.errorCode, failure.errorMessage, failure.internalDetail, {
         failedStage: this.store.getJob(jobId)?.stage ?? 'failed',
       });
     }

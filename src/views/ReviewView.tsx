@@ -12,12 +12,14 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { type UiMode } from '@/lib/uiMode';
 import { buildParticipantVisualMap } from '@/lib/participantLabels';
 import { ArrowLeft, Check, CheckCircle2, PencilLine, Radio, Users, X } from 'lucide-react';
 
 interface ReviewViewProps {
   meetingId: string;
   onBack: () => void;
+  uiMode?: UiMode;
 }
 
 interface MeetingParticipant {
@@ -61,6 +63,21 @@ interface MeetingDetail {
     modelEmbedding?: string | null;
     errorCode?: string | null;
     errorMessage?: string | null;
+    gatewayHealth?: string | null;
+    rolloutMode?: string | null;
+    retryable?: boolean;
+    userMessage?: string | null;
+    correlationId?: string | null;
+    capabilities?: Record<string, { enabled?: boolean; reason?: string | null; userMessage?: string | null }> | null;
+    diagnosticsSummary?: {
+      recentCriticalErrors?: number;
+      recentWarnings?: number;
+      queueHealth?: string;
+      lastPolicySync?: string;
+      featureFlagDenials?: number;
+      rateLimitRejections?: number;
+      quotaRejections?: number;
+    } | null;
     updatedAt?: string;
   } | null;
   aiTargets?: Array<{
@@ -159,9 +176,14 @@ interface AiJobStatus {
   requestedTarget?: string | null;
   aiState?: MeetingDetail['aiState'];
   aiTargets?: NonNullable<MeetingDetail['aiTargets']>;
+  correlationId?: string | null;
+  retryable?: boolean | null;
+  userMessage?: string | null;
+  gatewayHealth?: string | null;
+  rolloutMode?: string | null;
 }
 
-export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => {
+export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMode = 'advanced' }) => {
   const pageScrollRef = useRef<HTMLDivElement | null>(null);
   const lastAutoMemoryMeetingRef = useRef<string | null>(null);
   const [meetingData, setMeetingData] = useState<MeetingDetail | null>(null);
@@ -177,6 +199,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const [aiJob, setAiJob] = useState<AiJobStatus | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isMemoryLoading, setIsMemoryLoading] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const suggestedTags = ['Engineering', 'Product', 'Sales', 'Leadership', 'Follow-up', 'Release'];
 
@@ -435,6 +458,14 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
     effectiveAiState?.errorMessage ||
     aiJob?.errorMessage ||
     null;
+  const diagnosticsMessage =
+    effectiveAiState?.userMessage ||
+    aiJob?.userMessage ||
+    failureMessage;
+  const gatewayHealth = effectiveAiState?.gatewayHealth || aiJob?.gatewayHealth || 'healthy';
+  const rolloutMode = effectiveAiState?.rolloutMode || aiJob?.rolloutMode || 'normal';
+  const aiCapabilities = effectiveAiState?.capabilities ?? null;
+  const diagnosticsSummary = effectiveAiState?.diagnosticsSummary ?? null;
   const participantVisualMap = buildParticipantVisualMap(
     participants.map((participant) => participant.id),
   );
@@ -536,6 +567,271 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
       setIsMemoryLoading(false);
     }
   };
+
+  const quickSyncToNotion = async () => {
+    if (!hasNotion) {
+      toast.error('Connect Notion first.');
+      return;
+    }
+
+    try {
+      const config = await invoke<{ parentPageId?: string | null; parentPageTitle?: string | null }>('get_notion_config');
+      const result = await invoke<{ externalUrl?: string | null; message: string }>('export_to_notion', {
+        meetingId,
+        parentPageId: config.parentPageId || null,
+        parentPageTitle: config.parentPageTitle || null,
+        pageTitle: null,
+      });
+      toast.success(result.message || 'Synced to Notion');
+      if (result.externalUrl) {
+        await invoke('open_external_url', { url: result.externalUrl });
+      }
+    } catch (error) {
+      toast.error(`Failed to sync to Notion: ${error}`);
+    }
+  };
+
+  const quickCopyMarkdown = async () => {
+    try {
+      const markdown = await invoke<string>('export_meeting_markdown', { meetingId });
+      await navigator.clipboard.writeText(markdown);
+      toast.success('Meeting notes copied');
+    } catch (error) {
+      toast.error(`Failed to copy meeting notes: ${error}`);
+    }
+  };
+
+  const quickEmailMeeting = async () => {
+    try {
+      const draft = await invoke<{ subject: string; body: string; suggestedRecipients: string[] }>('generate_email_draft', { meetingId });
+      await invoke('open_mailto', {
+        recipients: draft.suggestedRecipients,
+        subject: draft.subject,
+        body: draft.body,
+      });
+      toast.success('Email client opened');
+    } catch (error) {
+      toast.error(`Failed to prepare email draft: ${error}`);
+    }
+  };
+
+  if (uiMode === 'simple') {
+    return (
+      <div
+        ref={pageScrollRef}
+        className="flex h-full min-h-0 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-none p-5 pb-24 sm:p-7 sm:pb-28"
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="ghost" size="sm" onClick={onBack} className="cursor-pointer gap-1.5 text-zinc-400 hover:text-white">
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xl font-semibold text-zinc-100 sm:text-2xl">
+              {meetingData.meeting.title}
+            </p>
+            <p className="mt-1 text-sm text-zinc-500">
+              {new Date(meetingData.meeting.startTime).toLocaleString()}
+            </p>
+          </div>
+          <Badge className={isActive ? 'border-red-500/20 bg-red-500/10 text-red-400' : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400'}>
+            {isActive ? 'Live' : 'Complete'}
+          </Badge>
+        </div>
+
+        <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-base font-semibold text-zinc-100">Meeting Summary</p>
+              <p className="mt-2 text-sm leading-6 text-zinc-300">
+                {synthesis?.summaryShort || meetingData.meeting.summary || 'No AI summary generated yet for this meeting.'}
+              </p>
+            </div>
+            <Badge className={aiStatusTone}>
+              {overallAiStatus.replace('_', ' ')}
+            </Badge>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={() => void (aiJob ? retryAiAnalysis() : queueAiAnalysis())}
+              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+            >
+              Retry AI
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void quickSyncToNotion()}
+              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+            >
+              Sync to Notion
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void quickCopyMarkdown()}
+              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+            >
+              Copy
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void quickEmailMeeting()}
+              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
+            >
+              Email
+            </Button>
+          </div>
+        </div>
+
+        {synthesis?.executiveBullets?.length ? (
+          <div className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <p className="text-base font-semibold text-zinc-100">Key Takeaways</p>
+            <div className="mt-4 space-y-3">
+              {synthesis.executiveBullets.map((bullet) => (
+                <div key={bullet} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                  {bullet}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Action Items</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.actionItems?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.actionItems || []).length > 0 ? (
+                (meetingData.actionItems || []).map((item: any) => (
+                  <div key={item.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                    <p className="text-sm font-medium text-zinc-100">{item.description}</p>
+                    <p className="mt-2 text-xs text-zinc-500">
+                      {[item.assignee, item.dueDate].filter(Boolean).join(' • ') || 'No owner or due date'}
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No action items extracted yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Decisions</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.decisions?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.decisions || []).length > 0 ? (
+                (meetingData.decisions || []).map((decision) => (
+                  <div key={decision.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                    {decision.content}
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No decisions detected yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Risks</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.risks?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.risks || []).length > 0 ? (
+                (meetingData.risks || []).map((risk) => (
+                  <div key={risk.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                    {risk.content}
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No risks extracted yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Follow-Ups</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.followUps?.length || 0}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.followUps || []).length > 0 ? (
+                (meetingData.followUps || []).map((item) => (
+                  <div key={item.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                    {item.content}
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No follow-up context extracted yet.</p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <details className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+          <summary className="cursor-pointer list-none text-base font-semibold text-zinc-100">
+            More details
+          </summary>
+          <div className="mt-4 space-y-4">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+              <AudioScrubber
+                audioPath={audioPath}
+                currentTime={currentTime}
+                onTimeUpdate={setCurrentTime}
+              />
+              <SyncTranscript
+                chunks={meetingData.transcriptChunks || []}
+                currentTimeMs={currentTime * 1000}
+                onSeek={handleSeek}
+                highlightedChunkId={highlightedChunkId}
+              />
+            </div>
+            <div className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-4">
+              <p className="text-sm font-semibold text-white">Participants</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {participants.map((participant) => (
+                  <Badge key={participant.id} className="border-white/[0.08] bg-white/[0.02] text-zinc-300">
+                    {participant.label}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-4">
+              <p className="text-sm font-semibold text-white">Tags</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {currentTags.length > 0 ? currentTags.map((tag) => (
+                  <Badge key={tag} className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                    {tag}
+                  </Badge>
+                )) : <p className="text-sm text-zinc-500">No tags added yet.</p>}
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <ExportBar
+          meetingId={meetingId}
+          hasNotion={hasNotion}
+          draftStatus={draftStatusLabel}
+          draftSource={synthesis?.emailBody ? 'AI Draft' : 'Fallback / not generated'}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -788,6 +1084,22 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
                 Failure note: {failureMessage}
               </p>
             )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                Gateway {gatewayHealth}
+              </Badge>
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                Rollout {rolloutMode.replace('_', ' ')}
+              </Badge>
+              {aiCapabilities ? (
+                <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                  Policy {Object.entries(aiCapabilities)
+                    .filter(([, value]) => value?.enabled)
+                    .map(([key]) => key.replace('_', ' '))
+                    .join(', ')}
+                </Badge>
+              ) : null}
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-3 md:flex-col">
@@ -806,6 +1118,13 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
               className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
             >
               Retry All
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setShowDiagnostics((value) => !value)}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              {showDiagnostics ? 'Hide Diagnostics' : 'View Diagnostics'}
             </Button>
             <Button
               variant="outline"
@@ -839,6 +1158,27 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
             </Button>
           </div>
         </div>
+        {showDiagnostics && (
+          <div className="mt-4 rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-4 text-sm text-zinc-300">
+            <div className="grid gap-3 xl:grid-cols-2">
+              <div className="space-y-2">
+                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Diagnostics</p>
+                <p>User-safe explanation: {diagnosticsMessage || 'No diagnostics message.'}</p>
+                <p>Error code: {effectiveAiState?.errorCode || aiJob?.errorCode || 'none'}</p>
+                <p>Retry guidance: {(effectiveAiState?.retryable ?? aiJob?.retryable) ? 'Retry is allowed.' : 'Retry is not recommended right now.'}</p>
+                <p>Correlation id: {effectiveAiState?.correlationId || aiJob?.correlationId || 'not available'}</p>
+              </div>
+              <div className="space-y-2">
+                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Gateway Snapshot</p>
+                <p>Queue health: {diagnosticsSummary?.queueHealth || 'normal'}</p>
+                <p>Recent gateway errors: {diagnosticsSummary?.recentCriticalErrors ?? 0} critical / {diagnosticsSummary?.recentWarnings ?? 0} warnings</p>
+                <p>Feature-flag denials: {diagnosticsSummary?.featureFlagDenials ?? 0}</p>
+                <p>Rate-limit rejections: {diagnosticsSummary?.rateLimitRejections ?? 0}</p>
+                <p>Last policy sync: {diagnosticsSummary?.lastPolicySync ? new Date(diagnosticsSummary.lastPolicySync).toLocaleString() : 'unknown'}</p>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="brand-card-mixed shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">

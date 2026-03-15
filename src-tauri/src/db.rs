@@ -217,11 +217,39 @@ impl Database {
                 model_embedding TEXT,
                 error_code TEXT,
                 error_message TEXT,
+                gateway_health TEXT,
+                rollout_mode TEXT,
+                retryable INTEGER NOT NULL DEFAULT 0,
+                user_message TEXT,
+                correlation_id TEXT,
+                capabilities_json TEXT,
+                diagnostics_summary_json TEXT,
                 updated_at DATETIME NOT NULL,
                 FOREIGN KEY(meeting_id) REFERENCES meetings(id)
             )",
             [],
         )?;
+        if !Self::has_column(&conn, "meeting_ai_state", "gateway_health")? {
+            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN gateway_health TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meeting_ai_state", "rollout_mode")? {
+            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN rollout_mode TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meeting_ai_state", "retryable")? {
+            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN retryable INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        if !Self::has_column(&conn, "meeting_ai_state", "user_message")? {
+            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN user_message TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meeting_ai_state", "correlation_id")? {
+            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN correlation_id TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meeting_ai_state", "capabilities_json")? {
+            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN capabilities_json TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meeting_ai_state", "diagnostics_summary_json")? {
+            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN diagnostics_summary_json TEXT", [])?;
+        }
 
         conn.execute(
             "CREATE TABLE IF NOT EXISTS meeting_ai_targets (
@@ -939,10 +967,13 @@ impl Database {
             .query_row(
                 "SELECT overall_status, requested_target, last_run_started_at, last_run_completed_at,
                         cache_hit, cost_estimate, model_extraction, model_synthesis, model_embedding,
-                        error_code, error_message, updated_at
+                        error_code, error_message, gateway_health, rollout_mode, retryable,
+                        user_message, correlation_id, capabilities_json, diagnostics_summary_json, updated_at
                  FROM meeting_ai_state WHERE meeting_id = ?1",
                 params![meeting_id.clone()],
                 |row| {
+                    let capabilities_raw: Option<String> = row.get(17)?;
+                    let diagnostics_raw: Option<String> = row.get(18)?;
                     Ok(serde_json::json!({
                         "overallStatus": row.get::<_, String>(0)?,
                         "requestedTarget": row.get::<_, Option<String>>(1)?,
@@ -955,7 +986,20 @@ impl Database {
                         "modelEmbedding": row.get::<_, Option<String>>(8)?,
                         "errorCode": row.get::<_, Option<String>>(9)?,
                         "errorMessage": row.get::<_, Option<String>>(10)?,
-                        "updatedAt": row.get::<_, String>(11)?,
+                        "gatewayHealth": row.get::<_, Option<String>>(11)?,
+                        "rolloutMode": row.get::<_, Option<String>>(12)?,
+                        "retryable": row.get::<_, i32>(13)? == 1,
+                        "userMessage": row.get::<_, Option<String>>(14)?,
+                        "correlationId": row.get::<_, Option<String>>(15)?,
+                        "capabilities": capabilities_raw
+                            .as_deref()
+                            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                            .unwrap_or(serde_json::Value::Null),
+                        "diagnosticsSummary": diagnostics_raw
+                            .as_deref()
+                            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                            .unwrap_or(serde_json::Value::Null),
+                        "updatedAt": row.get::<_, String>(19)?,
                     }))
                 },
             )
@@ -1004,6 +1048,13 @@ impl Database {
         model_embedding: Option<String>,
         error_code: Option<String>,
         error_message: Option<String>,
+        gateway_health: Option<String>,
+        rollout_mode: Option<String>,
+        retryable: bool,
+        user_message: Option<String>,
+        correlation_id: Option<String>,
+        capabilities_json: Option<String>,
+        diagnostics_summary_json: Option<String>,
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let updated_at = chrono::Utc::now().to_rfc3339();
@@ -1011,8 +1062,9 @@ impl Database {
             "INSERT INTO meeting_ai_state (
                 meeting_id, overall_status, requested_target, last_run_started_at, last_run_completed_at,
                 cache_hit, cost_estimate, model_extraction, model_synthesis, model_embedding,
-                error_code, error_message, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                error_code, error_message, gateway_health, rollout_mode, retryable,
+                user_message, correlation_id, capabilities_json, diagnostics_summary_json, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             ON CONFLICT(meeting_id) DO UPDATE SET
                 overall_status = excluded.overall_status,
                 requested_target = excluded.requested_target,
@@ -1025,6 +1077,13 @@ impl Database {
                 model_embedding = excluded.model_embedding,
                 error_code = excluded.error_code,
                 error_message = excluded.error_message,
+                gateway_health = excluded.gateway_health,
+                rollout_mode = excluded.rollout_mode,
+                retryable = excluded.retryable,
+                user_message = excluded.user_message,
+                correlation_id = excluded.correlation_id,
+                capabilities_json = excluded.capabilities_json,
+                diagnostics_summary_json = excluded.diagnostics_summary_json,
                 updated_at = excluded.updated_at",
             params![
                 meeting_id,
@@ -1039,6 +1098,13 @@ impl Database {
                 model_embedding,
                 error_code,
                 error_message,
+                gateway_health,
+                rollout_mode,
+                if retryable { 1 } else { 0 },
+                user_message,
+                correlation_id,
+                capabilities_json,
+                diagnostics_summary_json,
                 updated_at,
             ],
         )?;
@@ -1757,10 +1823,13 @@ impl Database {
             .query_row(
                 "SELECT overall_status, requested_target, last_run_started_at, last_run_completed_at,
                         cache_hit, cost_estimate, model_extraction, model_synthesis, model_embedding,
-                        error_code, error_message, updated_at
+                        error_code, error_message, gateway_health, rollout_mode, retryable,
+                        user_message, correlation_id, capabilities_json, diagnostics_summary_json, updated_at
                  FROM meeting_ai_state WHERE meeting_id = ?1",
                 params![meeting_id.clone()],
                 |row| {
+                    let capabilities_raw: Option<String> = row.get(17)?;
+                    let diagnostics_raw: Option<String> = row.get(18)?;
                     Ok(serde_json::json!({
                         "overallStatus": row.get::<_, String>(0)?,
                         "requestedTarget": row.get::<_, Option<String>>(1)?,
@@ -1773,7 +1842,20 @@ impl Database {
                         "modelEmbedding": row.get::<_, Option<String>>(8)?,
                         "errorCode": row.get::<_, Option<String>>(9)?,
                         "errorMessage": row.get::<_, Option<String>>(10)?,
-                        "updatedAt": row.get::<_, String>(11)?,
+                        "gatewayHealth": row.get::<_, Option<String>>(11)?,
+                        "rolloutMode": row.get::<_, Option<String>>(12)?,
+                        "retryable": row.get::<_, i32>(13)? == 1,
+                        "userMessage": row.get::<_, Option<String>>(14)?,
+                        "correlationId": row.get::<_, Option<String>>(15)?,
+                        "capabilities": capabilities_raw
+                            .as_deref()
+                            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                            .unwrap_or(serde_json::Value::Null),
+                        "diagnosticsSummary": diagnostics_raw
+                            .as_deref()
+                            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                            .unwrap_or(serde_json::Value::Null),
+                        "updatedAt": row.get::<_, String>(19)?,
                     }))
                 },
             )

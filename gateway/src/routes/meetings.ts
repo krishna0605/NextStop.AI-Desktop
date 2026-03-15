@@ -1,8 +1,17 @@
+import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { QueueManager } from '../lib/queue.js';
 import { getGatewayPolicy } from '../lib/policy.js';
+import { QueueManager } from '../lib/queue.js';
+import { Store } from '../lib/store.js';
 import { verifyAccessToken } from '../lib/tokens.js';
+import type {
+  AcceptedPolicyState,
+  CapabilityKey,
+  GatewayPolicy,
+  GatewayErrorCode,
+  RegenerateTarget,
+} from '../types.js';
 
 const meetingSchema = z.object({
   meeting_id: z.string().min(1),
@@ -35,43 +44,242 @@ function readBearerToken(request: FastifyRequest): string | null {
   return token;
 }
 
-async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
+function sendGatewayError(
+  reply: FastifyReply,
+  statusCode: number,
+  errorCode: GatewayErrorCode,
+  userMessage: string,
+  options: {
+    retryable?: boolean;
+    failedTarget?: string | null;
+    failedStage?: string | null;
+    correlationId?: string | null;
+  } = {},
+) {
+  return reply.code(statusCode).send({
+    error_code: errorCode,
+    user_message: userMessage,
+    retryable: options.retryable ?? false,
+    failed_target: options.failedTarget ?? null,
+    failed_stage: options.failedStage ?? null,
+    correlation_id: options.correlationId ?? null,
+  });
+}
+
+async function requireAuth(request: FastifyRequest, reply: FastifyReply, store: Store) {
   const token = readBearerToken(request);
   if (!token) {
-    await reply.code(401).send({ error: 'missing_authorization' });
-    return null;
+    store.incrementMetric('auth_invalid');
+    return sendGatewayError(reply, 401, 'auth_invalid', 'The AI gateway request is missing authorization.', {
+      retryable: true,
+      correlationId: request.id,
+    });
   }
 
   try {
     return verifyAccessToken(token);
   } catch {
-    await reply.code(401).send({ error: 'invalid_access_token' });
-    return null;
+    store.incrementMetric('auth_invalid');
+    return sendGatewayError(reply, 401, 'auth_invalid', 'Your AI gateway session is invalid. Please reconnect the desktop app.', {
+      retryable: true,
+      correlationId: request.id,
+    });
   }
 }
 
-export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager) {
+function capabilityKeyForTarget(target: RegenerateTarget | 'memory'): CapabilityKey {
+  switch (target) {
+    case 'summary':
+      return 'summary';
+    case 'action_items':
+      return 'action_items';
+    case 'email_draft':
+      return 'email_draft';
+    case 'memory':
+      return 'memory';
+    case 'all':
+    default:
+      return 'analysis';
+  }
+}
+
+function acceptedPolicyState(
+  policy: GatewayPolicy,
+  requestedTarget: RegenerateTarget | 'memory',
+): AcceptedPolicyState {
+  return {
+    gatewayHealth: policy.gateway_health,
+    rolloutMode: policy.rollout_mode,
+    requestedTarget,
+    capabilities: policy.capabilities,
+    partialOutputBehavior: policy.partial_output_behavior,
+  };
+}
+
+function routeModelSignature(policy: GatewayPolicy) {
+  return [
+    policy.default_extraction_model,
+    policy.default_synthesis_model,
+    policy.escalation_model,
+    policy.embedding_model,
+  ].join('|');
+}
+
+function idempotencyKey(input: {
+  meetingId: string;
+  transcriptHash: string;
+  requestedTarget: RegenerateTarget;
+  promptVersion: string;
+  modelRoute: string;
+}) {
+  return [input.meetingId, input.transcriptHash, input.requestedTarget, input.promptVersion, input.modelRoute].join(':');
+}
+
+function capabilityBlockedMessage(policy: GatewayPolicy, target: RegenerateTarget | 'memory') {
+  const capability = policy.capabilities[capabilityKeyForTarget(target)];
+  return capability?.userMessage || 'This AI capability is temporarily unavailable.';
+}
+
+function enforceCapability(
+  policy: GatewayPolicy,
+  target: RegenerateTarget | 'memory',
+  store: Store,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) {
+  const capability = policy.capabilities[capabilityKeyForTarget(target)];
+  if (!capability?.enabled) {
+    store.incrementMetric('feature_flag_denials');
+    store.recordAuditEvent('feature_denied', 'Capability denied by rollout policy', {
+      target,
+      reason: capability?.reason ?? 'feature_disabled',
+      requestId: request.id,
+    });
+    return sendGatewayError(
+      reply,
+      policy.rollout_mode === 'blocked' ? 503 : 403,
+      policy.rollout_mode === 'blocked' ? 'gateway_degraded' : 'feature_disabled',
+      capabilityBlockedMessage(policy, target),
+      {
+        retryable: true,
+        failedTarget: target,
+        failedStage: 'policy_check',
+        correlationId: request.id,
+      },
+    );
+  }
+
+  return null;
+}
+
+function recordIdempotency(
+  store: Store,
+  key: string,
+  meetingId: string,
+  transcriptHash: string,
+  requestedTarget: RegenerateTarget,
+  promptVersion: string,
+  modelRoute: string,
+  correlationId: string,
+  jobId: string,
+) {
+  const now = new Date();
+  store.upsertIdempotencyRecord({
+    key,
+    meetingId,
+    jobId,
+    transcriptHash,
+    requestedTarget,
+    promptVersion,
+    modelRoute,
+    correlationId,
+    createdAt: now.toISOString(),
+    lastSeenAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+  });
+}
+
+function maybeReuseIdempotentJob(
+  store: Store,
+  key: string,
+  meetingId: string,
+) {
+  const existingRecord = store.getIdempotencyRecord(key);
+  if (!existingRecord) {
+    return null;
+  }
+  const existingJob = store.getJob(existingRecord.jobId) ?? store.getJobByMeeting(meetingId);
+  if (!existingJob) {
+    return null;
+  }
+  store.touchReplayGuard(key, 300);
+  store.incrementMetric('idempotent_reuse');
+  return {
+    job: {
+      ...existingJob,
+      idempotentReuse: true,
+      correlationId: existingRecord.correlationId,
+    },
+    correlationId: existingRecord.correlationId,
+  };
+}
+
+export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager, store: Store) {
   app.get('/v1/ai/policy', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
     }
 
-    return reply.send(getGatewayPolicy());
+    store.touchPolicySync();
+    return reply.send(getGatewayPolicy(store));
   });
 
   app.post('/v1/meetings/analyze', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
     }
 
     const parsed = meetingSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: 'invalid_request', details: parsed.error.flatten() });
+      return sendGatewayError(reply, 400, 'invalid_request', 'The AI analysis request is missing required meeting fields.', {
+        retryable: false,
+        correlationId: request.id,
+      });
+    }
+
+    const policy = getGatewayPolicy(store);
+    const denied = enforceCapability(policy, 'all', store, request, reply);
+    if (denied) {
+      return denied;
     }
 
     const payload = parsed.data;
+    const correlationId = crypto.randomUUID();
+    const promptVersion = 'phase6-analysis-v1';
+    const routeSignature = routeModelSignature(policy);
+    const requestKey = idempotencyKey({
+      meetingId: payload.meeting_id,
+      transcriptHash: payload.transcript_hash,
+      requestedTarget: 'all',
+      promptVersion,
+      modelRoute: routeSignature,
+    });
+    const reused = maybeReuseIdempotentJob(store, requestKey, payload.meeting_id);
+    if (reused) {
+      return reply.send({
+        job_id: reused.job.jobId,
+        status: reused.job.status,
+        stage: reused.job.stage,
+        accepted_at: reused.job.acceptedAt,
+        cache_hit: reused.job.cacheHit,
+        correlation_id: reused.correlationId,
+        idempotent_reuse: true,
+        accepted_policy_state: acceptedPolicyState(policy, 'all'),
+      });
+    }
+
     const job = queue.submit({
       meetingId: payload.meeting_id,
       title: payload.title,
@@ -85,32 +293,62 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
       speakerCount: payload.speaker_count,
     });
 
+    store.upsertJob({
+      ...job,
+      correlationId,
+      retryable: true,
+      userMessage: null,
+      gatewayHealth: policy.gateway_health,
+      rolloutMode: policy.rollout_mode,
+      idempotentReuse: false,
+      acceptedPolicyState: acceptedPolicyState(policy, 'all'),
+    });
+    recordIdempotency(
+      store,
+      requestKey,
+      payload.meeting_id,
+      payload.transcript_hash,
+      'all',
+      promptVersion,
+      routeSignature,
+      correlationId,
+      job.jobId,
+    );
+
     return reply.send({
       job_id: job.jobId,
       status: job.status,
       stage: job.stage,
       accepted_at: job.acceptedAt,
       cache_hit: job.cacheHit,
+      correlation_id: correlationId,
+      idempotent_reuse: false,
+      accepted_policy_state: acceptedPolicyState(policy, 'all'),
     });
   });
 
   app.get('/v1/meetings/analyze/:jobId', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
     }
 
     const params = request.params as { jobId?: string };
     const jobId = params.jobId?.trim();
     if (!jobId) {
-      return reply.code(400).send({ error: 'missing_job_id' });
+      return sendGatewayError(reply, 400, 'missing_job_id', 'The AI job id is required.', {
+        correlationId: request.id,
+      });
     }
 
     const job = queue.get(jobId);
     if (!job) {
-      return reply.code(404).send({ error: 'job_not_found' });
+      return sendGatewayError(reply, 404, 'job_not_found', 'That AI job could not be found.', {
+        correlationId: request.id,
+      });
     }
 
+    const policy = getGatewayPolicy(store);
     return reply.send({
       job_id: job.jobId,
       meeting_id: job.meetingId,
@@ -136,24 +374,34 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
       extraction_token_estimate: job.extractionTokenEstimate ?? null,
       synthesis_token_estimate: job.synthesisTokenEstimate ?? null,
       cost_estimate: job.costEstimate ?? null,
+      correlation_id: job.correlationId ?? request.id,
+      retryable: job.retryable ?? true,
+      user_message: job.userMessage ?? null,
+      gateway_health: job.gatewayHealth ?? policy.gateway_health,
+      rollout_mode: job.rolloutMode ?? policy.rollout_mode,
     });
   });
 
   app.get('/v1/meetings/:meetingId/artifacts', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
     }
 
     const params = request.params as { meetingId?: string };
     const meetingId = params.meetingId?.trim();
     if (!meetingId) {
-      return reply.code(400).send({ error: 'missing_meeting_id' });
+      return sendGatewayError(reply, 400, 'missing_meeting_id', 'The meeting id is required.', {
+        correlationId: request.id,
+      });
     }
 
+    const policy = getGatewayPolicy(store);
     const artifacts = await queue.getRelatedMeetings(meetingId);
     if (!artifacts) {
-      return reply.code(404).send({ error: 'artifacts_not_found' });
+      return sendGatewayError(reply, 404, 'artifacts_not_found', 'No AI artifacts are available for this meeting yet.', {
+        correlationId: request.id,
+      });
     }
 
     return reply.send({
@@ -185,6 +433,13 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
       memory_last_updated_at: artifacts.memoryLastUpdatedAt ?? null,
       related_meetings: artifacts.relatedMeetings ?? [],
       memory_context_used_count: artifacts.memoryContextUsedCount ?? 0,
+      gateway_health: artifacts.gatewayHealth ?? policy.gateway_health,
+      rollout_mode: artifacts.rolloutMode ?? policy.rollout_mode,
+      capabilities: artifacts.capabilities ?? policy.capabilities,
+      diagnostics_summary: artifacts.diagnosticsSummary ?? policy.diagnostics_summary,
+      rate_limit_policy: artifacts.rateLimitPolicy ?? policy.rate_limit_policy,
+      idempotency_enabled: artifacts.idempotencyEnabled ?? policy.idempotency_enabled,
+      diagnostics: artifacts.diagnostics ?? null,
       meta: {
         extraction_model: artifacts.extractionModel,
         synthesis_model: artifacts.synthesisModel,
@@ -200,20 +455,30 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
   });
 
   app.post('/v1/meetings/:meetingId/embed', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
+    }
+
+    const policy = getGatewayPolicy(store);
+    const denied = enforceCapability(policy, 'memory', store, request, reply);
+    if (denied) {
+      return denied;
     }
 
     const params = request.params as { meetingId?: string };
     const meetingId = params.meetingId?.trim();
     if (!meetingId) {
-      return reply.code(400).send({ error: 'missing_meeting_id' });
+      return sendGatewayError(reply, 400, 'missing_meeting_id', 'The meeting id is required.', {
+        correlationId: request.id,
+      });
     }
 
     const artifacts = await queue.rebuildMemory(meetingId);
     if (!artifacts) {
-      return reply.code(404).send({ error: 'artifacts_not_found' });
+      return sendGatewayError(reply, 404, 'artifacts_not_found', 'No AI artifacts are available to build meeting memory yet.', {
+        correlationId: request.id,
+      });
     }
 
     return reply.send({
@@ -224,24 +489,30 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
       memory_last_updated_at: artifacts.memoryLastUpdatedAt ?? null,
       related_meetings: artifacts.relatedMeetings ?? [],
       memory_context_used_count: artifacts.memoryContextUsedCount ?? 0,
+      gateway_health: artifacts.gatewayHealth ?? policy.gateway_health,
+      rollout_mode: artifacts.rolloutMode ?? policy.rollout_mode,
     });
   });
 
   app.get('/v1/meetings/:meetingId/related', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
     }
 
     const params = request.params as { meetingId?: string };
     const meetingId = params.meetingId?.trim();
     if (!meetingId) {
-      return reply.code(400).send({ error: 'missing_meeting_id' });
+      return sendGatewayError(reply, 400, 'missing_meeting_id', 'The meeting id is required.', {
+        correlationId: request.id,
+      });
     }
 
     const artifacts = await queue.getRelatedMeetings(meetingId);
     if (!artifacts) {
-      return reply.code(404).send({ error: 'artifacts_not_found' });
+      return sendGatewayError(reply, 404, 'artifacts_not_found', 'No AI artifacts are available for this meeting yet.', {
+        correlationId: request.id,
+      });
     }
 
     return reply.send({
@@ -256,25 +527,38 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
   });
 
   app.post('/v1/meetings/:meetingId/email-draft', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
+    }
+
+    const policy = getGatewayPolicy(store);
+    const denied = enforceCapability(policy, 'email_draft', store, request, reply);
+    if (denied) {
+      return denied;
     }
 
     const params = request.params as { meetingId?: string };
     const meetingId = params.meetingId?.trim();
     if (!meetingId) {
-      return reply.code(400).send({ error: 'missing_meeting_id' });
+      return sendGatewayError(reply, 400, 'missing_meeting_id', 'The meeting id is required.', {
+        correlationId: request.id,
+      });
     }
 
     const artifacts = await queue.generateEmailDraft(meetingId);
     if (!artifacts?.emailDraft) {
-      return reply.code(404).send({ error: 'email_draft_not_available' });
+      return sendGatewayError(reply, 404, 'email_draft_not_available', 'An AI draft is not available for this meeting yet.', {
+        retryable: true,
+        failedTarget: 'email_draft',
+        correlationId: request.id,
+      });
     }
 
     return reply.send({
       meeting_id: artifacts.meetingId,
       email_draft: artifacts.emailDraft,
+      correlation_id: artifacts.diagnostics?.correlationId ?? request.id,
       meta: {
         extraction_model: artifacts.extractionModel,
         synthesis_model: artifacts.synthesisModel,
@@ -290,26 +574,97 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
   });
 
   app.post('/v1/meetings/:meetingId/regenerate', async (request, reply) => {
-    const auth = await requireAuth(request, reply);
-    if (!auth) {
+    const auth = await requireAuth(request, reply, store);
+    if (!auth || 'statusCode' in auth) {
       return;
     }
 
     const params = request.params as { meetingId?: string };
     const meetingId = params.meetingId?.trim();
     if (!meetingId) {
-      return reply.code(400).send({ error: 'missing_meeting_id' });
+      return sendGatewayError(reply, 400, 'missing_meeting_id', 'The meeting id is required.', {
+        correlationId: request.id,
+      });
     }
 
     const parsed = regenerateSchema.safeParse(request.body ?? {});
     if (!parsed.success) {
-      return reply.code(400).send({ error: 'invalid_request', details: parsed.error.flatten() });
+      return sendGatewayError(reply, 400, 'invalid_request', 'The regenerate request target is invalid.', {
+        correlationId: request.id,
+      });
     }
 
-    const job = queue.regenerate(meetingId, parsed.data.target);
-    if (!job) {
-      return reply.code(404).send({ error: 'meeting_job_not_found_or_unsupported_target' });
+    const target = parsed.data.target;
+    const policy = getGatewayPolicy(store);
+    const denied = enforceCapability(policy, target, store, request, reply);
+    if (denied) {
+      return denied;
     }
+
+    const existing = queue.getArtifacts(meetingId);
+    const existingJob = store.getJobByMeeting(meetingId);
+    const requestHash = existingJob?.transcriptHash ?? existing?.transcriptHash;
+    if (!requestHash) {
+      return sendGatewayError(reply, 404, 'artifact_not_found', 'No existing AI artifacts are available for this meeting yet.', {
+        failedTarget: target,
+        correlationId: request.id,
+      });
+    }
+
+    const correlationId = crypto.randomUUID();
+    const promptVersion = 'phase6-analysis-v1';
+    const routeSignature = routeModelSignature(policy);
+    const requestKey = idempotencyKey({
+      meetingId,
+      transcriptHash: requestHash,
+      requestedTarget: target,
+      promptVersion,
+      modelRoute: routeSignature,
+    });
+    const reused = maybeReuseIdempotentJob(store, requestKey, meetingId);
+    if (reused) {
+      return reply.send({
+        job_id: reused.job.jobId,
+        status: reused.job.status,
+        stage: reused.job.stage,
+        accepted_at: reused.job.acceptedAt,
+        cache_hit: reused.job.cacheHit,
+        correlation_id: reused.correlationId,
+        requested_target: target,
+        idempotent_reuse: true,
+        accepted_policy_state: acceptedPolicyState(policy, target),
+      });
+    }
+
+    const job = queue.regenerate(meetingId, target);
+    if (!job) {
+      return sendGatewayError(reply, 404, 'target_not_supported', 'That AI target cannot be regenerated for this meeting yet.', {
+        failedTarget: target,
+        correlationId: request.id,
+      });
+    }
+
+    store.upsertJob({
+      ...job,
+      correlationId,
+      retryable: true,
+      userMessage: null,
+      gatewayHealth: policy.gateway_health,
+      rolloutMode: policy.rollout_mode,
+      idempotentReuse: false,
+      acceptedPolicyState: acceptedPolicyState(policy, target),
+    });
+    recordIdempotency(
+      store,
+      requestKey,
+      meetingId,
+      requestHash,
+      target,
+      promptVersion,
+      routeSignature,
+      correlationId,
+      job.jobId,
+    );
 
     return reply.send({
       job_id: job.jobId,
@@ -317,6 +672,10 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
       stage: job.stage,
       accepted_at: job.acceptedAt,
       cache_hit: job.cacheHit,
+      correlation_id: correlationId,
+      requested_target: target,
+      idempotent_reuse: false,
+      accepted_policy_state: acceptedPolicyState(policy, target),
     });
   });
 }

@@ -55,6 +55,18 @@ pub struct GatewayPolicy {
     pub partial_output_behavior: Option<String>,
     #[serde(default)]
     pub ui_capabilities: Option<serde_json::Value>,
+    #[serde(default)]
+    pub gateway_health: Option<String>,
+    #[serde(default)]
+    pub rollout_mode: Option<String>,
+    #[serde(default)]
+    pub capabilities: Option<serde_json::Value>,
+    #[serde(default)]
+    pub diagnostics_summary: Option<serde_json::Value>,
+    #[serde(default)]
+    pub rate_limit_policy: Option<serde_json::Value>,
+    #[serde(default)]
+    pub idempotency_enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +83,12 @@ pub struct GatewayAnalyzeResponse {
     pub stage: String,
     pub accepted_at: String,
     pub cache_hit: bool,
+    #[serde(default)]
+    pub correlation_id: Option<String>,
+    #[serde(default)]
+    pub idempotent_reuse: Option<bool>,
+    #[serde(default)]
+    pub accepted_policy_state: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +126,16 @@ pub struct GatewayJobStatusResponse {
     pub extraction_token_estimate: Option<u32>,
     pub synthesis_token_estimate: Option<u32>,
     pub cost_estimate: Option<f64>,
+    #[serde(default)]
+    pub correlation_id: Option<String>,
+    #[serde(default)]
+    pub retryable: Option<bool>,
+    #[serde(default)]
+    pub user_message: Option<String>,
+    #[serde(default)]
+    pub gateway_health: Option<String>,
+    #[serde(default)]
+    pub rollout_mode: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -250,6 +278,20 @@ pub struct AiArtifactBundle {
     pub cost_snapshot: Option<AiCostSnapshot>,
     #[serde(default)]
     pub last_run: Option<AiLastRun>,
+    #[serde(default)]
+    pub gateway_health: Option<String>,
+    #[serde(default)]
+    pub rollout_mode: Option<String>,
+    #[serde(default)]
+    pub capabilities: Option<serde_json::Value>,
+    #[serde(default)]
+    pub diagnostics_summary: Option<serde_json::Value>,
+    #[serde(default)]
+    pub rate_limit_policy: Option<serde_json::Value>,
+    #[serde(default)]
+    pub idempotency_enabled: Option<bool>,
+    #[serde(default)]
+    pub diagnostics: Option<serde_json::Value>,
     pub summary_short: String,
     pub summary_full: String,
     pub executive_bullets: Vec<String>,
@@ -286,6 +328,28 @@ pub struct AiRelatedMeetingsResponse {
     #[serde(default)]
     pub related_meetings: Vec<AiRelatedMeeting>,
     pub memory_context_used_count: Option<u32>,
+    #[serde(default)]
+    pub gateway_health: Option<String>,
+    #[serde(default)]
+    pub rollout_mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GatewayErrorResponse {
+    #[serde(default)]
+    error_code: Option<String>,
+    #[serde(default)]
+    user_message: Option<String>,
+    #[serde(default)]
+    retryable: Option<bool>,
+    #[serde(default)]
+    failed_target: Option<String>,
+    #[serde(default)]
+    failed_stage: Option<String>,
+    #[serde(default)]
+    correlation_id: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -319,6 +383,49 @@ fn client() -> reqwest::Client {
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .expect("Failed to build AI gateway client")
+}
+
+async fn gateway_error_message(response: reqwest::Response, context: &str) -> String {
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if let Ok(parsed) = serde_json::from_str::<GatewayErrorResponse>(&text) {
+        let mut pieces = Vec::new();
+        if let Some(message) = parsed.user_message.filter(|value| !value.trim().is_empty()) {
+            pieces.push(message);
+        } else if let Some(code) = parsed.error_code.clone() {
+            pieces.push(code.replace('_', " "));
+        } else if let Some(error) = parsed.error.filter(|value| !value.trim().is_empty()) {
+            pieces.push(error);
+        }
+
+        if let Some(target) = parsed.failed_target.filter(|value| !value.trim().is_empty()) {
+            pieces.push(format!("Target: {target}"));
+        }
+        if let Some(stage) = parsed.failed_stage.filter(|value| !value.trim().is_empty()) {
+            pieces.push(format!("Stage: {stage}"));
+        }
+        if let Some(correlation) = parsed.correlation_id.filter(|value| !value.trim().is_empty()) {
+            pieces.push(format!("Ref: {correlation}"));
+        }
+        if let Some(retryable) = parsed.retryable {
+            pieces.push(if retryable { "Retry later.".to_string() } else { "No retry suggested.".to_string() });
+        }
+
+        let detail = pieces
+            .into_iter()
+            .filter(|value| !value.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !detail.is_empty() {
+            return format!("{context}: {detail}");
+        }
+    }
+
+    if !text.trim().is_empty() {
+        return format!("{context}: {}", text.trim());
+    }
+
+    format!("{context} ({status})")
 }
 
 pub fn gateway_url(db: &Database) -> String {
@@ -377,8 +484,7 @@ pub async fn register_device_session(
         .map_err(|e| format!("Failed to register AI device session: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("AI gateway registration failed: {}", body));
+        return Err(gateway_error_message(response, "AI gateway registration failed").await);
     }
 
     let auth = response
@@ -427,8 +533,7 @@ pub async fn refresh_device_session(
     }
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("AI gateway refresh failed: {}", body));
+        return Err(gateway_error_message(response, "AI gateway refresh failed").await);
     }
 
     let auth = response
@@ -485,8 +590,7 @@ pub async fn fetch_policy(
         .map_err(|e| format!("Failed to fetch AI gateway policy: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to load AI gateway policy: {}", body));
+        return Err(gateway_error_message(response, "Failed to load AI gateway policy").await);
     }
 
     response
@@ -595,8 +699,7 @@ pub async fn queue_meeting_analysis(
         .map_err(|e| format!("Failed to queue post-meeting AI analysis: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to queue post-meeting AI analysis: {}", body));
+        return Err(gateway_error_message(response, "Failed to queue post-meeting AI analysis").await);
     }
 
     response
@@ -620,8 +723,7 @@ pub async fn fetch_job_status(
         .map_err(|e| format!("Failed to fetch AI job status: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to fetch AI job status: {}", body));
+        return Err(gateway_error_message(response, "Failed to fetch AI job status").await);
     }
 
     response
@@ -645,8 +747,7 @@ pub async fn fetch_ai_artifacts(
         .map_err(|e| format!("Failed to fetch AI artifacts: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to fetch AI artifacts: {}", body));
+        return Err(gateway_error_message(response, "Failed to fetch AI artifacts").await);
     }
 
     response
@@ -673,8 +774,7 @@ pub async fn regenerate_ai_artifacts(
         .map_err(|e| format!("Failed to regenerate AI artifacts: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to regenerate AI artifacts: {}", body));
+        return Err(gateway_error_message(response, "Failed to regenerate AI artifacts").await);
     }
 
     response
@@ -700,8 +800,7 @@ pub async fn fetch_ai_email_draft(
         .map_err(|e| format!("Failed to fetch AI email draft: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to fetch AI email draft: {}", body));
+        return Err(gateway_error_message(response, "Failed to fetch AI email draft").await);
     }
 
     response
@@ -727,8 +826,7 @@ pub async fn rebuild_meeting_memory(
         .map_err(|e| format!("Failed to rebuild meeting memory: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to rebuild meeting memory: {}", body));
+        return Err(gateway_error_message(response, "Failed to rebuild meeting memory").await);
     }
 
     response
@@ -752,8 +850,7 @@ pub async fn fetch_related_meetings(
         .map_err(|e| format!("Failed to fetch related meetings: {e}"))?;
 
     if !response.status().is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Failed to fetch related meetings: {}", body));
+        return Err(gateway_error_message(response, "Failed to fetch related meetings").await);
     }
 
     response

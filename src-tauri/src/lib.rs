@@ -113,6 +113,8 @@ pub fn run() {
             commands::regenerate_ai_artifacts,
             commands::set_app_preference,
             commands::get_app_preference,
+            commands::get_ui_preferences,
+            commands::set_ui_preferences,
             commands::set_audio_input_device,
             commands::get_audio_input_device,
             commands::start_audio_capture_to_disk,
