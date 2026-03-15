@@ -33,8 +33,14 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell Vite to ignore backend/runtime workspaces that churn files during `tauri dev`
+      ignored: [
+        "**/src-tauri/**",
+        "**/gateway/**",
+        "**/gateway/data/**",
+        "**/gateway/dist/**",
+        "**/gateway/node_modules/**",
+      ],
     },
   },
 }));

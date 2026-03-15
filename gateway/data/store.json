@@ -1,0 +1,33 @@
+{
+  "devices": {
+    "349c8383-21fc-4083-95ef-823b7edb1b6f": {
+      "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+      "platform": "windows",
+      "appVersion": "1.0.0",
+      "refreshTokenHash": "bccefb0d39da627c80301586733ecf2e254fca4b827171e0ee08b2e91badc8e1",
+      "refreshTokenExpiresAt": "2026-04-14T08:05:25.212Z",
+      "refreshTokenIssuedAt": "2026-03-15T08:05:25.212Z",
+      "lastSeenAt": "2026-03-15T08:05:25.212Z"
+    },
+    "11111111-1111-4111-8111-111111111111": {
+      "deviceId": "11111111-1111-4111-8111-111111111111",
+      "platform": "windows",
+      "appVersion": "1.0.0",
+      "refreshTokenHash": "7f21102a60476d3de90325fd26b179f4b980a95214f6419b205e863613615c79",
+      "refreshTokenExpiresAt": "2026-04-14T07:58:07.262Z",
+      "refreshTokenIssuedAt": "2026-03-15T07:58:07.262Z",
+      "lastSeenAt": "2026-03-15T07:58:07.262Z"
+    },
+    "22222222-2222-4222-8222-222222222222": {
+      "deviceId": "22222222-2222-4222-8222-222222222222",
+      "platform": "windows",
+      "appVersion": "1.0.0",
+      "refreshTokenHash": "9ebcb652a383119abef01d5a609d1a999fcfbbb0a794400a0942404083ff366c",
+      "refreshTokenExpiresAt": "2026-04-14T08:02:08.597Z",
+      "refreshTokenIssuedAt": "2026-03-15T08:02:08.597Z",
+      "lastSeenAt": "2026-03-15T08:02:08.597Z"
+    }
+  },
+  "jobs": {},
+  "meetingJobs": {}
+}

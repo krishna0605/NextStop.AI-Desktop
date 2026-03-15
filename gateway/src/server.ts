@@ -1,9 +1,23 @@
-import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 import Fastify from 'fastify';
 import { Store } from './lib/store.js';
 import { QueueManager } from './lib/queue.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerMeetingRoutes } from './routes/meetings.js';
+
+const currentFile = fileURLToPath(import.meta.url);
+const currentDir = path.dirname(currentFile);
+const envCandidates = [
+  path.resolve(process.cwd(), '.env'),
+  path.resolve(currentDir, '..', '.env'),
+  path.resolve(currentDir, '..', '..', '.env'),
+];
+const envPath = envCandidates.find((candidate) => fs.existsSync(candidate));
+
+dotenv.config(envPath ? { path: envPath } : undefined);
 
 const app = Fastify({
   logger: {
@@ -19,8 +33,25 @@ const store = new Store();
 const queue = new QueueManager(store);
 
 const rateLimits = new Map<string, { count: number; resetAt: number }>();
+const localhostIps = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+function rateLimitMaxPerMinute() {
+  const raw = Number(process.env.RATE_LIMIT_MAX_PER_MINUTE || '120');
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return 120;
+  }
+  return Math.floor(raw);
+}
+
+function isLocalRequest(ip: string) {
+  return localhostIps.has(ip);
+}
 
 app.addHook('onRequest', async (request, reply) => {
+  if (process.env.NODE_ENV !== 'production' && isLocalRequest(request.ip)) {
+    return;
+  }
+
   const key = `${request.ip}:${request.url}`;
   const now = Date.now();
   const current = rateLimits.get(key);
@@ -30,7 +61,7 @@ app.addHook('onRequest', async (request, reply) => {
   }
 
   current.count += 1;
-  if (current.count > 120) {
+  if (current.count > rateLimitMaxPerMinute()) {
     await reply.code(429).send({ error: 'rate_limited' });
   }
 });
