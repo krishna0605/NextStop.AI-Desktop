@@ -1,4 +1,5 @@
 use crate::audio::AudioPipeline;
+use crate::capture_diagnostics::CaptureDiagnosticsReport;
 use crate::db::Database;
 use crate::engine::intelligence::IntelligenceEngine;
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -1975,6 +1976,16 @@ pub fn disconnect_google(db: State<'_, Database>) -> Result<(), String> {
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
     open::that(url).map_err(|e| format!("Failed to open URL: {}", e))
+}
+
+#[tauri::command]
+pub fn get_capture_diagnostics(app: AppHandle) -> Result<CaptureDiagnosticsReport, String> {
+    crate::capture_diagnostics::collect(&app)
+}
+
+#[tauri::command]
+pub fn open_capture_lab_window(app: AppHandle) -> Result<(), String> {
+    crate::capture_diagnostics::open_lab_window(&app)
 }
 
 #[tauri::command]

@@ -5,6 +5,7 @@
 pub mod api;
 pub mod audio;
 pub mod auth;
+pub mod capture_diagnostics;
 pub mod commands;
 pub mod config;
 pub mod db;
@@ -12,10 +13,8 @@ pub mod engine;
 pub mod gemini;
 pub mod integrations;
 pub mod local;
-pub mod overlay;
 pub mod screen;
 pub mod setup;
-pub mod stealth;
 pub mod tray;
 
 use std::sync::Mutex;
@@ -25,22 +24,6 @@ use tauri::{Emitter, Manager, WindowEvent};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let deep_links: Vec<String> = argv
-                .into_iter()
-                .filter(|arg| arg.starts_with("nextstop://"))
-                .collect();
-
-            if !deep_links.is_empty() {
-                let _ = app.emit("oauth-deep-link", deep_links.clone());
-            }
-
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
         .setup(|app| {
             let handle = app.handle().clone();
 
@@ -72,6 +55,10 @@ pub fn run() {
             }
 
             crate::tray::create_tray(&handle)?;
+
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_content_protected(false);
+            }
 
             Ok(())
         })
@@ -163,6 +150,8 @@ pub fn run() {
             commands::generate_email_draft,
             commands::open_mailto,
             commands::disconnect_integration,
+            commands::get_capture_diagnostics,
+            commands::open_capture_lab_window,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NextStop AI");

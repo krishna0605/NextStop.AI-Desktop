@@ -130,7 +130,7 @@
     @apply border-border outline-ring/50;
   }
   html {
-    font-size: 14px;
+    font-size: 15px;
     width: 100%;
     height: 100%;
     overflow: hidden;
@@ -140,6 +140,7 @@
     @apply bg-background text-foreground;
     background: #000000;
     font-family: var(--font-sans);
+    line-height: 1.5;
     width: 100%;
     height: 100%;
     overflow: hidden;

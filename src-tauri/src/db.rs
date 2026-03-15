@@ -999,7 +999,7 @@ impl Database {
                             .as_deref()
                             .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                             .unwrap_or(serde_json::Value::Null),
-                        "updatedAt": row.get::<_, String>(19)?,
+                        "updatedAt": row.get::<_, String>(18)?,
                     }))
                 },
             )
@@ -1855,7 +1855,7 @@ impl Database {
                             .as_deref()
                             .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                             .unwrap_or(serde_json::Value::Null),
-                        "updatedAt": row.get::<_, String>(19)?,
+                        "updatedAt": row.get::<_, String>(18)?,
                     }))
                 },
             )

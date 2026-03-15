@@ -19,6 +19,7 @@ import { type UiMode } from '@/lib/uiMode';
 import {
   ChevronRight,
   Chrome,
+  Link2,
   FileText,
   LoaderCircle,
   Play,
@@ -26,6 +27,8 @@ import {
   Puzzle,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 
@@ -318,7 +321,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     );
   };
 
-  if (uiMode === 'simple' && variant === 'home') {
+  if (variant === 'home') {
     return (
       <div className="flex h-full min-h-0 flex-col bg-black">
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
@@ -328,14 +331,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="mx-auto max-w-[1100px] space-y-6"
           >
             <div className="brand-card-blue rounded-[28px] border border-white/[0.06] bg-[#04060c] p-7 sm:p-9">
-              <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-200">
-                Simple Mode
+              <Badge className={uiMode === 'advanced' ? 'border-sky-500/20 bg-sky-500/10 text-sky-200' : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200'}>
+                {uiMode === 'advanced' ? 'Advanced Mode' : 'Simple Mode'}
               </Badge>
               <h1 className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-white sm:text-4xl">
                 Welcome{accountProfile?.displayName ? `, ${accountProfile.displayName}` : ''} to NextStop AI
               </h1>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-400 sm:text-base">
-                Record meetings, capture decisions, and sync the important parts automatically. This version keeps things guided and easy to navigate.
+                Record meetings, capture decisions, and sync the important parts automatically. This home page explains the workflow clearly, while the recordings page keeps your full session history in one place.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
                 <Button
@@ -414,6 +417,105 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <ShieldCheck className="mr-2 h-4 w-4" />
                   Open Settings
                 </Button>
+              </div>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="brand-card-mixed rounded-[24px] border border-white/[0.06] bg-[#04060c] p-6">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-500/20 bg-sky-500/10">
+                  <SlidersHorizontal className="h-5 w-5 text-sky-200" />
+                </div>
+                <h2 className="mt-5 text-lg font-semibold text-white">Two ways to use NextStop</h2>
+                <div className="mt-4 space-y-3 text-sm leading-7 text-zinc-400">
+                  <p>
+                    <span className="font-medium text-white">Simple mode</span> keeps things guided,
+                    one-click, and easier for everyday use.
+                  </p>
+                  <p>
+                    <span className="font-medium text-white">Advanced mode</span> gives you deeper
+                    control over AI status, exports, diagnostics, and detailed review tools.
+                  </p>
+                  <p>
+                    You can switch modes anytime from the sidebar without losing your meetings or
+                    settings.
+                  </p>
+                </div>
+              </div>
+
+              <div className="brand-card-mixed rounded-[24px] border border-white/[0.06] bg-[#04060c] p-6">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-500/20 bg-emerald-500/10">
+                  <Link2 className="h-5 w-5 text-emerald-200" />
+                </div>
+                <h2 className="mt-5 text-lg font-semibold text-white">Integrations stay simple</h2>
+                <div className="mt-4 space-y-3 text-sm leading-7 text-zinc-400">
+                  <p>
+                    Connect Google once to create a Meet link faster when you need to start a new
+                    session.
+                  </p>
+                  <p>
+                    Connect Notion once to keep your summaries, action items, and exports flowing to
+                    the page you already use.
+                  </p>
+                  <p>
+                    In simple mode, those integrations are designed to feel like one-click actions
+                    instead of full setup dashboards.
+                  </p>
+                </div>
+              </div>
+
+              <div className="brand-card-mixed rounded-[24px] border border-white/[0.06] bg-[#04060c] p-6">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-500/20 bg-amber-500/10">
+                  <Sparkles className="h-5 w-5 text-amber-200" />
+                </div>
+                <h2 className="mt-5 text-lg font-semibold text-white">What you get after a meeting</h2>
+                <div className="mt-4 space-y-3 text-sm leading-7 text-zinc-400">
+                  <p>NextStop turns the recording into a transcript, then organizes the important parts for you.</p>
+                  <p>You will usually see a final summary, key takeaways, action items, decisions, risks, and follow-ups.</p>
+                  <p>From there, you can review, copy, email, or sync the result wherever your team works.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="brand-card-blue rounded-[24px] border border-white/[0.06] bg-[#04060c] p-6 sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-semibold text-white">How the AI pipeline works</h2>
+                  <p className="mt-2 max-w-2xl text-sm leading-7 text-zinc-400">
+                    The app keeps the flow simple on the surface, but here is what happens behind the scenes after a meeting finishes.
+                  </p>
+                </div>
+                <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                  Post-meeting only
+                </Badge>
+              </div>
+
+              <div className="mt-6 grid gap-4 lg:grid-cols-4">
+                {[
+                  {
+                    title: '1. Capture',
+                    body: 'Your meeting audio is recorded locally and paired with the transcript.',
+                  },
+                  {
+                    title: '2. Analyze',
+                    body: 'The secure AI pipeline extracts highlights, decisions, tasks, risks, and follow-ups.',
+                  },
+                  {
+                    title: '3. Synthesize',
+                    body: 'A final summary is generated so the review page is easier to understand and share.',
+                  },
+                  {
+                    title: '4. Export',
+                    body: 'You can copy, email, or sync the final result into tools like Notion.',
+                  },
+                ].map((step) => (
+                  <div
+                    key={step.title}
+                    className="rounded-[20px] border border-white/[0.06] bg-black/20 p-4"
+                  >
+                    <p className="text-sm font-semibold text-white">{step.title}</p>
+                    <p className="mt-3 text-sm leading-6 text-zinc-400">{step.body}</p>
+                  </div>
+                ))}
               </div>
             </div>
           </motion.section>

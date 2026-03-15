@@ -5,7 +5,6 @@ import { motion } from 'framer-motion';
 import { toast } from 'sonner';
 import { AuthGate } from './components/AuthGate';
 import { NavSidebar } from './components/NavSidebar';
-import { AudioSetupWizard } from './components/AudioSetupWizard';
 import { AudioVisualizer } from './components/AudioVisualizer';
 import { TranscriptPane } from './components/TranscriptPane';
 import { InsightsPanel } from './components/InsightsPanel';
@@ -38,18 +37,19 @@ import { TextGenerateEffect } from './components/ui/text-generate-effect';
 import { type AuthStatus, type AuthViewState, toAccountProfile } from './lib/auth';
 import { DEFAULT_UI_MODE, type UiMode } from './lib/uiMode';
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
-  Chrome,
+  ChevronRight,
   Eye,
   EyeOff,
+  FileText,
   KeyRound,
   Lightbulb,
   Mic,
   Link2,
   Play,
+  Search,
   Shield,
   Square,
   User as UserIcon,
@@ -222,27 +222,12 @@ interface ActiveSessionMeta {
   launchUrl?: string | null;
 }
 
-const PARTICIPANT_BADGES = [
-  'border-blue-500/20 bg-blue-500/15 text-blue-200',
-  'border-emerald-500/20 bg-emerald-500/15 text-emerald-200',
-  'border-rose-500/20 bg-rose-500/15 text-rose-200',
-  'border-amber-500/20 bg-amber-500/15 text-amber-200',
-  'border-violet-500/20 bg-violet-500/15 text-violet-200',
-  'border-sky-500/20 bg-sky-500/15 text-sky-200',
-];
 const SESSION_TAG_OPTIONS = ['Engineering', 'Product', 'Sales', 'Leadership', 'Follow-up', 'Research'];
 const SESSION_MODE_LABELS: Record<SessionMode, string> = {
   record_existing: 'Record Existing Meeting',
   instant_google_meet: 'Instant Google Meet',
   quick_local_notes: 'Quick Local Notes',
 };
-const SESSION_TEMPLATE_PRESETS: SessionTemplatePreset[] = [
-  { id: 'engineering', label: 'Engineering Sync', title: 'Engineering Sync', tag: 'Engineering', mode: 'record_existing' },
-  { id: 'product', label: 'Product Review', title: 'Product Review', tag: 'Product', mode: 'record_existing' },
-  { id: 'client', label: 'Client Call', title: 'Client Call', tag: 'Sales', mode: 'instant_google_meet' },
-  { id: 'one-on-one', label: '1:1', title: '1:1 Check-in', tag: 'Leadership', mode: 'record_existing' },
-  { id: 'quick-notes', label: 'Quick Notes', title: 'Quick Notes', tag: 'Research', mode: 'quick_local_notes' },
-];
 const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
   {
     id: 'deepgram',
@@ -360,7 +345,6 @@ function App() {
 
   const [meetingId, setMeetingId] = useState<string | null>(null);
   const [meetingTitle, setMeetingTitle] = useState<string | null>(null);
-  const [_setupComplete, setSetupComplete] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [activeSessionMeta, setActiveSessionMeta] = useState<ActiveSessionMeta | null>(null);
   const [apiKeyReady, setApiKeyReady] = useState(false);
@@ -373,7 +357,7 @@ function App() {
   const [recordingDefaults, setRecordingDefaults] = useState(DEFAULT_RECORDING_DEFAULTS);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
-  const [liveParticipants, setLiveParticipants] = useState<LiveParticipant[]>([]);
+  const [_liveParticipants, setLiveParticipants] = useState<LiveParticipant[]>([]);
   const [sessionLauncherOpen, setSessionLauncherOpen] = useState(false);
   const [sessionMode, setSessionMode] = useState<SessionMode>('record_existing');
   const [sessionTitleDraft, setSessionTitleDraft] = useState('');
@@ -390,11 +374,11 @@ function App() {
   const [googleConnected, setGoogleConnected] = useState(false);
   const [dashboardStats, setDashboardStats] = useState<RecordingDashboardStats | null>(null);
   const [dashboardSessions, setDashboardSessions] = useState<RecordingListItem[]>([]);
+  const [dashboardSearchQuery, setDashboardSearchQuery] = useState('');
   const [isDashboardLoading, setIsDashboardLoading] = useState(false);
   const [aiGatewayUrl, setAiGatewayUrl] = useState('http://127.0.0.1:8787');
   const [aiPipelinePolicy, setAiPipelinePolicy] = useState<AiPipelinePolicy | null>(null);
   const [aiPipelineError, setAiPipelineError] = useState<string | null>(null);
-  const [isTestingAiPipeline, setIsTestingAiPipeline] = useState(false);
   const accountProfile = toAccountProfile(authStatus);
 
   useEffect(() => {
@@ -767,7 +751,6 @@ function App() {
 
   const refreshAiPipelinePolicy = async (showToast = false) => {
     try {
-      setIsTestingAiPipeline(true);
       const policy = await invoke<AiPipelinePolicy>('get_ai_pipeline_policy');
       setAiPipelinePolicy(policy);
       setAiPipelineError(null);
@@ -781,8 +764,6 @@ function App() {
       if (showToast) {
         toast.error(`AI pipeline test failed: ${message}`);
       }
-    } finally {
-      setIsTestingAiPipeline(false);
     }
   };
 
@@ -932,7 +913,7 @@ function App() {
       ]);
 
       setDashboardStats(stats);
-      setDashboardSessions(meetings.slice(0, 5));
+      setDashboardSessions(meetings);
       setNotionConnected(Boolean(statuses.find((status) => status.provider === 'notion')?.connected));
       setGoogleConnected(Boolean(statuses.find((status) => status.provider === 'google_calendar')?.connected));
     } catch (error) {
@@ -1156,11 +1137,6 @@ function App() {
     }
   };
 
-  const openGoogleWorkspace = () => {
-    setCurrentView('google');
-    toast.info('Use the Google workspace to create a Meet and schedule it in your calendar.');
-  };
-
   useEffect(() => {
     const trayActionPromise = listen<TrayActionPayload>('tray_action', async (event) => {
       const action = event.payload?.action;
@@ -1261,6 +1237,17 @@ function App() {
 
   const sessionLabel = meetingTitle || (meetingId ? 'Active Meeting' : 'No Active Meeting');
   const currentSessionTags = activeSessionMeta?.tags ?? [];
+  const normalizedDashboardQuery = dashboardSearchQuery.trim().toLowerCase();
+  const filteredDashboardSessions = dashboardSessions.filter((session) => {
+    if (!normalizedDashboardQuery) {
+      return true;
+    }
+
+    return (
+      session.title.toLowerCase().includes(normalizedDashboardQuery) ||
+      (session.summary ?? '').toLowerCase().includes(normalizedDashboardQuery)
+    );
+  });
 
   const renderContent = () => {
     if (currentView === 'review' && reviewMeetingId) {
@@ -1363,7 +1350,7 @@ function App() {
             >
               <h1 className="text-3xl font-bold tracking-tight text-white">Settings</h1>
               <p className="mt-1.5 text-sm text-zinc-500">
-                Manage the server-managed AI pipeline, local transcription, recording defaults, storage, and integration health.
+                Manage your AI workspace, connected apps, recording defaults, and privacy controls.
               </p>
             </motion.div>
 
@@ -1424,86 +1411,45 @@ function App() {
                       </p>
                     </div>
                   </div>
-                  <div className="grid gap-4 xl:grid-cols-[1fr_auto]">
-                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                      <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">Gateway URL</Label>
-                      <Input
-                        value={aiGatewayUrl}
-                        onChange={(event) => setAiGatewayUrl(event.target.value)}
-                        placeholder="http://127.0.0.1:8787"
-                        className="mt-3 h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
-                      />
-                      <p className="mt-2 text-xs text-zinc-600">
-                        Finished meetings are submitted here for secure OpenAI processing.
-                      </p>
-                      <p className="mt-3 text-xs text-zinc-500">
-                        Features enabled: {(aiPipelinePolicy?.features || []).join(', ') || 'Waiting for gateway policy'}
-                      </p>
-                      <div className="mt-3 space-y-2 text-xs text-zinc-500">
-                        <p>
-                          Regeneration: {(aiPipelinePolicy?.allowed_regenerate_targets || ['summary', 'action_items', 'email_draft', 'all'])
+                  <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Pipeline Summary</p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3">
+                        <p className="text-sm font-medium text-white">Regeneration</p>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          {(aiPipelinePolicy?.allowed_regenerate_targets || ['summary', 'action_items', 'email_draft', 'all'])
                             .map((target) => target === 'all' ? 'Full rerun' : target.replace('_', ' '))
                             .join(', ')}
                         </p>
-                        <p>
-                          Failure behavior: {aiPipelinePolicy?.partial_output_behavior === 'preserve' ? 'Preserve partial output' : 'Policy pending'}
-                        </p>
-                        <p>Cache policy: Reuses unchanged meeting results</p>
-                        <p>Cost visibility: Approximate meeting-level cost</p>
-                        <p>Gateway health: {aiPipelinePolicy?.gateway_health || 'unknown'}</p>
-                        <p>Rollout mode: {(aiPipelinePolicy?.rollout_mode || 'normal').replace('_', ' ')}</p>
-                        <p>Rate limits: {aiPipelinePolicy?.rate_limit_policy?.max_requests || 120} req / {aiPipelinePolicy?.rate_limit_policy?.window_seconds || 60}s</p>
-                        <p>Idempotency: {aiPipelinePolicy?.idempotency_enabled ? 'Replay protection enabled' : 'Unavailable'}</p>
                       </div>
-                      <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-zinc-500">
-                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
-                          Extraction {aiPipelinePolicy?.default_extraction_model || (aiPipelinePolicy?.allowed_chat_models || [])[0] || 'gpt-4o-mini'}
-                        </span>
-                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
-                          Synthesis hybrid {[aiPipelinePolicy?.default_synthesis_model || 'gpt-4o-mini', aiPipelinePolicy?.escalation_model || 'gpt-4o'].join(' -> ')}
-                        </span>
-                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
-                          Embeddings {aiPipelinePolicy?.embedding_model || aiPipelinePolicy?.allowed_embedding_models?.[0] || 'text-embedding-3-small'}
-                        </span>
-                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
-                          Backfill {aiPipelinePolicy?.backfill_mode || 'progressive'}
-                        </span>
-                        <span className="rounded-full border border-white/[0.08] px-2 py-1">
-                          Gateway {(aiPipelinePolicy?.gateway_health || 'unknown').replace('_', ' ')}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="brand-subcard flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                      <div>
-                        <p className="text-sm font-semibold text-white">Test Pipeline</p>
-                        <p className="mt-1 text-xs text-zinc-600">
-                          Validates device auth, gateway reachability, and the current OpenAI policy.
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3">
+                        <p className="text-sm font-medium text-white">Failure behavior</p>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          {aiPipelinePolicy?.partial_output_behavior === 'preserve' ? 'Preserve partial output' : 'Policy pending'}
                         </p>
                       </div>
-                      <Button
-                        onClick={() => void refreshAiPipelinePolicy(true)}
-                        disabled={isTestingAiPipeline}
-                        className="mt-4 h-11 cursor-pointer rounded-xl bg-white text-black hover:bg-zinc-200"
-                      >
-                        {isTestingAiPipeline ? 'Testing...' : 'Test AI Pipeline'}
-                      </Button>
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3">
+                        <p className="text-sm font-medium text-white">Cache policy</p>
+                        <p className="mt-1 text-xs text-zinc-500">Reuses unchanged meeting results to avoid duplicate spend.</p>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3">
+                        <p className="text-sm font-medium text-white">Cost visibility</p>
+                        <p className="mt-1 text-xs text-zinc-500">Approximate meeting-level cost only, without raw token math.</p>
+                      </div>
                     </div>
-                  </div>
-                  <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                    <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Diagnostics</p>
-                    <div className="mt-3 space-y-2 text-sm text-zinc-300">
-                      <p>
-                        Recent gateway errors: {aiPipelinePolicy?.diagnostics_summary?.recentCriticalErrors ?? 0} critical / {aiPipelinePolicy?.diagnostics_summary?.recentWarnings ?? 0} warnings
-                      </p>
-                      <p>Queue health: {aiPipelinePolicy?.diagnostics_summary?.queueHealth || 'normal'}</p>
-                      <p>
-                        Last policy sync:{' '}
-                        {aiPipelinePolicy?.diagnostics_summary?.lastPolicySync
-                          ? new Date(aiPipelinePolicy.diagnostics_summary.lastPolicySync).toLocaleString()
-                          : 'unknown'}
-                      </p>
-                      <p>Feature-flag denials: {aiPipelinePolicy?.diagnostics_summary?.featureFlagDenials ?? 0}</p>
-                      <p>Rate-limit rejections: {aiPipelinePolicy?.diagnostics_summary?.rateLimitRejections ?? 0}</p>
+                    <div className="mt-4 flex flex-wrap gap-2 text-[11px] text-zinc-500">
+                      <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                        Extraction {aiPipelinePolicy?.default_extraction_model || (aiPipelinePolicy?.allowed_chat_models || [])[0] || 'gpt-4o-mini'}
+                      </span>
+                      <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                        Synthesis {[aiPipelinePolicy?.default_synthesis_model || 'gpt-4o-mini', aiPipelinePolicy?.escalation_model || 'gpt-4o'].join(' -> ')}
+                      </span>
+                      <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                        Embeddings {aiPipelinePolicy?.embedding_model || aiPipelinePolicy?.allowed_embedding_models?.[0] || 'text-embedding-3-small'}
+                      </span>
+                      <span className="rounded-full border border-white/[0.08] px-2 py-1">
+                        Backfill {aiPipelinePolicy?.backfill_mode || 'progressive'}
+                      </span>
                     </div>
                   </div>
                 </CardContent>
@@ -1738,58 +1684,8 @@ function App() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.24 }}
-              className="grid grid-cols-1 gap-6 xl:grid-cols-[1.1fr_0.9fr]"
+              className="grid grid-cols-1 gap-6"
             >
-              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
-                <CardHeader className="pb-3">
-                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
-                    <Activity className="h-4 w-4 text-zinc-400" /> Model Routing
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label className="text-sm font-medium text-zinc-400">Live Intelligence</Label>
-                    <Input
-                      value={modelRouting.liveIntelligence}
-                      onChange={(event) =>
-                        setModelRouting((prev) => ({ ...prev, liveIntelligence: event.target.value }))
-                      }
-                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-sm font-medium text-zinc-400">Final Summary</Label>
-                    <Input
-                      value={modelRouting.finalSummary}
-                      onChange={(event) =>
-                        setModelRouting((prev) => ({ ...prev, finalSummary: event.target.value }))
-                      }
-                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-sm font-medium text-zinc-400">Action Items</Label>
-                    <Input
-                      value={modelRouting.actionItems}
-                      onChange={(event) =>
-                        setModelRouting((prev) => ({ ...prev, actionItems: event.target.value }))
-                      }
-                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-sm font-medium text-zinc-400">Email Drafts</Label>
-                    <Input
-                      value={modelRouting.emailDrafts}
-                      onChange={(event) =>
-                        setModelRouting((prev) => ({ ...prev, emailDrafts: event.target.value }))
-                      }
-                      className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
-                    />
-                  </div>
-                </CardContent>
-              </Card>
-
               <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
@@ -1856,31 +1752,6 @@ function App() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.28 }}
-            >
-              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
-                <CardHeader className="pb-4">
-                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
-                    <Mic className="h-4 w-4 text-zinc-400" /> Audio Setup Wizard
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-                    <AudioSetupWizard onComplete={() => setSetupComplete(true)} />
-                    <div className="brand-subcard flex flex-col items-center justify-center gap-3 rounded-xl border border-white/[0.06] bg-[#111111] p-6">
-                      <Activity className="h-10 w-10 text-zinc-700" />
-                      <p className="text-xs italic text-zinc-600">
-                        Waveform will appear here during test
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.32 }}
               className="grid grid-cols-1 gap-6 xl:grid-cols-2"
             >
               <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
@@ -2029,332 +1900,119 @@ function App() {
 
     return (
       <div className="relative flex h-full flex-col">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.04] bg-[#0D0D0D] px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-4">
-            {isRecording && (
-              <Badge className="gap-2 rounded-md border-red-500/20 bg-red-500/15 px-3 py-1.5 text-[11px] font-bold text-red-400">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
-                  <span className="inline-flex h-2 w-2 rounded-full bg-red-500" />
-                </span>
-                LIVE
-              </Badge>
-            )}
-            <span className="text-sm text-zinc-400">Session: {sessionLabel}</span>
-          </div>
-
-          <div className="flex items-center gap-4">
-            {isRecording && (
-              <span className="font-mono text-sm text-white">{formatElapsed(elapsedTime)}</span>
-            )}
-            <Badge
-              variant="outline"
-              className="border-white/[0.08] bg-white/[0.02] text-zinc-300"
-            >
-              Local Storage
-            </Badge>
-          </div>
-        </div>
-
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="relative flex flex-1 flex-col overflow-y-auto px-4 pb-8 pt-6 sm:px-6 lg:px-8">
-            <div className="mb-4">
-              <TextGenerateEffect
-                words="Meeting Session"
-                className="text-4xl font-bold tracking-tight text-white"
-              />
-              <p className="mt-1 max-w-2xl text-sm text-zinc-500">
-                Start the session from a preflight launcher so title, team tag, Notion destination,
-                and meeting mode are set before recording begins.
-              </p>
+            <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <TextGenerateEffect
+                  words="Recordings"
+                  className="text-4xl font-bold tracking-tight text-white"
+                />
+                <p className="mt-1 max-w-2xl text-sm text-zinc-500">
+                  Start a new session, then open any past meeting from the same workspace without
+                  switching pages.
+                </p>
+              </div>
+
+              <Button
+                onClick={() => void openSessionLauncher()}
+                disabled={!apiKeyReady}
+                className="brand-float-button-gold h-16 cursor-pointer gap-2 rounded-2xl border border-[rgba(248,222,79,0.12)] bg-white px-8 text-base font-semibold text-black shadow-[0_20px_60px_rgba(0,0,0,0.35)] hover:bg-zinc-200 disabled:opacity-50"
+              >
+                <Play className="h-4 w-4" />
+                Start Session
+              </Button>
             </div>
 
-            <div className="mb-6 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-              {[
-                {
-                  label: 'Local Storage Used',
-                  value: dashboardStats
-                    ? dashboardStats.totalStorageBytes
-                      ? `${formatBytes(dashboardStats.localStorageBytes)} / ${formatBytes(dashboardStats.totalStorageBytes)}`
-                      : formatBytes(dashboardStats.localStorageBytes)
-                    : isDashboardLoading
-                      ? 'Loading...'
-                      : '0 B',
-                  helper: 'App data footprint',
-                },
-                {
-                  label: 'Saved Recordings',
-                  value: dashboardStats ? `${dashboardStats.recordingsStored}` : isDashboardLoading ? 'Loading...' : '0',
-                  helper: 'Stored on this desktop',
-                },
-                {
-                  label: 'Hours Captured',
-                  value: dashboardStats ? `${dashboardStats.hoursCaptured.toFixed(1)} hrs` : isDashboardLoading ? 'Loading...' : '0 hrs',
-                  helper: 'Across local meetings',
-                },
-                {
-                  label: 'Last Session',
-                  value: dashboardStats ? formatSessionDate(dashboardStats.lastSessionAt) : isDashboardLoading ? 'Loading...' : 'No sessions yet',
-                  helper: 'Most recent recording',
-                },
-                {
-                  label: 'Connected Apps',
-                  value: dashboardStats ? `${dashboardStats.connectedApps} / 2 ready` : isDashboardLoading ? 'Loading...' : '0 / 2 ready',
-                  helper: 'Google and Notion',
-                },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="brand-recording-card rounded-2xl border border-white/[0.06] bg-[#111111] px-4 py-4"
-                >
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                    {item.label}
-                  </p>
-                  <p className="mt-3 text-xl font-semibold text-white">{item.value}</p>
-                  <p className="mt-1 text-xs text-zinc-600">{item.helper}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="mb-6 grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-              <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
-                <CardHeader className="pb-4">
-                  <CardTitle className="text-base font-semibold text-white">Session Control</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-5">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Badge
-                      variant="outline"
-                      className="h-10 rounded-xl border-white/10 bg-white/[0.03] px-4 text-sm text-zinc-300"
-                    >
-                      {isRecording ? 'Live controls are in the bottom island' : 'Use the floating Start Session button'}
-                    </Badge>
-
-                    <Button
-                      onClick={openGoogleWorkspace}
-                      variant="outline"
-                      className="brand-chip h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-300 hover:bg-white/[0.06]"
-                    >
-                      <Chrome className="h-3.5 w-3.5" />
-                      Google Workspace
-                    </Button>
-
-                    <Button
-                      onClick={highlightLast30s}
-                      disabled={!isRecording}
-                      variant="outline"
-                      className="brand-chip h-10 cursor-pointer gap-2 rounded-xl border-white/10 text-sm text-zinc-400 hover:bg-white/[0.06] disabled:opacity-30"
-                    >
-                      <Lightbulb className="h-3.5 w-3.5" />
-                      Smart Highlight
-                    </Button>
-                  </div>
-
-                  <div className="brand-recording-subcard rounded-2xl border border-white/[0.06] bg-black/20 p-4">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                      Quick Templates
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {SESSION_TEMPLATE_PRESETS.map((template) => (
-                        <Button
-                          key={template.id}
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void openSessionLauncher(template)}
-                          className="brand-chip cursor-pointer rounded-full border-white/[0.06] bg-[#121212] text-zinc-300 hover:bg-white/[0.06] hover:text-white"
-                        >
-                          {template.label}
-                        </Button>
-                      ))}
-                    </div>
-                    <p className="mt-3 text-xs text-zinc-600">
-                      Use a template to prefill the title, tag, and meeting mode before you launch the session.
-                    </p>
-                  </div>
-
-                  <div className="brand-recording-subcard rounded-2xl border border-white/[0.06] bg-black/20 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                          Participants
-                        </p>
-                        <p className="mt-1 text-sm text-zinc-300">
-                          {liveParticipants.length > 0
-                            ? `${liveParticipants.length} people detected in this session`
-                            : 'Participants will appear here once voices are detected'}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2">
-                        {liveParticipants.map((participant, index) => (
-                          <span
-                            key={participant.id}
-                            className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                              PARTICIPANT_BADGES[index % PARTICIPANT_BADGES.length]
-                            }`}
-                          >
-                            {participant.label}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <div className="space-y-6">
-                <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-base font-semibold text-white">System Health</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    {[
-                      { label: 'Mic Device', value: dashboardStats?.audioInputDevice || 'Not configured', ready: Boolean(dashboardStats?.audioInputDevice) },
-                      { label: 'Deepgram', value: apiKeyReady ? 'Ready' : 'Needs API key', ready: apiKeyReady },
-                      { label: 'Notion', value: notionConnected ? 'Connected' : 'Not connected', ready: notionConnected },
-                      { label: 'Google Meet', value: googleConnected ? 'Connected' : 'Not connected', ready: googleConnected },
-                    ].map((item) => (
-                      <div
-                        key={item.label}
-                        className="brand-recording-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3"
-                      >
-                        <div>
-                          <p className="text-sm font-medium text-white">{item.label}</p>
-                          <p className="mt-1 text-xs text-zinc-500">{item.value}</p>
-                        </div>
-                        <Badge
-                          className={
-                            item.ready
-                              ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
-                              : 'border-amber-500/20 bg-amber-500/10 text-amber-200'
-                          }
-                        >
-                          {item.ready ? 'Ready' : 'Attention'}
-                        </Badge>
-                      </div>
-                    ))}
-                  </CardContent>
-                </Card>
-
-                <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-base font-semibold text-white">Storage Breakdown</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="rounded-full bg-white/[0.06] p-1">
-                      <div
-                        className="h-2 rounded-full bg-gradient-to-r from-sky-400 to-emerald-300"
-                        style={{
-                          width: `${
-                            dashboardStats?.totalStorageBytes
-                              ? Math.min(100, (dashboardStats.localStorageBytes / dashboardStats.totalStorageBytes) * 100)
-                              : 0
-                          }%`,
-                        }}
-                      />
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Audio Files</p>
-                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.audioStorageBytes)}</p>
-                      </div>
-                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Markdown Exports</p>
-                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.notionExportBytes)}</p>
-                      </div>
-                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Database</p>
-                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.databaseBytes)}</p>
-                      </div>
-                      <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Free Disk</p>
-                        <p className="mt-2 text-sm font-semibold text-white">{formatBytes(dashboardStats?.freeStorageBytes)}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
+            <div className="mb-6 max-w-[440px]">
+              <div className="relative">
+                <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <Input
+                  value={dashboardSearchQuery}
+                  onChange={(event) => setDashboardSearchQuery(event.target.value)}
+                  placeholder="Search recordings..."
+                  className="h-12 rounded-[14px] border-white/[0.08] bg-[#03050b] pl-11 pr-4 text-sm text-zinc-200 placeholder:text-zinc-600 [&:focus-visible]:ring-white/20"
+                />
               </div>
             </div>
 
-            <div className="mb-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-              <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base font-semibold text-white">Recent Sessions</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {dashboardSessions.length > 0 ? (
-                    dashboardSessions.slice(0, 4).map((session) => (
-                      <button
-                        key={session.id}
-                        onClick={() => handleNavigateToReview(session.id)}
-                        className="brand-recording-subcard flex w-full cursor-pointer items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3 text-left transition-colors hover:bg-white/[0.03]"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-white">{session.title}</p>
-                          <p className="mt-1 text-xs text-zinc-500">
-                            {formatSessionDate(session.startTime)} · {formatShortDuration(session)}
-                          </p>
+            {isDashboardLoading ? (
+              <div className="flex min-h-[280px] items-center justify-center rounded-[22px] border border-white/[0.08] bg-[#04060c]">
+                <div className="flex items-center gap-3 text-sm text-zinc-400">
+                  Loading recent meetings...
+                </div>
+              </div>
+            ) : filteredDashboardSessions.length > 0 ? (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                {filteredDashboardSessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className="brand-card-mixed group flex min-h-[200px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:bg-white/[0.02]"
+                  >
+                    <button
+                      onClick={() => handleNavigateToReview(session.id)}
+                      className="flex flex-1 cursor-pointer flex-col justify-between text-left"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] border border-white/[0.05] bg-[#111521] transition-colors duration-200 group-hover:border-[rgba(248,222,79,0.16)] group-hover:bg-[rgba(54,85,185,0.16)]">
+                            <FileText className="h-5 w-5 text-zinc-300 transition-colors duration-200 group-hover:text-white" />
+                          </div>
+                          <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors duration-200 group-hover:text-[#f8de4f]" />
                         </div>
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          {!!session.tags?.length && (
-                            <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
-                              {session.tags[0]}
-                            </Badge>
-                          )}
-                          <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
-                            {session.status}
-                          </Badge>
-                        </div>
-                      </button>
-                    ))
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-white/[0.08] bg-black/20 px-4 py-6 text-center">
-                      <p className="text-sm text-zinc-400">
-                        {isDashboardLoading ? 'Loading recent sessions...' : 'No recorded sessions yet.'}
-                      </p>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
 
-              <Card className="brand-recording-card border-white/[0.06] bg-[#111111]">
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base font-semibold text-white">Workspace Snapshot</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                      Current Session
-                    </p>
-                    <p className="mt-2 text-sm text-zinc-300">
-                      {isRecording
-                        ? `Recording ${sessionLabel} with ${currentSessionTags.length || 0} tag${currentSessionTags.length === 1 ? '' : 's'}`
-                        : 'No active recording. Use Start Session or one of the templates above.'}
-                    </p>
+                        <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white transition-colors duration-200 group-hover:text-white">
+                          {session.title}
+                        </p>
+                        <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-zinc-400 transition-colors duration-200 group-hover:text-zinc-300">
+                          <span>{formatSessionDate(session.startTime)}</span>
+                          <span className="h-1 w-1 rounded-full bg-zinc-700" />
+                          <span>{formatShortDuration(session)}</span>
+                          <span className="h-1 w-1 rounded-full bg-zinc-700" />
+                          <span>{session.speakerCount} participant{session.speakerCount === 1 ? '' : 's'}</span>
+                        </p>
+                      </div>
+
+                      <div className="mt-5">
+                        {!!session.tags?.length && (
+                          <div className="mb-3 flex flex-wrap gap-1.5">
+                            {session.tags.slice(0, 3).map((tag) => (
+                              <span
+                                key={`${session.id}-${tag}`}
+                                className="rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <p className="line-clamp-3 text-[13px] leading-[1.65] text-zinc-500">
+                          {session.summary?.trim()
+                            ? session.summary
+                            : 'No AI summary generated yet for this meeting.'}
+                        </p>
+                        <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                          <span>{session.taskCount} tasks</span>
+                          <span>{session.chunkCount} segments</span>
+                          <span>{session.status}</span>
+                        </div>
+                      </div>
+                    </button>
                   </div>
-                  <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                      Auto-sync Readiness
-                    </p>
-                    <p className="mt-2 text-sm text-zinc-300">
-                      {notionConnected
-                        ? 'Notion is ready for page-first export after the meeting ends.'
-                        : 'Connect Notion if you want sessions to land directly in your workspace.'}
-                    </p>
-                  </div>
-                  <div className="brand-recording-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                      Google Meet Launch
-                    </p>
-                    <p className="mt-2 text-sm text-zinc-300">
-                      {googleConnected
-                        ? 'Instant Google Meet can launch a browser meeting and local recording together.'
-                        : 'Connect Google if you want one-click instant Meet sessions.'}
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex min-h-[280px] flex-col items-center justify-center rounded-[22px] border border-dashed border-white/[0.08] bg-[#04060c] px-6 text-center">
+                <h2 className="text-xl font-semibold text-white">
+                  {dashboardSessions.length === 0 ? 'No meetings recorded yet' : 'No matching meetings found'}
+                </h2>
+                <p className="mt-3 max-w-md text-sm leading-relaxed text-zinc-500">
+                  {dashboardSessions.length === 0
+                    ? 'Start a recording and your latest meetings will appear here automatically.'
+                    : 'Try a different search term to find a recording by title or summary.'}
+                </p>
+              </div>
+            )}
 
             {!apiKeyReady && (
               <Alert className="mb-4 border-amber-500/20 bg-amber-500/10">
@@ -2727,19 +2385,6 @@ function App() {
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {authViewState === 'authenticated' && currentView === 'meetings' && uiMode === 'advanced' && !isRecording && (
-        <div className="pointer-events-none fixed bottom-6 right-6 z-30">
-          <Button
-            onClick={() => void openSessionLauncher()}
-            disabled={!apiKeyReady}
-            className="brand-float-button-gold pointer-events-auto h-14 cursor-pointer gap-2 rounded-2xl border border-[rgba(248,222,79,0.12)] bg-white px-6 text-sm font-semibold text-black shadow-[0_20px_60px_rgba(0,0,0,0.35)] hover:bg-zinc-200 disabled:opacity-50"
-          >
-            <Play className="h-4 w-4" />
-            Start Session
-          </Button>
         </div>
       )}
 
