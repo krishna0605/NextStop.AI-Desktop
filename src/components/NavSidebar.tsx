@@ -8,13 +8,10 @@ import {
   Puzzle,
   Settings,
 } from 'lucide-react';
-import { type UiMode } from '@/lib/uiMode';
 
 interface NavSidebarProps {
   currentView: string;
   onNavigate: (view: string) => void;
-  uiMode: UiMode;
-  onModeChange: (mode: UiMode) => void;
   isRecording?: boolean;
 }
 
@@ -30,11 +27,7 @@ const navItems = [
 export const NavSidebar: React.FC<NavSidebarProps> = ({
   currentView,
   onNavigate,
-  uiMode,
-  onModeChange,
 }) => {
-  const isAdvancedMode = uiMode === 'advanced';
-
   return (
     <nav className="flex h-full w-[78px] shrink-0 flex-col items-center border-r border-white/[0.08] bg-black py-6">
       <button
@@ -69,32 +62,6 @@ export const NavSidebar: React.FC<NavSidebarProps> = ({
             </button>
           );
         })}
-
-        <div className="mt-1 flex flex-col items-center gap-2">
-          <span className="text-[9px] font-semibold uppercase tracking-[0.22em] text-zinc-500">
-            Mode
-          </span>
-          <button
-            type="button"
-            title={`Switch to ${isAdvancedMode ? 'simple' : 'advanced'} mode`}
-            aria-label={`Switch to ${isAdvancedMode ? 'simple' : 'advanced'} mode`}
-            aria-pressed={isAdvancedMode}
-            onClick={() => onModeChange(isAdvancedMode ? 'simple' : 'advanced')}
-            className="brand-mode-toggle group relative flex h-[68px] w-[42px] cursor-pointer items-center justify-center rounded-[20px] border border-white/[0.08] bg-[rgba(255,255,255,0.03)] transition-all duration-200"
-          >
-            <span className="pointer-events-none absolute top-2 text-[8px] font-bold uppercase tracking-[0.2em] text-zinc-500 transition-colors group-hover:text-zinc-300">
-              S
-            </span>
-            <span className="pointer-events-none absolute bottom-2 text-[8px] font-bold uppercase tracking-[0.2em] text-zinc-500 transition-colors group-hover:text-zinc-300">
-              A
-            </span>
-            <span
-              className={`pointer-events-none absolute left-[5px] h-[26px] w-[30px] rounded-[14px] border border-[rgba(255,255,255,0.14)] bg-[linear-gradient(145deg,rgba(248,222,79,0.96),rgba(241,118,53,0.92),rgba(65,90,178,0.9))] shadow-[0_8px_24px_rgba(65,90,178,0.28),0_0_28px_rgba(241,118,53,0.18)] transition-transform duration-300 ease-out ${
-                isAdvancedMode ? 'translate-y-[16px]' : 'translate-y-[-16px]'
-              }`}
-            />
-          </button>
-        </div>
       </div>
 
       <div className="mt-4 flex flex-col items-center gap-3">

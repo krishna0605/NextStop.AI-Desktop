@@ -22,6 +22,11 @@ interface ReviewViewProps {
   uiMode?: UiMode;
 }
 
+interface AudioDeviceInfo {
+  name: string;
+  is_default: boolean;
+}
+
 interface MeetingParticipant {
   id: string;
   participantIndex: number;
@@ -150,6 +155,22 @@ interface MeetingDetail {
     snippetFollowUps: string[];
     createdAt?: string;
   }>;
+  linkedMeetings?: Array<{
+    id: string;
+    title: string;
+    startTime?: string | null;
+    summary?: string | null;
+    tags?: string[];
+  }>;
+  files?: {
+    archiveDir?: string | null;
+    transcriptTxtPath?: string | null;
+    audioPath?: string | null;
+    markdownPath?: string | null;
+    pdfPath?: string | null;
+    metadataJsonPath?: string | null;
+    updatedAt?: string;
+  } | null;
 }
 
 interface AiJobStatus {
@@ -200,13 +221,35 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isMemoryLoading, setIsMemoryLoading] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [audioDevices, setAudioDevices] = useState<AudioDeviceInfo[]>([]);
+  const [defaultAudioDevice, setDefaultAudioDevice] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const suggestedTags = ['Engineering', 'Product', 'Sales', 'Leadership', 'Follow-up', 'Release'];
+
+  const asText = (value: unknown, fallback = '') => {
+    if (typeof value === 'string') {
+      return value;
+    }
+    if (value === null || value === undefined) {
+      return fallback;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value);
+    }
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return fallback;
+    }
+  };
 
   useEffect(() => {
     void loadData();
     void loadIntegrationStatus();
     void loadAiJobStatus();
+    void loadAudioDevicePreferences();
+    setDetailsOpen(false);
   }, [meetingId]);
 
   useEffect(() => {
@@ -296,6 +339,25 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
       }
     } catch (e) {
       console.error('[ReviewView] Failed to load integration status:', e);
+    }
+  };
+
+  const loadAudioDevicePreferences = async () => {
+    try {
+      const [devices, currentDevice] = await Promise.all([
+        invoke<AudioDeviceInfo[]>('get_audio_devices'),
+        invoke<string | null>('get_audio_input_device'),
+      ]);
+      setAudioDevices(devices);
+      const matchedSavedDevice = currentDevice
+        ? devices.find((device) => device.name === currentDevice)?.name
+        : '';
+      const detectedDefaultDevice = devices.find((device) => device.is_default)?.name ?? '';
+      setDefaultAudioDevice(matchedSavedDevice || detectedDefaultDevice || devices[0]?.name || '');
+    } catch (error) {
+      console.error('[ReviewView] Failed to load audio devices:', error);
+      setAudioDevices([]);
+      setDefaultAudioDevice('');
     }
   };
 
@@ -398,6 +460,16 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
     }
     await updateMeetingTags([...currentTags, trimmed]);
     setTagDraft('');
+  };
+
+  const saveAudioDevice = async (deviceName: string) => {
+    try {
+      await invoke('set_audio_input_device', { name: deviceName });
+      setDefaultAudioDevice(deviceName);
+      toast.success('Default mic updated for the next session');
+    } catch (error) {
+      toast.error(`Failed to update recording device: ${error}`);
+    }
   };
 
   // ── Loading State ──
@@ -568,53 +640,6 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
     }
   };
 
-  const quickSyncToNotion = async () => {
-    if (!hasNotion) {
-      toast.error('Connect Notion first.');
-      return;
-    }
-
-    try {
-      const config = await invoke<{ parentPageId?: string | null; parentPageTitle?: string | null }>('get_notion_config');
-      const result = await invoke<{ externalUrl?: string | null; message: string }>('export_to_notion', {
-        meetingId,
-        parentPageId: config.parentPageId || null,
-        parentPageTitle: config.parentPageTitle || null,
-        pageTitle: null,
-      });
-      toast.success(result.message || 'Synced to Notion');
-      if (result.externalUrl) {
-        await invoke('open_external_url', { url: result.externalUrl });
-      }
-    } catch (error) {
-      toast.error(`Failed to sync to Notion: ${error}`);
-    }
-  };
-
-  const quickCopyMarkdown = async () => {
-    try {
-      const markdown = await invoke<string>('export_meeting_markdown', { meetingId });
-      await navigator.clipboard.writeText(markdown);
-      toast.success('Meeting notes copied');
-    } catch (error) {
-      toast.error(`Failed to copy meeting notes: ${error}`);
-    }
-  };
-
-  const quickEmailMeeting = async () => {
-    try {
-      const draft = await invoke<{ subject: string; body: string; suggestedRecipients: string[] }>('generate_email_draft', { meetingId });
-      await invoke('open_mailto', {
-        recipients: draft.suggestedRecipients,
-        subject: draft.subject,
-        body: draft.body,
-      });
-      toast.success('Email client opened');
-    } catch (error) {
-      toast.error(`Failed to prepare email draft: ${error}`);
-    }
-  };
-
   if (uiMode === 'simple') {
     return (
       <div
@@ -627,9 +652,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
             Back
           </Button>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xl font-semibold text-zinc-100 sm:text-2xl">
-              {meetingData.meeting.title}
-            </p>
+              <p className="truncate text-xl font-semibold text-zinc-100 sm:text-2xl">
+                {asText(meetingData.meeting.title, 'Untitled meeting')}
+              </p>
             <p className="mt-1 text-sm text-zinc-500">
               {new Date(meetingData.meeting.startTime).toLocaleString()}
             </p>
@@ -642,45 +667,212 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
         <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-base font-semibold text-zinc-100">Meeting Summary</p>
+              <p className="text-base font-semibold text-zinc-100">Meeting Review</p>
               <p className="mt-2 text-sm leading-6 text-zinc-300">
-                {synthesis?.summaryShort || meetingData.meeting.summary || 'No AI summary generated yet for this meeting.'}
+                {diagnosticsMessage ||
+                  synthesis?.summaryShort ||
+                  asText(meetingData.meeting.summary) ||
+                  'AI is still preparing this meeting. Your transcript and local files are already saved.'}
               </p>
             </div>
             <Badge className={aiStatusTone}>
               {overallAiStatus.replace('_', ' ')}
             </Badge>
           </div>
+          <div className="mt-4">
+            <ExportBar
+              meetingId={meetingId}
+              hasNotion={hasNotion}
+              draftStatus={draftStatusLabel}
+              draftSource={synthesis?.emailBody ? 'AI Draft' : 'Fallback / not generated'}
+              variant="inline"
+            />
+          </div>
+        </div>
 
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() => void (aiJob ? retryAiAnalysis() : queueAiAnalysis())}
-              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
-            >
-              Retry AI
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => void quickSyncToNotion()}
-              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
-            >
-              Sync to Notion
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => void quickCopyMarkdown()}
-              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
-            >
-              Copy
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => void quickEmailMeeting()}
-              className="cursor-pointer rounded-xl border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
-            >
-              Email
-            </Button>
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Meeting Metadata</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.transcriptChunks?.length || 0} transcript lines
+              </Badge>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Date</p>
+                <p className="mt-2 text-sm text-zinc-200">{new Date(meetingData.meeting.startTime).toLocaleString()}</p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Recording Device</p>
+                {audioDevices.length > 0 ? (
+                  <select
+                    value={defaultAudioDevice}
+                    onChange={(event) => void saveAudioDevice(event.target.value)}
+                    className="mt-2 h-9 w-full rounded-lg border border-white/[0.08] bg-zinc-950 px-3 text-sm text-zinc-200"
+                  >
+                    <option value="">Choose a default mic</option>
+                    {audioDevices.map((device) => (
+                      <option key={device.name} value={device.name}>
+                        {device.name} {device.is_default ? '(Default)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="mt-2 text-sm text-zinc-500">No audio devices available.</p>
+                )}
+              </div>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Local Archive</p>
+                <p className="mt-2 break-all text-sm text-zinc-300">
+                  {meetingData.files?.archiveDir || 'Archive will appear in Documents/NextStop AI/Meetings.'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Status</p>
+                <p className="mt-2 text-sm text-zinc-300">
+                  Transcript saved {meetingData.files?.transcriptTxtPath ? '• export files tracked' : '• archive pending'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Linked Meetings</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {meetingData.linkedMeetings?.length || 0} linked
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(meetingData.linkedMeetings || []).length > 0 ? (
+                (meetingData.linkedMeetings || []).map((linkedMeeting) => (
+                  <div key={linkedMeeting.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+                      <p className="text-sm font-medium text-zinc-100">{asText(linkedMeeting.title, 'Linked meeting')}</p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {linkedMeeting.startTime ? new Date(linkedMeeting.startTime).toLocaleString() : 'Unknown date'}
+                    </p>
+                    {linkedMeeting.summary ? (
+                      <p className="mt-2 text-sm leading-6 text-zinc-300">{asText(linkedMeeting.summary)}</p>
+                    ) : null}
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">No prior meetings were explicitly linked to this session.</p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Participants</p>
+              <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                {participants.length}
+              </Badge>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-3">
+              {participants.length > 0 ? (
+                participants.map((participant) => (
+                  editingParticipantId === participant.id ? (
+                    <div
+                      key={participant.id}
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2"
+                    >
+                      <Input
+                        value={participantDraft}
+                        onChange={(event) => setParticipantDraft(event.target.value)}
+                        placeholder={participant.defaultLabel}
+                        className="h-8 w-[180px] border-white/[0.08] bg-zinc-950 text-sm text-zinc-200"
+                      />
+                      <Button
+                        size="sm"
+                        onClick={() => saveParticipantName(participant.id)}
+                        className="h-8 gap-1 bg-white text-black hover:bg-zinc-200"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Save
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={cancelParticipantEdit}
+                        className="h-8 gap-1 text-zinc-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      key={participant.id}
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3"
+                    >
+                      <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-300">
+                        {participant.label}
+                      </Badge>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => beginParticipantEdit(participant)}
+                        className="h-8 gap-1 text-zinc-400 hover:text-white"
+                      >
+                        <PencilLine className="h-3.5 w-3.5" />
+                        Rename
+                      </Button>
+                    </div>
+                  )
+                ))
+              ) : (
+                <p className="text-sm text-zinc-500">Participants will appear once transcript data is available.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="brand-card-blue rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-zinc-100">Meeting Tags</p>
+              <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                {currentTags.length} tag{currentTags.length === 1 ? '' : 's'}
+              </Badge>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {suggestedTags.map((tag) => {
+                const active = currentTags.includes(tag);
+                return (
+                  <Button
+                    key={tag}
+                    variant="outline"
+                    onClick={() => void toggleTag(tag)}
+                    className={`h-9 cursor-pointer rounded-full border-white/[0.08] px-4 text-sm ${
+                      active
+                        ? 'bg-sky-500/10 text-sky-200 hover:bg-sky-500/15'
+                        : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                    }`}
+                  >
+                    {tag}
+                  </Button>
+                );
+              })}
+            </div>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <Input
+                value={tagDraft}
+                onChange={(event) => setTagDraft(event.target.value)}
+                placeholder="Add custom tag"
+                className="h-10 max-w-[220px] border-white/[0.08] bg-zinc-950 text-sm text-zinc-200"
+              />
+              <Button
+                variant="outline"
+                onClick={() => void addCustomTag()}
+                className="h-10 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+              >
+                Add Tag
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -688,11 +880,11 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
           <div className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
             <p className="text-base font-semibold text-zinc-100">Key Takeaways</p>
             <div className="mt-4 space-y-3">
-              {synthesis.executiveBullets.map((bullet) => (
-                <div key={bullet} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
-                  {bullet}
-                </div>
-              ))}
+                  {synthesis.executiveBullets.map((bullet) => (
+                    <div key={bullet} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                      {asText(bullet)}
+                    </div>
+                  ))}
             </div>
           </div>
         ) : null}
@@ -709,9 +901,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
               {(meetingData.actionItems || []).length > 0 ? (
                 (meetingData.actionItems || []).map((item: any) => (
                   <div key={item.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
-                    <p className="text-sm font-medium text-zinc-100">{item.description}</p>
+                    <p className="text-sm font-medium text-zinc-100">{asText(item.description, 'Action item')}</p>
                     <p className="mt-2 text-xs text-zinc-500">
-                      {[item.assignee, item.dueDate].filter(Boolean).join(' • ') || 'No owner or due date'}
+                      {[asText(item.assignee), asText(item.dueDate)].filter(Boolean).join(' • ') || 'No owner or due date'}
                     </p>
                   </div>
                 ))
@@ -731,9 +923,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
             <div className="mt-4 space-y-3">
               {(meetingData.decisions || []).length > 0 ? (
                 (meetingData.decisions || []).map((decision) => (
-                  <div key={decision.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
-                    {decision.content}
-                  </div>
+                    <div key={decision.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                      {asText(decision.content)}
+                    </div>
                 ))
               ) : (
                 <p className="text-sm text-zinc-500">No decisions detected yet.</p>
@@ -751,9 +943,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
             <div className="mt-4 space-y-3">
               {(meetingData.risks || []).length > 0 ? (
                 (meetingData.risks || []).map((risk) => (
-                  <div key={risk.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
-                    {risk.content}
-                  </div>
+                    <div key={risk.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                      {asText(risk.content)}
+                    </div>
                 ))
               ) : (
                 <p className="text-sm text-zinc-500">No risks extracted yet.</p>
@@ -771,9 +963,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
             <div className="mt-4 space-y-3">
               {(meetingData.followUps || []).length > 0 ? (
                 (meetingData.followUps || []).map((item) => (
-                  <div key={item.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
-                    {item.content}
-                  </div>
+                    <div key={item.id} className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-zinc-200">
+                      {asText(item.content)}
+                    </div>
                 ))
               ) : (
                 <p className="text-sm text-zinc-500">No follow-up context extracted yet.</p>
@@ -782,10 +974,15 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
           </div>
         </div>
 
-        <details className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+        <details
+          className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4"
+          open={detailsOpen}
+          onToggle={(event) => setDetailsOpen((event.currentTarget as HTMLDetailsElement).open)}
+        >
           <summary className="cursor-pointer list-none text-base font-semibold text-zinc-100">
             More details
           </summary>
+          {detailsOpen ? (
           <div className="mt-4 space-y-4">
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               <AudioScrubber
@@ -821,14 +1018,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
               </div>
             </div>
           </div>
+          ) : null}
         </details>
 
-        <ExportBar
-          meetingId={meetingId}
-          hasNotion={hasNotion}
-          draftStatus={draftStatusLabel}
-          draftSource={synthesis?.emailBody ? 'AI Draft' : 'Fallback / not generated'}
-        />
       </div>
     );
   }

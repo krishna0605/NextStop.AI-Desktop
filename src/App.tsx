@@ -8,12 +8,12 @@ import { NavSidebar } from './components/NavSidebar';
 import { AudioVisualizer } from './components/AudioVisualizer';
 import { TranscriptPane } from './components/TranscriptPane';
 import { InsightsPanel } from './components/InsightsPanel';
+import { ViewErrorBoundary } from './components/ViewErrorBoundary';
 import { HomeView } from './views/HomeView';
 import { ReviewView } from './views/ReviewView';
 import { IntegrationsView } from './views/IntegrationsView';
 import { GoogleView } from './views/GoogleView';
 import { NotionView } from './views/NotionView';
-import { SimpleSettingsView } from './views/SimpleSettingsView';
 import { Toaster } from './components/ui/sonner';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card';
 import { Button } from './components/ui/button';
@@ -35,7 +35,6 @@ import { Separator } from './components/ui/separator';
 import { Alert, AlertDescription } from './components/ui/alert';
 import { TextGenerateEffect } from './components/ui/text-generate-effect';
 import { type AuthStatus, type AuthViewState, toAccountProfile } from './lib/auth';
-import { DEFAULT_UI_MODE, type UiMode } from './lib/uiMode';
 import {
   AlertCircle,
   AlertTriangle,
@@ -127,6 +126,15 @@ interface RecordingListItem {
   taskCount: number;
   speakerCount: number;
   chunkCount: number;
+  aiOverallStatus?: string;
+  aiStage?: string | null;
+  lastAiUpdatedAt?: string | null;
+  aiFailureMessage?: string | null;
+  linkedMeetingCount?: number;
+  summaryReady?: boolean;
+  tasksReady?: boolean;
+  draftReady?: boolean;
+  memoryReady?: boolean;
 }
 
 interface AiPipelinePolicy {
@@ -177,10 +185,6 @@ interface AiPipelinePolicy {
 
 interface TrayActionPayload {
   action?: string;
-}
-
-interface UiPreferences {
-  mode: UiMode;
 }
 
 interface SessionTemplatePreset {
@@ -341,7 +345,6 @@ function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [currentView, setCurrentView] = useState('home');
   const [reviewMeetingId, setReviewMeetingId] = useState<string | null>(null);
-  const [uiMode, setUiMode] = useState<UiMode>(DEFAULT_UI_MODE);
 
   const [meetingId, setMeetingId] = useState<string | null>(null);
   const [meetingTitle, setMeetingTitle] = useState<string | null>(null);
@@ -367,7 +370,6 @@ function App() {
   const [selectedNotionPageId, setSelectedNotionPageId] = useState('');
   const [selectedNotionPageTitle, setSelectedNotionPageTitle] = useState('');
   const [autoSyncToNotion, setAutoSyncToNotion] = useState(true);
-  const [openReviewAfterFinish, setOpenReviewAfterFinish] = useState(true);
   const [isPreparingSession, setIsPreparingSession] = useState(false);
   const [isLoadingSessionOptions, setIsLoadingSessionOptions] = useState(false);
   const [notionConnected, setNotionConnected] = useState(false);
@@ -376,6 +378,9 @@ function App() {
   const [dashboardSessions, setDashboardSessions] = useState<RecordingListItem[]>([]);
   const [dashboardSearchQuery, setDashboardSearchQuery] = useState('');
   const [isDashboardLoading, setIsDashboardLoading] = useState(false);
+  const [sessionMeetingOptions, setSessionMeetingOptions] = useState<RecordingListItem[]>([]);
+  const [linkedMeetingSearch, setLinkedMeetingSearch] = useState('');
+  const [selectedLinkedMeetingIds, setSelectedLinkedMeetingIds] = useState<string[]>([]);
   const [aiGatewayUrl, setAiGatewayUrl] = useState('http://127.0.0.1:8787');
   const [aiPipelinePolicy, setAiPipelinePolicy] = useState<AiPipelinePolicy | null>(null);
   const [aiPipelineError, setAiPipelineError] = useState<string | null>(null);
@@ -441,30 +446,6 @@ function App() {
       void authConnectedPromise.then((unlisten) => unlisten());
       void authSignedOutPromise.then((unlisten) => unlisten());
       void authErrorPromise.then((unlisten) => unlisten());
-    };
-  }, []);
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadUiPreferences = async () => {
-      try {
-        const preferences = await invoke<UiPreferences>('get_ui_preferences');
-        if (isMounted) {
-          setUiMode(preferences.mode === 'advanced' ? 'advanced' : DEFAULT_UI_MODE);
-        }
-      } catch (error) {
-        console.error('[UI Mode] Failed to load UI preferences:', error);
-        if (isMounted) {
-          setUiMode(DEFAULT_UI_MODE);
-        }
-      }
-    };
-
-    void loadUiPreferences();
-
-    return () => {
-      isMounted = false;
     };
   }, []);
 
@@ -767,21 +748,6 @@ function App() {
     }
   };
 
-  const changeUiMode = async (nextMode: UiMode) => {
-    const normalizedMode = nextMode === 'advanced' ? 'advanced' : 'simple';
-    const previousMode = uiMode;
-    setUiMode(normalizedMode);
-
-    try {
-      const response = await invoke<UiPreferences>('set_ui_preferences', { mode: normalizedMode });
-      setUiMode(response.mode === 'advanced' ? 'advanced' : 'simple');
-      toast.success(`${response.mode === 'advanced' ? 'Advanced' : 'Simple'} mode enabled`);
-    } catch (error) {
-      setUiMode(previousMode);
-      toast.error(`Failed to switch UI mode: ${error}`);
-    }
-  };
-
   const saveSettingsWorkspace = async () => {
     try {
       setIsSavingSettings(true);
@@ -838,7 +804,6 @@ function App() {
 
       setApiKeyReady(Boolean((providerKeys.deepgram ?? '').trim()));
       setAutoSyncToNotion(recordingDefaults.autoSyncToNotion);
-      setOpenReviewAfterFinish(recordingDefaults.autoOpenReview);
       if (recordingDefaults.defaultTag.trim()) {
         setSelectedSessionTag(recordingDefaults.defaultTag.trim());
       }
@@ -936,15 +901,17 @@ function App() {
     setCustomSessionTag('');
     setSessionMode(preset?.mode || 'record_existing');
     setAutoSyncToNotion(recordingDefaults.autoSyncToNotion);
-    setOpenReviewAfterFinish(recordingDefaults.autoOpenReview);
+    setSelectedLinkedMeetingIds([]);
+    setLinkedMeetingSearch('');
     setSessionLauncherOpen(true);
     setIsLoadingSessionOptions(true);
 
     try {
-      const [statuses, destinations, notionConfig] = await Promise.all([
+      const [statuses, destinations, notionConfig, meetings] = await Promise.all([
         invoke<IntegrationStatus[]>('get_integration_status'),
         invoke<NotionDestination[]>('list_notion_destinations').catch(() => []),
         invoke<NotionConfig>('get_notion_config').catch(() => ({} as NotionConfig)),
+        invoke<RecordingListItem[]>('get_all_meetings').catch(() => []),
       ]);
 
       const notionStatus = statuses.find((status) => status.provider === 'notion');
@@ -960,6 +927,7 @@ function App() {
       setNotionConnected(Boolean(notionStatus?.connected));
       setGoogleConnected(Boolean(googleStatus?.connected));
       setAvailableNotionPages(notionPages);
+      setSessionMeetingOptions(meetings.filter((meeting) => meeting.status !== 'active'));
       setSelectedNotionPageId(resolvedPageId);
       setSelectedNotionPageTitle(
         resolvedPageId
@@ -970,6 +938,7 @@ function App() {
       setNotionConnected(false);
       setGoogleConnected(false);
       setAvailableNotionPages([]);
+      setSessionMeetingOptions([]);
       setSelectedNotionPageId('');
       setSelectedNotionPageTitle('');
       toast.error(`Failed to load session options: ${error}`);
@@ -1004,6 +973,13 @@ function App() {
 
       if (tags.length > 0) {
         await invoke('update_meeting_tags', { meetingId: id, tags });
+      }
+
+      if (selectedLinkedMeetingIds.length > 0) {
+        await invoke('set_meeting_context_links', {
+          meetingId: id,
+          linkedMeetingIds: selectedLinkedMeetingIds,
+        });
       }
 
       if (sessionMode === 'instant_google_meet') {
@@ -1103,14 +1079,8 @@ function App() {
           }
         }
 
-        if (openReviewAfterFinish) {
-          setReviewMeetingId(meetingId);
-          setCurrentView('review');
-          toast.info('Meeting ended. Opening review...');
-        } else {
-          setCurrentView('meetings');
-          toast.info('Meeting ended and saved locally');
-        }
+        setCurrentView('meetings');
+        toast.info('Meeting ended. AI is summarizing it in the background.');
         setMeetingId(null);
         setMeetingTitle(null);
         setActiveSessionMeta(null);
@@ -1238,6 +1208,21 @@ function App() {
   const sessionLabel = meetingTitle || (meetingId ? 'Active Meeting' : 'No Active Meeting');
   const currentSessionTags = activeSessionMeta?.tags ?? [];
   const normalizedDashboardQuery = dashboardSearchQuery.trim().toLowerCase();
+  const normalizedLinkedMeetingQuery = linkedMeetingSearch.trim().toLowerCase();
+  const linkedMeetingOptions = sessionMeetingOptions.filter((meeting) => {
+    if (selectedLinkedMeetingIds.includes(meeting.id)) {
+      return false;
+    }
+
+    if (!normalizedLinkedMeetingQuery) {
+      return true;
+    }
+
+    return (
+      meeting.title.toLowerCase().includes(normalizedLinkedMeetingQuery) ||
+      (meeting.summary ?? '').toLowerCase().includes(normalizedLinkedMeetingQuery)
+    );
+  });
   const filteredDashboardSessions = dashboardSessions.filter((session) => {
     if (!normalizedDashboardQuery) {
       return true;
@@ -1254,9 +1239,9 @@ function App() {
       return (
         <ReviewView
           meetingId={reviewMeetingId}
-          uiMode={uiMode}
+          uiMode="simple"
           onBack={() => {
-            setCurrentView(uiMode === 'simple' ? 'meetings' : 'home');
+            setCurrentView('meetings');
             setReviewMeetingId(null);
           }}
         />
@@ -1267,7 +1252,6 @@ function App() {
       return (
         <HomeView
           onNavigateToReview={handleNavigateToReview}
-          uiMode={uiMode}
           variant="home"
           onStartSession={() => void openSessionLauncher()}
           onOpenGoogle={() => setCurrentView('google')}
@@ -1291,18 +1275,17 @@ function App() {
     }
 
     if (currentView === 'google') {
-      return <GoogleView uiMode={uiMode} onNavigateToIntegrations={() => setCurrentView('integrations')} />;
+      return <GoogleView onNavigateToIntegrations={() => setCurrentView('integrations')} />;
     }
 
     if (currentView === 'notion') {
-      return <NotionView uiMode={uiMode} onNavigateToIntegrations={() => setCurrentView('integrations')} />;
+      return <NotionView onNavigateToIntegrations={() => setCurrentView('integrations')} />;
     }
 
-    if (currentView === 'meetings' && uiMode === 'simple') {
+    if (currentView === 'meetings' && !isRecording) {
       return (
         <HomeView
           onNavigateToReview={handleNavigateToReview}
-          uiMode={uiMode}
           variant="recordings"
           onStartSession={() => void openSessionLauncher()}
           onOpenGoogle={() => setCurrentView('google')}
@@ -1315,21 +1298,6 @@ function App() {
     }
 
     if (currentView === 'settings') {
-      if (uiMode === 'simple') {
-        return (
-          <SimpleSettingsView
-            uiMode={uiMode}
-            onModeChange={(mode) => void changeUiMode(mode)}
-            accountProfile={accountProfile}
-            aiReady={Boolean(aiPipelinePolicy) && aiPipelinePolicy?.gateway_status !== 'missing_openai_key'}
-            googleConnected={googleConnected}
-            notionConnected={notionConnected}
-            audioInputDevice={dashboardStats?.audioInputDevice}
-            onRefreshPipeline={() => void refreshAiPipelinePolicy(true)}
-          />
-        );
-      }
-
       const selectedProvider =
         AI_PROVIDER_DEFINITIONS.find((provider) => provider.id === selectedSettingsProvider) ??
         AI_PROVIDER_DEFINITIONS[0];
@@ -2135,8 +2103,6 @@ function App() {
       <NavSidebar
         currentView={currentView}
         onNavigate={handleNavigate}
-        uiMode={uiMode}
-        onModeChange={(mode) => void changeUiMode(mode)}
         isRecording={isRecording}
       />
 
@@ -2151,7 +2117,21 @@ function App() {
         )}
 
         <main className="relative z-10 h-full min-w-0 flex-1 overflow-hidden">
-          {renderContent()}
+          <ViewErrorBoundary
+            title={currentView === 'review' ? 'Meeting review could not be opened' : 'This screen could not be opened'}
+            description={
+              currentView === 'review'
+                ? 'The meeting review hit a render problem. You can go back to recordings while we keep the rest of the app usable.'
+                : 'This screen hit a render problem. You can move back to a stable area of the app.'
+            }
+            onRecover={() => {
+              setCurrentView('meetings');
+              setReviewMeetingId(null);
+            }}
+            recoverLabel={currentView === 'review' ? 'Back To Recordings' : 'Go To Recordings'}
+          >
+            {renderContent()}
+          </ViewErrorBoundary>
         </main>
       </div>
 
@@ -2232,6 +2212,78 @@ function App() {
               </div>
             </div>
 
+            <div className="space-y-3 rounded-2xl border border-white/[0.06] bg-[#111111] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <Label className="text-sm font-medium text-zinc-300">Linked Past Meetings</Label>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Link earlier meetings so AI can use them as continuity context for this session.
+                  </p>
+                </div>
+                <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                  {selectedLinkedMeetingIds.length} linked
+                </Badge>
+              </div>
+
+              <Input
+                value={linkedMeetingSearch}
+                onChange={(event) => setLinkedMeetingSearch(event.target.value)}
+                placeholder="Search previous meetings to link..."
+                className="h-11 border-white/[0.06] bg-[#090909] text-zinc-200"
+              />
+
+              {selectedLinkedMeetingIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {selectedLinkedMeetingIds.map((linkedMeetingId) => {
+                    const linkedMeeting = sessionMeetingOptions.find((meeting) => meeting.id === linkedMeetingId);
+                    if (!linkedMeeting) {
+                      return null;
+                    }
+
+                    return (
+                      <button
+                        key={linkedMeetingId}
+                        onClick={() =>
+                          setSelectedLinkedMeetingIds((current) =>
+                            current.filter((meetingId) => meetingId !== linkedMeetingId),
+                          )
+                        }
+                        className="rounded-full border border-sky-500/20 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/20"
+                      >
+                        {linkedMeeting.title} ×
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
+                {linkedMeetingOptions.slice(0, 8).map((meeting) => (
+                  <button
+                    key={meeting.id}
+                    onClick={() =>
+                      setSelectedLinkedMeetingIds((current) =>
+                        current.includes(meeting.id) ? current : [...current, meeting.id],
+                      )
+                    }
+                    className="w-full rounded-xl border border-white/[0.06] bg-[#090909] px-3 py-3 text-left transition-colors hover:bg-white/[0.03]"
+                  >
+                    <p className="text-sm font-medium text-white">{meeting.title}</p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {new Date(meeting.startTime).toLocaleString()} • {meeting.aiOverallStatus?.replace(/_/g, ' ') || 'not started'}
+                    </p>
+                  </button>
+                ))}
+                {linkedMeetingOptions.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-white/[0.08] px-3 py-4 text-xs text-zinc-500">
+                    {sessionMeetingOptions.length === 0
+                      ? 'Previous meetings will appear here once you have local recordings.'
+                      : 'No previous meetings match this search yet.'}
+                  </p>
+                )}
+              </div>
+            </div>
+
             <div className="grid gap-4 md:grid-cols-[1.15fr_0.85fr]">
               <div className="space-y-2">
                 <Label className="text-sm font-medium text-zinc-300">Notion Destination</Label>
@@ -2278,17 +2330,9 @@ function App() {
                     className="cursor-pointer"
                   />
                 </div>
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium text-white">Open Review After Finish</p>
-                    <p className="text-xs text-zinc-500">Jump straight into Meeting Review when you end.</p>
-                  </div>
-                  <Switch
-                    checked={openReviewAfterFinish}
-                    onCheckedChange={setOpenReviewAfterFinish}
-                    className="cursor-pointer"
-                  />
-                </div>
+                <p className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-3 text-xs text-zinc-500">
+                  When this session ends, NextStop saves the meeting locally, returns you to Recordings, and starts AI summarization automatically.
+                </p>
               </div>
             </div>
 

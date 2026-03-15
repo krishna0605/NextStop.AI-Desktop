@@ -3,7 +3,10 @@ use crate::capture_diagnostics::CaptureDiagnosticsReport;
 use crate::db::Database;
 use crate::engine::intelligence::IntelligenceEngine;
 use cpal::traits::{DeviceTrait, HostTrait};
-use std::path::Path;
+use printpdf::{BuiltinFont, Mm, PdfDocument};
+use std::fs;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -602,6 +605,303 @@ fn set_google_warning(db: &Database, warning: Option<&str>) -> Result<(), String
     .map_err(|e| e.to_string())
 }
 
+fn meeting_documents_root() -> Result<PathBuf, String> {
+    let documents =
+        dirs::document_dir().ok_or_else(|| "Failed to resolve the user's Documents folder.".to_string())?;
+    Ok(documents.join("NextStop AI").join("Meetings"))
+}
+
+fn ensure_meeting_archive_dir(meeting_id: &str) -> Result<PathBuf, String> {
+    let archive_dir = meeting_documents_root()?.join(meeting_id);
+    fs::create_dir_all(&archive_dir)
+        .map_err(|e| format!("Failed to create meeting archive directory: {e}"))?;
+    Ok(archive_dir)
+}
+
+fn wrap_pdf_text(text: &str, max_chars: usize) -> Vec<String> {
+    if text.trim().is_empty() {
+        return vec![String::new()];
+    }
+
+    let mut lines = Vec::new();
+    let mut current = String::new();
+
+    for word in text.split_whitespace() {
+        let next = if current.is_empty() {
+            word.to_string()
+        } else {
+            format!("{current} {word}")
+        };
+
+        if next.len() > max_chars && !current.is_empty() {
+            lines.push(current);
+            current = word.to_string();
+        } else {
+            current = next;
+        }
+    }
+
+    if !current.is_empty() {
+        lines.push(current);
+    }
+
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+
+    lines
+}
+
+fn persist_meeting_archive(db: &Database, meeting_id: &str) -> Result<serde_json::Value, String> {
+    let archive_dir = ensure_meeting_archive_dir(meeting_id)?;
+    let detail = db
+        .get_meeting_detail(meeting_id.to_string())
+        .map_err(|e| e.to_string())?;
+
+    let transcript_path = archive_dir.join("transcript.txt");
+    let transcript_contents = detail["transcriptChunks"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|chunk| {
+            let speaker = chunk["speakerLabel"]
+                .as_str()
+                .or_else(|| chunk["speakerId"].as_str())
+                .unwrap_or("Speaker");
+            let content = chunk["content"].as_str()?.trim();
+            if content.is_empty() {
+                None
+            } else {
+                Some(format!("{speaker}: {content}"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&transcript_path, transcript_contents)
+        .map_err(|e| format!("Failed to write transcript archive: {e}"))?;
+
+    let metadata_path = archive_dir.join("meeting.json");
+    let metadata_pretty = serde_json::to_string_pretty(&detail)
+        .map_err(|e| format!("Failed to serialize meeting metadata: {e}"))?;
+    fs::write(&metadata_path, metadata_pretty)
+        .map_err(|e| format!("Failed to write meeting metadata archive: {e}"))?;
+
+    let audio_path = db
+        .get_meeting_audio_path(meeting_id.to_string())
+        .map_err(|e| e.to_string())?
+        .and_then(|source| {
+            let source_path = PathBuf::from(&source);
+            if !source_path.exists() {
+                return None;
+            }
+
+            let extension = source_path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("wav");
+            let destination = archive_dir.join(format!("recording.{extension}"));
+            match fs::copy(&source_path, &destination) {
+                Ok(_) => Some(destination.to_string_lossy().to_string()),
+                Err(_) => Some(source),
+            }
+        });
+
+    db.upsert_meeting_file_registry(
+        meeting_id.to_string(),
+        Some(archive_dir.to_string_lossy().to_string()),
+        Some(transcript_path.to_string_lossy().to_string()),
+        audio_path.clone(),
+        None,
+        None,
+        Some(metadata_path.to_string_lossy().to_string()),
+    )
+    .map_err(|e| e.to_string())?;
+
+    db.get_meeting_file_registry(meeting_id.to_string())
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Failed to load saved meeting archive metadata.".to_string())
+}
+
+fn persist_markdown_export(
+    db: &Database,
+    meeting_id: &str,
+) -> Result<(String, String), String> {
+    let archive_dir = ensure_meeting_archive_dir(meeting_id)?;
+    let markdown = db
+        .export_meeting_markdown(meeting_id.to_string())
+        .map_err(|e| e.to_string())?;
+    let markdown_path = archive_dir.join("meeting.md");
+    fs::write(&markdown_path, &markdown)
+        .map_err(|e| format!("Failed to write markdown export: {e}"))?;
+
+    db.upsert_meeting_file_registry(
+        meeting_id.to_string(),
+        Some(archive_dir.to_string_lossy().to_string()),
+        None,
+        None,
+        Some(markdown_path.to_string_lossy().to_string()),
+        None,
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok((markdown, markdown_path.to_string_lossy().to_string()))
+}
+
+fn export_meeting_pdf_to_archive(
+    db: &Database,
+    meeting_id: &str,
+) -> Result<String, String> {
+    let archive_dir = ensure_meeting_archive_dir(meeting_id)?;
+    let detail = db
+        .get_meeting_detail(meeting_id.to_string())
+        .map_err(|e| e.to_string())?;
+    let export = crate::integrations::notion_formatter::build_structured_export(
+        &detail,
+        &crate::integrations::notion_formatter::NotionRenderOptions::default(),
+    );
+
+    let output_path = archive_dir.join("meeting.pdf");
+    let (doc, first_page, first_layer) =
+        PdfDocument::new(&export.meeting_title, Mm(210.0), Mm(297.0), "Meeting Export");
+    let font = doc
+        .add_builtin_font(BuiltinFont::Helvetica)
+        .map_err(|e| format!("Failed to load builtin PDF font: {e}"))?;
+
+    let mut current_layer = doc.get_page(first_page).get_layer(first_layer);
+    let mut page_index = 1usize;
+    let mut y = 282.0f64;
+    let left_margin = 16.0f64;
+    let body_font = 10.5f64;
+    let heading_font = 15.0f64;
+    let section_font = 12.0f64;
+    let line_step = 6.0f64;
+
+    let mut write_line = |text: &str, size: f64, extra_gap: f64| {
+        if y < 18.0 {
+            page_index += 1;
+            let (page, layer) = doc.add_page(Mm(210.0), Mm(297.0), "Meeting Export");
+            current_layer = doc.get_page(page).get_layer(layer);
+            y = 282.0;
+        }
+        current_layer.use_text(text, size as f32, Mm(left_margin as f32), Mm(y as f32), &font);
+        y -= extra_gap;
+    };
+
+    write_line(&export.meeting_title, heading_font, 10.0);
+    write_line(
+        &format!("Generated by NextStop AI on {}", chrono::Local::now().format("%b %-d, %Y %-I:%M %p")),
+        body_font,
+        9.0,
+    );
+
+    let sections: Vec<(&str, Vec<String>)> = vec![
+        (
+            "Meeting Metadata",
+            export
+                .metadata
+                .iter()
+                .map(|field| format!("{}: {}", field.label, field.value))
+                .collect(),
+        ),
+        ("Tags", export.tags.clone()),
+        ("AI Summary", vec![export.summary_text.clone()]),
+        (
+            "Discussion",
+            export
+                .highlights
+                .iter()
+                .map(|highlight| format!("{}: {}", highlight.label, highlight.content))
+                .collect(),
+        ),
+        (
+            "Smart Highlights",
+            export
+                .highlights
+                .iter()
+                .map(|highlight| format!("{}: {}", highlight.label, highlight.content))
+                .collect(),
+        ),
+        (
+            "Action Items",
+            export
+                .action_items
+                .iter()
+                .map(|item| {
+                    let mut line = item.description.clone();
+                    if let Some(assignee) = &item.assignee {
+                        line.push_str(&format!(" | Owner: {assignee}"));
+                    }
+                    if let Some(due_date) = &item.due_date {
+                        line.push_str(&format!(" | Due: {due_date}"));
+                    }
+                    line
+                })
+                .collect(),
+        ),
+        ("Risks / Blockers", export.risks_and_blockers.clone()),
+        ("Follow-Up Context", export.follow_up_context.clone()),
+        ("Transcript", export.transcript_lines.clone()),
+    ];
+
+    for (title, items) in sections {
+        if items.is_empty() {
+            continue;
+        }
+
+        write_line(title, section_font, 8.0);
+        for item in items {
+            for line in wrap_pdf_text(&item, 90) {
+                write_line(&line, body_font, line_step);
+            }
+            write_line("", 1.0, 1.5);
+        }
+        write_line("", 1.0, 2.0);
+    }
+
+    let file = std::fs::File::create(&output_path)
+        .map_err(|e| format!("Failed to create PDF export file: {e}"))?;
+    doc.save(&mut BufWriter::new(file))
+        .map_err(|e| format!("Failed to write PDF export: {e}"))?;
+
+    db.upsert_meeting_file_registry(
+        meeting_id.to_string(),
+        Some(archive_dir.to_string_lossy().to_string()),
+        None,
+        None,
+        None,
+        Some(output_path.to_string_lossy().to_string()),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(output_path.to_string_lossy().to_string())
+}
+
+fn append_transcript_line_to_archive(
+    meeting_id: &str,
+    speaker_label: &str,
+    content: &str,
+) -> Result<(), String> {
+    if content.trim().is_empty() {
+        return Ok(());
+    }
+
+    let archive_dir = ensure_meeting_archive_dir(meeting_id)?;
+    let transcript_path = archive_dir.join("transcript.txt");
+    let next_line = format!("{}: {}\n", speaker_label.trim(), content.trim());
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&transcript_path)
+        .map_err(|e| format!("Failed to append transcript archive: {e}"))?;
+    file.write_all(next_line.as_bytes())
+        .map_err(|e| format!("Failed to write transcript archive: {e}"))?;
+    Ok(())
+}
+
 fn clear_google_access_token_cache(db: &Database) -> Result<(), String> {
     db.set_setting("google_access_token".to_string(), String::new())
         .map_err(|e| e.to_string())?;
@@ -839,6 +1139,7 @@ pub fn create_meeting(
     title: String,
 ) -> Result<(), String> {
     db.create_meeting(id.clone(), title).map_err(|e| e.to_string())?;
+    let _ = persist_meeting_archive(&db, &id);
     let _ = app.emit(
         "meetings_changed",
         serde_json::json!({
@@ -851,6 +1152,7 @@ pub fn create_meeting(
 
 #[tauri::command]
 pub fn append_transcript_chunk(
+    app: AppHandle,
     db: State<'_, Database>,
     id: String,
     meeting_id: String,
@@ -860,14 +1162,26 @@ pub fn append_transcript_chunk(
     content: String,
 ) -> Result<(), String> {
     db.append_transcript_chunk(
-        id,
-        meeting_id,
+        id.clone(),
+        meeting_id.clone(),
         start_time_ms,
         end_time_ms,
-        speaker_id,
-        content,
+        speaker_id.clone(),
+        content.clone(),
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+
+    let _ = append_transcript_line_to_archive(&meeting_id, &speaker_id, &content);
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": "transcript_updated",
+            "chunkId": id,
+        }),
+    );
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -1434,41 +1748,6 @@ pub fn get_app_preference(
         .map_err(|e| e.to_string())
 }
 
-#[derive(serde::Serialize)]
-pub struct UiPreferencesResponse {
-    mode: String,
-}
-
-#[tauri::command]
-pub fn get_ui_preferences(db: State<'_, Database>) -> Result<UiPreferencesResponse, String> {
-    let mode = db
-        .get_setting("ui_mode".to_string())
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "simple".to_string());
-
-    let normalized = if mode.trim().eq_ignore_ascii_case("advanced") {
-        "advanced".to_string()
-    } else {
-        "simple".to_string()
-    };
-
-    Ok(UiPreferencesResponse { mode: normalized })
-}
-
-#[tauri::command]
-pub fn set_ui_preferences(db: State<'_, Database>, mode: String) -> Result<UiPreferencesResponse, String> {
-    let normalized = if mode.trim().eq_ignore_ascii_case("advanced") {
-        "advanced".to_string()
-    } else {
-        "simple".to_string()
-    };
-
-    db.set_setting("ui_mode".to_string(), normalized.clone())
-        .map_err(|e| e.to_string())?;
-
-    Ok(UiPreferencesResponse { mode: normalized })
-}
-
 #[tauri::command]
 pub fn set_audio_input_device(db: State<'_, Database>, name: String) -> Result<(), String> {
     db.set_setting("audio_input_device".to_string(), name)
@@ -1726,6 +2005,8 @@ pub fn end_meeting(
         }
     }
 
+    let _ = persist_meeting_archive(&db, &meeting_id);
+
     let _ = app.emit(
         "meetings_changed",
         serde_json::json!({
@@ -1751,7 +2032,46 @@ pub fn export_meeting_markdown(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<String, String> {
-    db.export_meeting_markdown(meeting_id)
+    let (markdown, _) = persist_markdown_export(&db, &meeting_id)?;
+    Ok(markdown)
+}
+
+#[tauri::command]
+pub fn export_meeting_pdf(
+    db: State<'_, Database>,
+    meeting_id: String,
+) -> Result<String, String> {
+    export_meeting_pdf_to_archive(&db, &meeting_id)
+}
+
+#[tauri::command]
+pub fn set_meeting_context_links(
+    app: AppHandle,
+    db: State<'_, Database>,
+    meeting_id: String,
+    linked_meeting_ids: Vec<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    db.replace_meeting_context_links(meeting_id.clone(), linked_meeting_ids)
+        .map_err(|e| e.to_string())?;
+    let links = db
+        .get_meeting_context_links(meeting_id.clone())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "meetings_changed",
+        serde_json::json!({
+            "meetingId": meeting_id,
+            "reason": "linked_meetings_updated",
+        }),
+    );
+    Ok(links)
+}
+
+#[tauri::command]
+pub fn get_meeting_context_links(
+    db: State<'_, Database>,
+    meeting_id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    db.get_meeting_context_links(meeting_id)
         .map_err(|e| e.to_string())
 }
 
@@ -1867,6 +2187,12 @@ fn remove_meeting_local_files(app: &AppHandle, meeting_id: &str) -> Result<(), S
             if name.starts_with(&format!("{}-", meeting_id)) && name.ends_with(".md") {
                 let _ = std::fs::remove_file(path);
             }
+        }
+    }
+
+    if let Ok(archive_dir) = meeting_documents_root().map(|root| root.join(meeting_id)) {
+        if archive_dir.exists() {
+            let _ = std::fs::remove_dir_all(archive_dir);
         }
     }
 

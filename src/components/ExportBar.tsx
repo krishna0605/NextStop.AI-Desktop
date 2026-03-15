@@ -7,13 +7,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { BookOpen, Copy, ExternalLink, Loader2, Mail } from 'lucide-react';
+import { BookOpen, Copy, ExternalLink, FileDown, Loader2, Mail } from 'lucide-react';
 
 interface ExportBarProps {
   meetingId: string;
   hasNotion: boolean;
   draftStatus?: string;
   draftSource?: string;
+  variant?: 'floating' | 'inline';
 }
 
 interface NotionDestination {
@@ -60,7 +61,13 @@ const NONE_VALUE = '__none__';
 const REQUIRED_PARENT_PREFIX = 'NextStopAI';
 const AUTO_PAGE_TITLE_TEMPLATE = '{meeting_title} - {date}';
 
-export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, draftStatus, draftSource }) => {
+export const ExportBar: React.FC<ExportBarProps> = ({
+  meetingId,
+  hasNotion,
+  draftStatus,
+  draftSource,
+  variant = 'floating',
+}) => {
   const [exporting, setExporting] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
   const [notionPreviewOpen, setNotionPreviewOpen] = useState(false);
@@ -184,11 +191,37 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, draf
     }
   };
 
+  const exportPdf = async () => {
+    try {
+      setExporting('PDF');
+      const pdfPath = await invoke<string>('export_meeting_pdf', { meetingId });
+      await invoke('open_external_url', { url: pdfPath });
+      toast.success('PDF exported to your local meeting archive');
+    } catch (error) {
+      toast.error(`Failed to export PDF: ${error}`);
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const containerClassName =
+    variant === 'inline'
+      ? 'flex flex-wrap items-center gap-3'
+      : 'pointer-events-none fixed bottom-6 right-6 z-40 flex flex-col gap-3 sm:flex-row';
+  const chipClassName =
+    variant === 'inline'
+      ? 'mb-1 flex flex-wrap gap-2'
+      : 'pointer-events-auto mb-1 flex flex-wrap justify-end gap-2 sm:absolute sm:-top-10 sm:right-0';
+  const buttonClassName =
+    variant === 'inline'
+      ? 'h-11 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/40 px-4 text-sm font-semibold text-zinc-200 hover:bg-white/[0.08] hover:text-white disabled:opacity-40'
+      : 'pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40';
+
   return (
     <>
-      <div className="pointer-events-none fixed bottom-6 right-6 z-40 flex flex-col gap-3 sm:flex-row">
+      <div className={containerClassName}>
         {(draftStatus || draftSource) && (
-          <div className="pointer-events-auto mb-1 flex flex-wrap justify-end gap-2 sm:absolute sm:-top-10 sm:right-0">
+          <div className={chipClassName}>
             {draftStatus ? (
               <Badge className="border-white/10 bg-black/80 text-zinc-300">
                 Draft {draftStatus.replace('_', ' ')}
@@ -205,7 +238,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, draf
           variant="outline"
           onClick={loadNotionPreview}
           disabled={!hasNotion || exporting === 'Notion'}
-          className="brand-float-button pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          className={`brand-float-button ${buttonClassName}`}
           title={
             !hasNotion
               ? 'Connect Notion in Integrations first'
@@ -224,7 +257,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, draf
           variant="outline"
           onClick={openEmailDraft}
           disabled={exporting === 'Email'}
-          className="brand-float-button-gold pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border border-[rgba(248,222,79,0.1)] bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          className={`brand-float-button-gold ${buttonClassName}`}
           title="Generate and send a follow-up email"
         >
           {exporting === 'Email' ? (
@@ -239,7 +272,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, draf
           variant="outline"
           onClick={copyMarkdown}
           disabled={exporting === 'Copy'}
-          className="brand-float-button pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          className={`brand-float-button ${buttonClassName}`}
           title="Copy meeting notes as Markdown to clipboard"
         >
           {exporting === 'Copy' ? (
@@ -248,6 +281,21 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, draf
             <Copy className="h-4 w-4" />
           )}
           Copy
+        </Button>
+
+        <Button
+          variant="outline"
+          onClick={exportPdf}
+          disabled={exporting === 'PDF'}
+          className={`brand-float-button ${buttonClassName}`}
+          title="Export this meeting as a local PDF"
+        >
+          {exporting === 'PDF' ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <FileDown className="h-4 w-4" />
+          )}
+          PDF
         </Button>
       </div>
 

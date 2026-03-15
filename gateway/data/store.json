@@ -4,10 +4,10 @@
       "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
       "platform": "windows",
       "appVersion": "1.0.0",
-      "refreshTokenHash": "d7005ac2aaa1897d3726d61ac0fa0f4668434b62e99275e81b9ea21637fac772",
-      "refreshTokenExpiresAt": "2026-04-14T18:44:47.900Z",
-      "refreshTokenIssuedAt": "2026-03-15T18:44:47.900Z",
-      "lastSeenAt": "2026-03-15T18:44:47.900Z"
+      "refreshTokenHash": "52dce24bdf5e7c2dcb11a33cfda615fed53d0f26de3b11a57e4b80b401c579e0",
+      "refreshTokenExpiresAt": "2026-04-14T20:21:24.803Z",
+      "refreshTokenIssuedAt": "2026-03-15T20:21:24.803Z",
+      "lastSeenAt": "2026-03-15T20:21:24.803Z"
     },
     "11111111-1111-4111-8111-111111111111": {
       "deviceId": "11111111-1111-4111-8111-111111111111",
@@ -4175,8 +4175,8 @@
   "rateLimits": {},
   "metrics": {
     "counters": {
-      "auth_register_success": 18,
-      "last_policy_sync_at": 1773600287922,
+      "auth_register_success": 28,
+      "last_policy_sync_at": 1773603490303,
       "accepted_jobs": 2,
       "completed_jobs": 2,
       "idempotent_reuse": 2
@@ -4199,7 +4199,7 @@
         "estimatedCost": 0.0003
       }
     },
-    "updatedAt": "2026-03-15T18:44:47.904Z"
+    "updatedAt": "2026-03-15T20:21:24.805Z"
   },
   "featureFlags": {
     "analysisEnabled": true,
@@ -4575,6 +4575,130 @@
       "message": "Gateway policy was refreshed",
       "createdAt": "2026-03-15T18:44:47.922Z",
       "metadata": null
+    },
+    {
+      "id": "6b31d227-eb61-420b-b9c2-330d2905696e",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T19:37:05.974Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "44f0470f-cc23-49f1-ae3e-f164e1a6b567",
+      "type": "policy_sync",
+      "message": "Gateway policy was refreshed",
+      "createdAt": "2026-03-15T19:37:05.983Z",
+      "metadata": null
+    },
+    {
+      "id": "855c96eb-53c2-464d-ac50-60cf3267be4b",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T19:38:10.299Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "a8d3a8be-5bb0-4789-90ff-7f4df7dfb187",
+      "type": "policy_sync",
+      "message": "Gateway policy was refreshed",
+      "createdAt": "2026-03-15T19:38:10.304Z",
+      "metadata": null
+    },
+    {
+      "id": "b23aaa32-e1ea-4b8f-855b-5b0c20ecbca8",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T19:52:12.886Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "cb7a2e75-316f-4b3b-846a-d521e2590a80",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T19:57:22.830Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "71fa4ea4-a26c-403f-8923-7624553d4624",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T19:58:44.083Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "93495ecb-cdec-493e-9bdc-d92fcbc7e6fa",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T20:04:45.813Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "e7ff2837-b83e-470f-92f2-5e8eb66dd2f1",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T20:10:08.238Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "2f3cef33-a367-49de-97f0-9501f04fa000",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T20:17:32.882Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "d0e35e6f-77f9-4bf0-828d-c274a5b83ab9",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T20:19:07.214Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
+    },
+    {
+      "id": "29015ee2-34e3-49a5-b3dc-3a577545263d",
+      "type": "device_registered",
+      "message": "Device session registered",
+      "createdAt": "2026-03-15T20:21:24.806Z",
+      "metadata": {
+        "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
+        "platform": "windows",
+        "appVersion": "1.0.0"
+      }
     }
   ]
 }

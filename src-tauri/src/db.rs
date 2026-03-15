@@ -441,6 +441,35 @@ impl Database {
             [],
         )?;
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_context_links (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                linked_meeting_id TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                UNIQUE(meeting_id, linked_meeting_id),
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id),
+                FOREIGN KEY(linked_meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_files (
+                meeting_id TEXT PRIMARY KEY,
+                archive_dir TEXT,
+                transcript_txt_path TEXT,
+                audio_path TEXT,
+                markdown_path TEXT,
+                pdf_path TEXT,
+                metadata_json_path TEXT,
+                updated_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
         // Phase 8: meeting_embeddings table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS meeting_embeddings (
@@ -1542,10 +1571,33 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT m.id, m.title, m.start_time, m.end_time, m.status, m.summary, m.tags_json,
+                    mas.overall_status,
+                    aj.stage,
+                    mas.updated_at,
+                    mas.error_message,
                     (SELECT COUNT(*) FROM action_items WHERE meeting_id = m.id) as task_count,
                     (SELECT COUNT(DISTINCT COALESCE(participant_id, speaker_id)) FROM transcript_chunks WHERE meeting_id = m.id) as speaker_count,
-                    (SELECT COUNT(*) FROM transcript_chunks WHERE meeting_id = m.id) as chunk_count
+                    (SELECT COUNT(*) FROM transcript_chunks WHERE meeting_id = m.id) as chunk_count,
+                    (SELECT COUNT(*) FROM meeting_context_links WHERE meeting_id = m.id) as linked_meeting_count,
+                    EXISTS(
+                        SELECT 1 FROM meeting_ai_targets mat
+                        WHERE mat.meeting_id = m.id AND mat.target = 'summary' AND mat.artifact_state IN ('ready', 'cached', 'regenerated')
+                    ) as summary_ready,
+                    EXISTS(
+                        SELECT 1 FROM meeting_ai_targets mat
+                        WHERE mat.meeting_id = m.id AND mat.target = 'action_items' AND mat.artifact_state IN ('ready', 'cached', 'regenerated')
+                    ) as tasks_ready,
+                    EXISTS(
+                        SELECT 1 FROM meeting_ai_targets mat
+                        WHERE mat.meeting_id = m.id AND mat.target = 'email_draft' AND mat.artifact_state IN ('ready', 'cached', 'regenerated')
+                    ) as draft_ready,
+                    EXISTS(
+                        SELECT 1 FROM meeting_ai_targets mat
+                        WHERE mat.meeting_id = m.id AND mat.target = 'memory' AND mat.artifact_state IN ('ready', 'cached', 'regenerated')
+                    ) as memory_ready
              FROM meetings m
+             LEFT JOIN meeting_ai_state mas ON mas.meeting_id = m.id
+             LEFT JOIN ai_jobs aj ON aj.meeting_id = m.id
              WHERE m.deleted_at IS NULL
              ORDER BY m.start_time DESC"
         )?;
@@ -1564,9 +1616,18 @@ impl Database {
                 "status": row.get::<_, String>(4)?,
                 "summary": row.get::<_, Option<String>>(5)?,
                 "tags": tags,
-                "taskCount": row.get::<_, i32>(7)?,
-                "speakerCount": row.get::<_, i32>(8)?,
-                "chunkCount": row.get::<_, i32>(9)?,
+                "aiOverallStatus": row.get::<_, Option<String>>(7)?.unwrap_or_else(|| "not_started".to_string()),
+                "aiStage": row.get::<_, Option<String>>(8)?,
+                "lastAiUpdatedAt": row.get::<_, Option<String>>(9)?,
+                "aiFailureMessage": row.get::<_, Option<String>>(10)?,
+                "taskCount": row.get::<_, i32>(11)?,
+                "speakerCount": row.get::<_, i32>(12)?,
+                "chunkCount": row.get::<_, i32>(13)?,
+                "linkedMeetingCount": row.get::<_, i32>(14)?,
+                "summaryReady": row.get::<_, i32>(15)? == 1,
+                "tasksReady": row.get::<_, i32>(16)? == 1,
+                "draftReady": row.get::<_, i32>(17)? == 1,
+                "memoryReady": row.get::<_, i32>(18)? == 1,
             }))
         })?;
         for row in rows {
@@ -1925,6 +1986,51 @@ impl Database {
             .filter_map(|r| r.ok())
             .collect();
 
+        let mut linked_stmt = conn.prepare(
+            "SELECT l.linked_meeting_id, m.title, m.start_time, m.summary, m.tags_json
+             FROM meeting_context_links l
+             JOIN meetings m ON m.id = l.linked_meeting_id
+             WHERE l.meeting_id = ?1
+             ORDER BY l.sort_order ASC, l.created_at ASC",
+        )?;
+        let linked_meetings: Vec<serde_json::Value> = linked_stmt
+            .query_map(params![meeting_id.clone()], |row| {
+                let tags_raw: Option<String> = row.get(4)?;
+                let tags = tags_raw
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+                    .unwrap_or_default();
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "title": row.get::<_, String>(1)?,
+                    "startTime": row.get::<_, String>(2)?,
+                    "summary": row.get::<_, Option<String>>(3)?,
+                    "tags": tags,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        let meeting_files: Option<serde_json::Value> = conn
+            .query_row(
+                "SELECT archive_dir, transcript_txt_path, audio_path, markdown_path, pdf_path, metadata_json_path, updated_at
+                 FROM meeting_files
+                 WHERE meeting_id = ?1",
+                params![meeting_id.clone()],
+                |row| {
+                    Ok(serde_json::json!({
+                        "archiveDir": row.get::<_, Option<String>>(0)?,
+                        "transcriptTxtPath": row.get::<_, Option<String>>(1)?,
+                        "audioPath": row.get::<_, Option<String>>(2)?,
+                        "markdownPath": row.get::<_, Option<String>>(3)?,
+                        "pdfPath": row.get::<_, Option<String>>(4)?,
+                        "metadataJsonPath": row.get::<_, Option<String>>(5)?,
+                        "updatedAt": row.get::<_, String>(6)?,
+                    }))
+                },
+            )
+            .optional()?;
+
         Ok(serde_json::json!({
             "meeting": meeting,
             "participants": participants,
@@ -1940,6 +2046,8 @@ impl Database {
             "followUps": follow_ups,
             "memory": memory,
             "relatedMeetings": related_meetings,
+            "linkedMeetings": linked_meetings,
+            "files": meeting_files,
         }))
     }
 
@@ -2060,6 +2168,136 @@ impl Database {
         Ok(())
     }
 
+    pub fn replace_meeting_context_links(
+        &self,
+        meeting_id: String,
+        linked_meeting_ids: Vec<String>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM meeting_context_links WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        for (index, linked_meeting_id) in linked_meeting_ids
+            .into_iter()
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty() && id != &meeting_id)
+            .enumerate()
+        {
+            tx.execute(
+                "INSERT INTO meeting_context_links (id, meeting_id, linked_meeting_id, sort_order, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id,
+                    linked_meeting_id,
+                    index as i64,
+                    now,
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_meeting_context_links(&self, meeting_id: String) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT l.linked_meeting_id, m.title, m.start_time, m.summary, m.tags_json
+             FROM meeting_context_links l
+             JOIN meetings m ON m.id = l.linked_meeting_id
+             WHERE l.meeting_id = ?1
+             ORDER BY l.sort_order ASC, l.created_at ASC",
+        )?;
+
+        let rows = stmt.query_map(params![meeting_id], |row| {
+            let tags_raw: Option<String> = row.get(4)?;
+            let tags = tags_raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+                .unwrap_or_default();
+
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "title": row.get::<_, String>(1)?,
+                "startTime": row.get::<_, String>(2)?,
+                "summary": row.get::<_, Option<String>>(3)?,
+                "tags": tags,
+            }))
+        })?;
+
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+
+        Ok(items)
+    }
+
+    pub fn upsert_meeting_file_registry(
+        &self,
+        meeting_id: String,
+        archive_dir: Option<String>,
+        transcript_txt_path: Option<String>,
+        audio_path: Option<String>,
+        markdown_path: Option<String>,
+        pdf_path: Option<String>,
+        metadata_json_path: Option<String>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO meeting_files (
+                meeting_id, archive_dir, transcript_txt_path, audio_path, markdown_path, pdf_path, metadata_json_path, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(meeting_id) DO UPDATE SET
+                archive_dir = COALESCE(excluded.archive_dir, meeting_files.archive_dir),
+                transcript_txt_path = COALESCE(excluded.transcript_txt_path, meeting_files.transcript_txt_path),
+                audio_path = COALESCE(excluded.audio_path, meeting_files.audio_path),
+                markdown_path = COALESCE(excluded.markdown_path, meeting_files.markdown_path),
+                pdf_path = COALESCE(excluded.pdf_path, meeting_files.pdf_path),
+                metadata_json_path = COALESCE(excluded.metadata_json_path, meeting_files.metadata_json_path),
+                updated_at = excluded.updated_at",
+            params![
+                meeting_id,
+                archive_dir,
+                transcript_txt_path,
+                audio_path,
+                markdown_path,
+                pdf_path,
+                metadata_json_path,
+                now,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_meeting_file_registry(&self, meeting_id: String) -> Result<Option<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT archive_dir, transcript_txt_path, audio_path, markdown_path, pdf_path, metadata_json_path, updated_at
+             FROM meeting_files
+             WHERE meeting_id = ?1",
+            params![meeting_id],
+            |row| {
+                Ok(serde_json::json!({
+                    "archiveDir": row.get::<_, Option<String>>(0)?,
+                    "transcriptTxtPath": row.get::<_, Option<String>>(1)?,
+                    "audioPath": row.get::<_, Option<String>>(2)?,
+                    "markdownPath": row.get::<_, Option<String>>(3)?,
+                    "pdfPath": row.get::<_, Option<String>>(4)?,
+                    "metadataJsonPath": row.get::<_, Option<String>>(5)?,
+                    "updatedAt": row.get::<_, String>(6)?,
+                }))
+            },
+        )
+        .optional()
+    }
+
     /// End a meeting (set status and end_time)
     pub fn end_meeting(&self, meeting_id: String) -> Result<()> {
         let conn = self.conn.lock().unwrap();
@@ -2073,6 +2311,25 @@ impl Database {
 
     /// Get the audio file path for a meeting
     pub fn get_meeting_audio_path(&self, meeting_id: String) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        let stored_path: Option<String> = conn
+            .query_row(
+                "SELECT audio_path FROM meeting_files WHERE meeting_id = ?1",
+                params![meeting_id.clone()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        drop(conn);
+
+        if stored_path
+            .as_deref()
+            .map(|path| std::path::Path::new(path).exists())
+            .unwrap_or(false)
+        {
+            return Ok(stored_path);
+        }
+
         // Audio files are stored at: {app_data}/temp/{meeting_id}_*.wav
         // We need to scan the temp directory for files matching this meeting
         let app_data = dirs::data_dir()
@@ -2140,7 +2397,15 @@ impl Database {
             params![meeting_id],
         )?;
         tx.execute(
+            "DELETE FROM meeting_context_links WHERE meeting_id = ?1 OR linked_meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
             "DELETE FROM meeting_participants WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_files WHERE meeting_id = ?1",
             params![meeting_id],
         )?;
         tx.execute(

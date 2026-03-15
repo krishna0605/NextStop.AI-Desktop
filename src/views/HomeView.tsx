@@ -15,7 +15,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { type AccountProfile } from '@/lib/auth';
-import { type UiMode } from '@/lib/uiMode';
 import {
   ChevronRight,
   Chrome,
@@ -43,11 +42,19 @@ interface MeetingListItem {
   taskCount: number;
   speakerCount: number;
   chunkCount: number;
+  aiOverallStatus?: string;
+  aiStage?: string | null;
+  lastAiUpdatedAt?: string | null;
+  aiFailureMessage?: string | null;
+  linkedMeetingCount?: number;
+  summaryReady?: boolean;
+  tasksReady?: boolean;
+  draftReady?: boolean;
+  memoryReady?: boolean;
 }
 
 interface HomeViewProps {
   onNavigateToReview: (meetingId: string) => void;
-  uiMode?: UiMode;
   variant?: 'home' | 'recordings';
   onStartSession?: () => void;
   onOpenGoogle?: () => void;
@@ -134,7 +141,6 @@ function formatLastUpdated(date: Date | null) {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   onNavigateToReview,
-  uiMode = 'advanced',
   variant = 'home',
   onStartSession,
   onOpenGoogle,
@@ -216,6 +222,56 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
+  const getMeetingAiState = (meeting: MeetingListItem) => {
+    const state = (meeting.aiOverallStatus || 'not_started').toLowerCase();
+
+    if (state === 'completed' || state === 'cached_complete') {
+      return {
+        label: 'Ready',
+        className: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300',
+        body: 'AI summary, tasks, and review exports are ready.',
+      };
+    }
+
+    if (state === 'queued' || state === 'processing') {
+      return {
+        label: 'Summarizing',
+        className: 'border-sky-500/20 bg-sky-500/10 text-sky-200',
+        body: 'AI is processing this meeting in the background.',
+      };
+    }
+
+    if (state === 'partial_failure') {
+      return {
+        label: 'Partial',
+        className: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
+        body: meeting.aiFailureMessage || 'Transcript is saved, but part of the AI analysis needs attention.',
+      };
+    }
+
+    if (state === 'failed') {
+      return {
+        label: 'Failed',
+        className: 'border-red-500/20 bg-red-500/10 text-red-300',
+        body: meeting.aiFailureMessage || 'AI could not finish this meeting, but your local transcript and recording are still available.',
+      };
+    }
+
+    if (meeting.status === 'active') {
+      return {
+        label: 'Recording',
+        className: 'border-red-500/20 bg-red-500/10 text-red-300',
+        body: 'This meeting is currently being recorded.',
+      };
+    }
+
+    return {
+      label: 'Not Started',
+      className: 'border-zinc-500/20 bg-zinc-500/10 text-zinc-300',
+      body: 'Recording is saved locally and AI will begin after the meeting ends.',
+    };
+  };
+
   const renderMeetingGrid = (compact = false) => {
     if (isLoading) {
       return (
@@ -246,11 +302,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return (
       <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}>
         <div className={`grid grid-cols-1 gap-4 ${compact ? 'xl:grid-cols-1 2xl:grid-cols-2' : 'md:grid-cols-2 2xl:grid-cols-3'}`}>
-          {filteredMeetings.map((meeting) => (
-            <div
-              key={meeting.id}
-              className="brand-card-mixed group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:bg-white/[0.02]"
-            >
+          {filteredMeetings.map((meeting) => {
+            const aiState = getMeetingAiState(meeting);
+            return (
+              <div
+                key={meeting.id}
+                className="brand-card-mixed group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:bg-white/[0.02]"
+              >
               <button
                 onClick={() => onNavigateToReview(meeting.id)}
                 className="flex flex-1 cursor-pointer flex-col justify-between text-left"
@@ -260,7 +318,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px] border border-white/[0.05] bg-[#111521] transition-colors duration-200 group-hover:border-[rgba(248,222,79,0.16)] group-hover:bg-[rgba(54,85,185,0.16)]">
                       <FileText className="h-5 w-5 text-zinc-300 transition-colors duration-200 group-hover:text-white" />
                     </div>
-                    <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors duration-200 group-hover:text-[#f8de4f]" />
+                    <div className="flex items-center gap-3">
+                      <Badge className={aiState.className}>{aiState.label}</Badge>
+                      <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors duration-200 group-hover:text-[#f8de4f]" />
+                    </div>
                   </div>
 
                   <p className="mt-4 line-clamp-1 text-[18px] font-semibold tracking-[-0.02em] text-white transition-colors duration-200 group-hover:text-white">
@@ -291,31 +352,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <p className="line-clamp-3 text-[13px] leading-[1.65] text-zinc-500">
                     {meeting.summary?.trim()
                       ? meeting.summary
-                      : 'No AI summary generated yet for this meeting.'}
+                      : aiState.body}
                   </p>
                   <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                     <span>{meeting.taskCount} tasks</span>
                     <span>{meeting.chunkCount} segments</span>
-                    <span>{meeting.status}</span>
+                    <span>{meeting.summaryReady ? 'summary ready' : meeting.aiStage || meeting.status}</span>
+                    <span>{meeting.linkedMeetingCount || 0} links</span>
                   </div>
                 </div>
               </button>
-
-              {uiMode === 'advanced' && (
-                <div className="mt-4 flex justify-end">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setMeetingPendingDelete(meeting)}
-                    className="cursor-pointer gap-2 border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-red-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))}
+              <div className="mt-4 flex justify-end">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setMeetingPendingDelete(meeting)}
+                  className="cursor-pointer gap-2 border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-red-100"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </Button>
+              </div>
+              </div>
+            );
+          })}
         </div>
       </motion.section>
     );
@@ -331,14 +391,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="mx-auto max-w-[1100px] space-y-6"
           >
             <div className="brand-card-blue rounded-[28px] border border-white/[0.06] bg-[#04060c] p-7 sm:p-9">
-              <Badge className={uiMode === 'advanced' ? 'border-sky-500/20 bg-sky-500/10 text-sky-200' : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200'}>
-                {uiMode === 'advanced' ? 'Advanced Mode' : 'Simple Mode'}
+              <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
+                Unified Recording Flow
               </Badge>
               <h1 className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-white sm:text-4xl">
                 Welcome{accountProfile?.displayName ? `, ${accountProfile.displayName}` : ''} to NextStop AI
               </h1>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-400 sm:text-base">
-                Record meetings, capture decisions, and sync the important parts automatically. This home page explains the workflow clearly, while the recordings page keeps your full session history in one place.
+                Record meetings, end them once, and let NextStop save the session locally while AI prepares the review in the background. The recordings page becomes the single place to watch progress and open finished reviews.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
                 <Button
@@ -373,8 +433,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="mt-5 space-y-4">
                   {[
                     'Start a session and let NextStop AI capture the meeting locally.',
-                    'Open the meeting review to see the summary, tasks, and decisions.',
-                    'Copy, email, or sync the final output in one click.',
+                    'End the session and return to Recordings while AI summarizes automatically.',
+                    'Open the meeting review once it is ready and export it anywhere.',
                   ].map((step, index) => (
                     <div key={step} className="flex items-start gap-3">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-500/20 bg-sky-500/10 text-sm font-semibold text-sky-200">
@@ -425,19 +485,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-500/20 bg-sky-500/10">
                   <SlidersHorizontal className="h-5 w-5 text-sky-200" />
                 </div>
-                <h2 className="mt-5 text-lg font-semibold text-white">Two ways to use NextStop</h2>
+                <h2 className="mt-5 text-lg font-semibold text-white">One clear workflow</h2>
                 <div className="mt-4 space-y-3 text-sm leading-7 text-zinc-400">
                   <p>
-                    <span className="font-medium text-white">Simple mode</span> keeps things guided,
-                    one-click, and easier for everyday use.
+                    The app now uses one consistent recording and review flow instead of asking you
+                    to choose between multiple interface modes.
                   </p>
                   <p>
-                    <span className="font-medium text-white">Advanced mode</span> gives you deeper
-                    control over AI status, exports, diagnostics, and detailed review tools.
+                    AI starts automatically after you end a meeting, so you do not need to queue,
+                    retry, or manage analysis manually.
                   </p>
                   <p>
-                    You can switch modes anytime from the sidebar without losing your meetings or
-                    settings.
+                    The result is a cleaner review page, faster navigation, and less cognitive
+                    overhead for every meeting.
                   </p>
                 </div>
               </div>
@@ -457,8 +517,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     the page you already use.
                   </p>
                   <p>
-                    In simple mode, those integrations are designed to feel like one-click actions
-                    instead of full setup dashboards.
+                    Exports are grouped around the finished meeting, so sharing the result feels
+                    like the last step of the same workflow instead of a separate feature area.
                   </p>
                 </div>
               </div>
@@ -524,59 +584,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     );
   }
 
-  if (uiMode === 'simple' && variant === 'recordings') {
-    return (
-      <div className="flex h-full min-h-0 flex-col bg-black">
-        <motion.header
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex shrink-0 flex-col gap-5 border-b border-white/[0.08] px-4 py-5 sm:px-6 lg:px-8"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h1 className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-white lg:text-[32px]">
-                Recordings
-              </h1>
-              <p className="mt-2 text-sm text-zinc-500">
-                Start a session, search past meetings, and open any review in one place.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <Button
-                onClick={onStartSession}
-                className="brand-float-button-gold h-[44px] rounded-[14px] border border-[rgba(248,222,79,0.12)] bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200"
-              >
-                <Play className="h-4 w-4" />
-                Start Session
-              </Button>
-              <Button
-                variant="outline"
-                onClick={onOpenGoogle}
-                className="h-[44px] rounded-[14px] border-white/[0.08] text-zinc-200 hover:bg-white/[0.04]"
-              >
-                <Chrome className="h-4 w-4" />
-                Quick Google Meet
-              </Button>
-            </div>
-          </div>
-          <div className="relative min-w-0 max-w-[420px]">
-            <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-            <Input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search recordings..."
-              className="h-[44px] rounded-[14px] border-white/[0.08] bg-[#03050b] pl-11 pr-4 text-sm text-zinc-200 placeholder:text-zinc-600 [&:focus-visible]:ring-white/20"
-            />
-          </div>
-        </motion.header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
-          {renderMeetingGrid(true)}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col bg-black">
       <motion.header
@@ -585,7 +592,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         className="flex shrink-0 flex-col gap-5 border-b border-white/[0.08] px-4 py-5 sm:px-6 lg:px-8 xl:flex-row xl:items-center xl:justify-between"
       >
         <h1 className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-white lg:text-[32px]">
-          Recent History
+          Recordings
         </h1>
 
         <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center xl:w-auto">
@@ -604,7 +611,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="brand-float-button-gold h-[44px] rounded-[14px] border border-[rgba(248,222,79,0.12)] bg-white px-5 text-sm font-semibold text-black hover:bg-zinc-200"
           >
             <Plus className="h-4 w-4" />
-            New Recording
+            Start Session
           </Button>
         </div>
       </motion.header>

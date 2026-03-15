@@ -29,6 +29,7 @@ type MeetingSubmission = {
   title: string;
   tags: string[];
   participants: string[];
+  linkedMeetings?: RelatedMeeting[];
   transcriptText: string;
   transcriptHash: string;
   startTime?: string | null;
@@ -399,6 +400,7 @@ export class QueueManager {
       title: job.title,
       tags: job.tags,
       participants: job.participants,
+      linkedMeetings: job.linkedMeetings ?? [],
       startTime: job.startTime,
       endTime: job.endTime,
       chunkCount: job.chunkCount,
@@ -432,6 +434,7 @@ export class QueueManager {
         title: existing.title,
         tags: existing.tags,
         participants: existing.participants,
+        linkedMeetings: existing.linkedMeetings ?? [],
         transcriptText: existing.transcriptText,
         transcriptHash: existing.transcriptHash,
         startTime: existing.startTime,
@@ -889,6 +892,7 @@ export class QueueManager {
         title: extracting.title,
         tags: extracting.tags,
         participants: extracting.participants,
+        linkedMeetings: extracting.linkedMeetings ?? [],
         startTime: extracting.startTime,
         endTime: extracting.endTime,
         transcriptText: extracting.transcriptText ?? '',
@@ -904,6 +908,7 @@ export class QueueManager {
           title: extracting.title,
           tags: extracting.tags,
           participants: extracting.participants,
+          linkedMeetings: extracting.linkedMeetings ?? [],
           startTime: extracting.startTime,
           endTime: extracting.endTime,
           transcriptText: extracting.transcriptText ?? '',
@@ -928,7 +933,8 @@ export class QueueManager {
         [],
       );
       const queryEmbedding = await generateMeetingEmbedding(prepareMeetingMemory(extractionSeed).memoryDocument);
-      const relatedMeetings = buildSynthesisContextMeetings(
+      const explicitLinkedMeetings = buildSynthesisContextMeetings(extracting.linkedMeetings ?? []);
+      const semanticRelatedMeetings = buildSynthesisContextMeetings(
         findRelatedMeetings(
           extracting.meetingId,
           queryEmbedding.vector,
@@ -936,6 +942,12 @@ export class QueueManager {
           this.relatedMeetingCandidates(extracting.meetingId),
         ),
       );
+      const relatedMeetings = [...explicitLinkedMeetings];
+      for (const candidate of semanticRelatedMeetings) {
+        if (!relatedMeetings.some((existing) => existing.meetingId === candidate.meetingId)) {
+          relatedMeetings.push(candidate);
+        }
+      }
 
       const synthesis = await runSynthesis(
         {
@@ -944,6 +956,7 @@ export class QueueManager {
           title: extracting.title,
           tags: extracting.tags,
           participants: extracting.participants,
+          linkedMeetings: extracting.linkedMeetings ?? [],
           startTime: extracting.startTime,
           endTime: extracting.endTime,
           transcriptText: extracting.transcriptText ?? '',
@@ -963,6 +976,7 @@ export class QueueManager {
           title: extracting.title,
           tags: extracting.tags,
           participants: extracting.participants,
+          linkedMeetings: extracting.linkedMeetings ?? [],
           startTime: extracting.startTime,
           endTime: extracting.endTime,
           transcriptText: extracting.transcriptText ?? '',

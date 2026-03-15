@@ -12,7 +12,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
-import { type UiMode } from '@/lib/uiMode';
 import { ArrowRight, CheckCircle2, ExternalLink, FileText, RefreshCw, Save } from 'lucide-react';
 
 interface IntegrationStatus {
@@ -67,7 +66,6 @@ interface NotionSyncHistoryItem {
 
 interface NotionViewProps {
   onNavigateToIntegrations: () => void;
-  uiMode?: UiMode;
 }
 
 const NONE_VALUE = '__none__';
@@ -90,7 +88,7 @@ const SECTION_TOGGLES = [
   { key: 'includeTags', label: 'Tags', helper: 'Show the meeting tags selected in review.' },
 ] as const;
 
-export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations, uiMode = 'advanced' }) => {
+export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations }) => {
   const [notionConnected, setNotionConnected] = useState(false);
   const [notionWorkspace, setNotionWorkspace] = useState('');
   const [destinations, setDestinations] = useState<NotionDestination[]>([]);
@@ -249,155 +247,6 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
     }
   };
 
-  if (uiMode === 'simple') {
-    return (
-      <ScrollArea className="h-full">
-        <div className="relative mx-auto max-w-[1080px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-wrap items-start justify-between gap-4"
-          >
-            <div>
-              <h1 className="text-3xl font-bold tracking-tight text-white">Notion</h1>
-              <p className="mt-1.5 text-sm text-zinc-500">
-                Connect once, save your default page, and keep exports simple.
-              </p>
-            </div>
-
-            <Button
-              variant="outline"
-              onClick={onNavigateToIntegrations}
-              className="cursor-pointer gap-2 border-white/[0.06] text-zinc-300 hover:bg-white/[0.04] hover:text-white"
-            >
-              <ArrowRight className="h-4 w-4" />
-              Manage Integrations
-            </Button>
-          </motion.div>
-
-          {!notionConnected ? (
-            <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
-              <CardContent className="space-y-4 p-6">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-zinc-800">
-                    <FileText className="h-5 w-5 text-zinc-200" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-semibold text-white">Notion is not connected</h2>
-                    <p className="mt-1 text-sm text-zinc-500">
-                      Open Integrations to connect Notion first. Once connected, you can choose one default page here.
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  onClick={onNavigateToIntegrations}
-                  className="h-11 cursor-pointer gap-2 rounded-2xl bg-white font-semibold text-black hover:bg-zinc-200"
-                >
-                  <ArrowRight className="h-4 w-4" />
-                  Go To Integrations
-                </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-              <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
-                <CardContent className="space-y-5 p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-lg font-semibold text-white">Default Notion Page</h2>
-                      <p className="mt-1 text-sm text-zinc-500">
-                        Save one page and use it as the default destination for future meeting exports.
-                      </p>
-                    </div>
-                    <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
-                      Connected
-                    </Badge>
-                  </div>
-
-                  <div className="rounded-2xl border border-emerald-500/15 bg-emerald-500/10 px-4 py-3">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
-                      <CheckCircle2 className="h-4 w-4" />
-                      Connected to {notionWorkspace || 'your Notion workspace'}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-zinc-500">Default Parent Page</Label>
-                    <Select
-                      value={parentPageId || NONE_VALUE}
-                      onValueChange={(value) =>
-                        setParentPageId(!value || value === NONE_VALUE ? '' : value)
-                      }
-                    >
-                      <SelectTrigger className="h-10 w-full border-white/[0.06] bg-[#090909] text-sm text-zinc-300">
-                        <SelectValue placeholder={`Select a ${REQUIRED_PARENT_PREFIX} page`}>
-                          {parentPageId ? findDestinationTitle(parentPageId) : undefined}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={NONE_VALUE}>No page selected yet</SelectItem>
-                        {destinations.map((page) => (
-                          <SelectItem key={page.id} value={page.id}>
-                            {page.title}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-[11px] text-zinc-600">
-                      Advanced mode lets you change export sections and sync history. Simple mode keeps just the saved destination.
-                    </p>
-                  </div>
-
-                  <Button
-                    onClick={saveNotionConfig}
-                    disabled={isSaving || !parentPageId}
-                    className="h-12 w-full cursor-pointer gap-2 rounded-2xl bg-white font-semibold text-black hover:bg-zinc-200 disabled:opacity-60"
-                  >
-                    {isSaving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                    {isSaving ? 'Saving...' : 'Save Default Page'}
-                  </Button>
-                </CardContent>
-              </Card>
-
-              <div className="space-y-6">
-                <Card className="brand-card-mixed border-white/[0.06] bg-[#111111]">
-                  <CardContent className="space-y-3 p-6">
-                    <p className="text-sm font-semibold text-white">Current destination</p>
-                    <p className="text-sm leading-6 text-zinc-400">
-                      {parentPageId ? findDestinationTitle(parentPageId) : 'No page selected yet'}
-                    </p>
-                    <p className="text-xs text-zinc-500">
-                      Export meetings from Meeting Review and they will use this saved page by default.
-                    </p>
-                  </CardContent>
-                </Card>
-
-                {syncHistory.length > 0 && syncHistory[0]?.payload?.externalUrl ? (
-                  <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
-                    <CardContent className="space-y-4 p-6">
-                      <p className="text-sm font-semibold text-white">Latest synced page</p>
-                      <p className="text-sm text-zinc-400">
-                        {syncHistory[0].payload?.pageTitle || syncHistory[0].payload?.meetingTitle || 'Meeting export'}
-                      </p>
-                      <Button
-                        variant="outline"
-                        onClick={() => void openExternalUrl(syncHistory[0].payload?.externalUrl)}
-                        className="cursor-pointer gap-2 border-white/[0.06] text-zinc-200 hover:bg-white/[0.04] hover:text-white"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Open Latest Page
-                      </Button>
-                    </CardContent>
-                  </Card>
-                ) : null}
-              </div>
-            </div>
-          )}
-        </div>
-      </ScrollArea>
-    );
-  }
-
   return (
     <ScrollArea className="h-full">
       <div className="relative mx-auto max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8">
@@ -486,7 +335,7 @@ export const NotionView: React.FC<NotionViewProps> = ({ onNavigateToIntegrations
 
                   <div className="brand-subcard rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                      Simple Setup
+                      Quick Setup
                     </p>
                     <p className="mt-2 text-sm text-zinc-300">
                       1. Create a page in Notion whose title starts with <span className="font-medium text-white">{REQUIRED_PARENT_PREFIX}</span>

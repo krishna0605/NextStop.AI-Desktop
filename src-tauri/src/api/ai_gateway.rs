@@ -365,6 +365,19 @@ struct RefreshRequest<'a> {
 }
 
 #[derive(Debug, Serialize)]
+struct LinkedMeetingContext {
+    meeting_id: String,
+    title: String,
+    start_time: Option<String>,
+    similarity_score: f64,
+    match_reason: String,
+    snippet_summary: String,
+    snippet_decisions: Vec<String>,
+    snippet_risks: Vec<String>,
+    snippet_follow_ups: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct AnalyzeMeetingRequest {
     meeting_id: String,
     title: String,
@@ -376,6 +389,7 @@ struct AnalyzeMeetingRequest {
     transcript_hash: String,
     chunk_count: usize,
     speaker_count: usize,
+    linked_meetings: Vec<LinkedMeetingContext>,
 }
 
 fn client() -> reqwest::Client {
@@ -659,6 +673,56 @@ pub async fn queue_meeting_analysis(
     hasher.update(transcript_text.as_bytes());
     let transcript_hash = format!("{:x}", hasher.finalize());
 
+    let linked_meetings = detail["linkedMeetings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|linked| {
+            let linked_id = linked["id"].as_str()?.to_string();
+            let linked_detail = db.get_meeting_detail(linked_id.clone()).ok()?;
+            Some(LinkedMeetingContext {
+                meeting_id: linked_id,
+                title: linked["title"]
+                    .as_str()
+                    .unwrap_or("Linked Meeting")
+                    .to_string(),
+                start_time: linked["startTime"].as_str().map(|item| item.to_string()),
+                similarity_score: 1.0,
+                match_reason: "Explicitly linked before recording".to_string(),
+                snippet_summary: linked_detail["synthesis"]["summaryShort"]
+                    .as_str()
+                    .or_else(|| linked_detail["meeting"]["summary"].as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                snippet_decisions: linked_detail["decisions"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|item| item["content"].as_str().map(|value| value.to_string()))
+                    .take(3)
+                    .collect(),
+                snippet_risks: linked_detail["risks"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|item| item["content"].as_str().map(|value| value.to_string()))
+                    .take(3)
+                    .collect(),
+                snippet_follow_ups: linked_detail["followUps"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|item| item["content"].as_str().map(|value| value.to_string()))
+                    .take(3)
+                    .collect(),
+            })
+        })
+        .collect();
+
     let request = AnalyzeMeetingRequest {
         meeting_id: meeting_id.to_string(),
         title: meeting["title"]
@@ -685,6 +749,7 @@ pub async fn queue_meeting_analysis(
         transcript_hash,
         chunk_count: detail["transcriptChunks"].as_array().map(|items| items.len()).unwrap_or(0),
         speaker_count: detail["participants"].as_array().map(|items| items.len()).unwrap_or(0),
+        linked_meetings,
     };
 
     let token = ensure_access_token(db, session_state).await?;

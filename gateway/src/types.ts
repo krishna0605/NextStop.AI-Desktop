@@ -278,6 +278,7 @@ export type JobRecord = {
   title: string;
   tags: string[];
   participants: string[];
+  linkedMeetings?: RelatedMeeting[];
   startTime?: string | null;
   endTime?: string | null;
   chunkCount: number;
