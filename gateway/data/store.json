@@ -4,10 +4,10 @@
       "deviceId": "349c8383-21fc-4083-95ef-823b7edb1b6f",
       "platform": "windows",
       "appVersion": "1.0.0",
-      "refreshTokenHash": "f54fa57623a766ce5be7afab179146cad4a117b3eedc21d47414ec70abfed538",
-      "refreshTokenExpiresAt": "2026-04-14T10:10:57.260Z",
-      "refreshTokenIssuedAt": "2026-03-15T10:10:57.260Z",
-      "lastSeenAt": "2026-03-15T10:10:57.260Z"
+      "refreshTokenHash": "07452637ddc6d672b79d6cebe857d6c4d83a103f49d016ba0970a6b4d2b8d4ac",
+      "refreshTokenExpiresAt": "2026-04-14T10:58:44.309Z",
+      "refreshTokenIssuedAt": "2026-03-15T10:58:44.309Z",
+      "lastSeenAt": "2026-03-15T10:58:44.309Z"
     },
     "11111111-1111-4111-8111-111111111111": {
       "deviceId": "11111111-1111-4111-8111-111111111111",
@@ -48,7 +48,16 @@
       "endTime": "2026-03-13T18:11:05.500821800+00:00",
       "chunkCount": 3,
       "speakerCount": 1,
-      "errorCode": "extraction_failed"
+      "errorCode": "extraction_failed",
+      "requestedTarget": "all",
+      "overallStatus": "failed",
+      "summaryStatus": "failed",
+      "tasksStatus": "failed",
+      "draftStatus": "failed",
+      "memoryStatus": "failed",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "23679eb7-41dc-4001-bf13-234eb611451b": {
       "jobId": "23679eb7-41dc-4001-bf13-234eb611451b",
@@ -69,7 +78,16 @@
       "endTime": "2026-03-13T18:11:05.500821800+00:00",
       "chunkCount": 3,
       "speakerCount": 1,
-      "errorCode": "extraction_failed"
+      "errorCode": "extraction_failed",
+      "requestedTarget": "all",
+      "overallStatus": "failed",
+      "summaryStatus": "failed",
+      "tasksStatus": "failed",
+      "draftStatus": "failed",
+      "memoryStatus": "failed",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "798d7ce2-8d8b-46ac-a8cb-4bed7a6a1ad6": {
       "jobId": "798d7ce2-8d8b-46ac-a8cb-4bed7a6a1ad6",
@@ -90,7 +108,16 @@
       "endTime": "2026-03-13T18:11:05.500821800+00:00",
       "chunkCount": 3,
       "speakerCount": 1,
-      "errorCode": "extraction_failed"
+      "errorCode": "extraction_failed",
+      "requestedTarget": "all",
+      "overallStatus": "failed",
+      "summaryStatus": "failed",
+      "tasksStatus": "failed",
+      "draftStatus": "failed",
+      "memoryStatus": "failed",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "58c4683e-ea98-45d4-879f-eccc6086dac0": {
       "jobId": "58c4683e-ea98-45d4-879f-eccc6086dac0",
@@ -111,7 +138,16 @@
       "speakerCount": 0,
       "model": "gpt-4o-mini",
       "promptVersion": "phase2-extraction-v1",
-      "tokenEstimate": 43
+      "tokenEstimate": 43,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "622705f8-e247-4f29-bdf6-0a936db8310a": {
       "jobId": "622705f8-e247-4f29-bdf6-0a936db8310a",
@@ -132,7 +168,16 @@
       "speakerCount": 0,
       "model": "gpt-4o-mini",
       "promptVersion": "phase2-extraction-v1",
-      "tokenEstimate": 43
+      "tokenEstimate": 43,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "7d171e2d-114c-45c2-8dad-a788d68add8d": {
       "jobId": "7d171e2d-114c-45c2-8dad-a788d68add8d",
@@ -153,7 +198,16 @@
       "speakerCount": 0,
       "model": "gpt-4o-mini",
       "promptVersion": "phase2-extraction-v1",
-      "tokenEstimate": 43
+      "tokenEstimate": 43,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "371b14bc-b01e-41d9-852b-e06566f1a624": {
       "jobId": "371b14bc-b01e-41d9-852b-e06566f1a624",
@@ -174,7 +228,16 @@
       "speakerCount": 0,
       "model": "gpt-4o-mini",
       "promptVersion": "phase2-extraction-v1",
-      "tokenEstimate": 43
+      "tokenEstimate": 43,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "3284bbb2-8421-45ed-aed0-080362b2adae": {
       "jobId": "3284bbb2-8421-45ed-aed0-080362b2adae",
@@ -195,7 +258,16 @@
       "speakerCount": 0,
       "model": "gpt-4o-mini",
       "promptVersion": "phase2-extraction-v1",
-      "tokenEstimate": 43
+      "tokenEstimate": 43,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "b84eb58b-a056-46e5-ab20-08b0c2ab5681": {
       "jobId": "b84eb58b-a056-46e5-ab20-08b0c2ab5681",
@@ -227,7 +299,16 @@
       "synthesisModel": "gpt-4o",
       "extractionTokenEstimate": 405,
       "synthesisTokenEstimate": 839,
-      "costEstimate": 0.0084
+      "costEstimate": 0.0084,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "923179d3-6bcc-4a2f-9adc-e4b80f2f7b58": {
       "jobId": "923179d3-6bcc-4a2f-9adc-e4b80f2f7b58",
@@ -258,7 +339,16 @@
       "tokenEstimate": 1244,
       "extractionTokenEstimate": 405,
       "synthesisTokenEstimate": 839,
-      "costEstimate": 0.0087
+      "costEstimate": 0.0087,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     },
     "5db3db8e-b07c-4d49-a516-417cfd7b7030": {
       "jobId": "5db3db8e-b07c-4d49-a516-417cfd7b7030",
@@ -289,7 +379,16 @@
       "tokenEstimate": 1244,
       "extractionTokenEstimate": 405,
       "synthesisTokenEstimate": 839,
-      "costEstimate": 0.0165
+      "costEstimate": 0.0165,
+      "requestedTarget": "all",
+      "overallStatus": "completed",
+      "summaryStatus": "ready",
+      "tasksStatus": "ready",
+      "draftStatus": "not_generated",
+      "memoryStatus": "ready",
+      "failedStage": null,
+      "failedTarget": null,
+      "partialOutputAvailable": false
     }
   },
   "meetingJobs": {
@@ -327,7 +426,67 @@
       "embeddingVersion": null,
       "memoryLastUpdatedAt": null,
       "relatedMeetings": [],
-      "memoryContextUsedCount": 0
+      "memoryContextUsedCount": 0,
+      "overallStatus": "completed",
+      "requestedTarget": "all",
+      "targetStates": {
+        "summary": {
+          "target": "summary",
+          "status": "ready",
+          "artifactState": "ready",
+          "updatedAt": "2026-03-15T08:58:36.666Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        },
+        "action_items": {
+          "target": "action_items",
+          "status": "ready",
+          "artifactState": "ready",
+          "updatedAt": "2026-03-15T08:58:36.666Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        },
+        "email_draft": {
+          "target": "email_draft",
+          "status": "not_generated",
+          "artifactState": "not_generated",
+          "updatedAt": "2026-03-15T08:58:36.666Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        },
+        "memory": {
+          "target": "memory",
+          "status": "not_generated",
+          "artifactState": "not_generated",
+          "updatedAt": "2026-03-15T08:58:36.666Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        }
+      },
+      "failure": {
+        "failedStage": null,
+        "failedTarget": null,
+        "errorCode": null,
+        "errorMessage": null,
+        "partialOutputAvailable": false
+      },
+      "costSnapshot": {
+        "approximateTotalCost": 0,
+        "cacheHit": false,
+        "extractionModel": "gpt-4o-mini",
+        "synthesisModel": "gpt-4o-mini",
+        "embeddingModel": null
+      },
+      "lastRun": {
+        "requestedTarget": "all",
+        "startedAt": "2026-03-15T08:58:36.666Z",
+        "completedAt": "2026-03-15T08:58:36.666Z",
+        "updatedAt": "2026-03-15T08:58:36.666Z"
+      }
     },
     "phase2-fixture-meeting-001": {
       "meetingId": "phase2-fixture-meeting-001",
@@ -455,7 +614,67 @@
       "embeddingVersion": "phase4-memory-v1",
       "memoryLastUpdatedAt": "2026-03-15T10:22:55.345Z",
       "relatedMeetings": [],
-      "memoryContextUsedCount": 0
+      "memoryContextUsedCount": 0,
+      "overallStatus": "completed",
+      "requestedTarget": "all",
+      "targetStates": {
+        "summary": {
+          "target": "summary",
+          "status": "ready",
+          "artifactState": "ready",
+          "updatedAt": "2026-03-15T09:48:39.605Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        },
+        "action_items": {
+          "target": "action_items",
+          "status": "ready",
+          "artifactState": "ready",
+          "updatedAt": "2026-03-15T09:48:39.605Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        },
+        "email_draft": {
+          "target": "email_draft",
+          "status": "ready",
+          "artifactState": "ready",
+          "updatedAt": "2026-03-15T09:48:39.605Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        },
+        "memory": {
+          "target": "memory",
+          "status": "ready",
+          "artifactState": "ready",
+          "updatedAt": "2026-03-15T09:48:39.605Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastRegeneratedAt": null
+        }
+      },
+      "failure": {
+        "failedStage": null,
+        "failedTarget": null,
+        "errorCode": null,
+        "errorMessage": null,
+        "partialOutputAvailable": false
+      },
+      "costSnapshot": {
+        "approximateTotalCost": 0.0165,
+        "cacheHit": false,
+        "extractionModel": "gpt-4o-mini",
+        "synthesisModel": "gpt-4o",
+        "embeddingModel": "text-embedding-3-small"
+      },
+      "lastRun": {
+        "requestedTarget": "all",
+        "startedAt": "2026-03-15T09:48:39.605Z",
+        "completedAt": "2026-03-15T09:48:39.605Z",
+        "updatedAt": "2026-03-15T09:48:39.605Z"
+      }
     }
   },
   "memories": {

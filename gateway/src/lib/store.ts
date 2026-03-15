@@ -1,6 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ArtifactBundle, DeviceRecord, JobRecord, MeetingMemoryRecord, StoreData } from '../types.js';
+import type {
+  AiOverallStatus,
+  ArtifactBundle,
+  DeviceRecord,
+  JobRecord,
+  MeetingMemoryRecord,
+  StoreData,
+  TargetState,
+} from '../types.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
@@ -18,6 +26,9 @@ function emptyStore(): StoreData {
 function normalizeArtifactBundle(bundle: Partial<ArtifactBundle> & { meetingId: string; transcriptHash: string; summaryShort?: string }): ArtifactBundle {
   const legacyModel = (bundle as Partial<ArtifactBundle> & { model?: string }).model;
   const summaryShort = bundle.summaryShort ?? '';
+  const createdAt = bundle.createdAt ?? new Date().toISOString();
+  const overallStatus = bundle.overallStatus ?? (bundle.cacheHit ? 'cached_complete' : 'completed');
+  const requestedTarget = bundle.requestedTarget ?? 'all';
   return {
     meetingId: bundle.meetingId,
     transcriptHash: bundle.transcriptHash,
@@ -40,7 +51,7 @@ function normalizeArtifactBundle(bundle: Partial<ArtifactBundle> & { meetingId: 
     synthesisModel: bundle.synthesisModel ?? legacyModel ?? 'gpt-4o-mini',
     promptVersion: bundle.promptVersion ?? 'phase3-synthesis-v1',
     cacheHit: bundle.cacheHit ?? false,
-    createdAt: bundle.createdAt ?? new Date().toISOString(),
+    createdAt,
     tokenEstimate: bundle.tokenEstimate ?? 0,
     extractionTokenEstimate: bundle.extractionTokenEstimate ?? bundle.tokenEstimate ?? 0,
     synthesisTokenEstimate: bundle.synthesisTokenEstimate ?? 0,
@@ -52,6 +63,101 @@ function normalizeArtifactBundle(bundle: Partial<ArtifactBundle> & { meetingId: 
     memoryLastUpdatedAt: bundle.memoryLastUpdatedAt ?? null,
     relatedMeetings: bundle.relatedMeetings ?? [],
     memoryContextUsedCount: bundle.memoryContextUsedCount ?? 0,
+    overallStatus,
+    requestedTarget,
+    targetStates:
+      bundle.targetStates ??
+      defaultTargetStates({
+        createdAt,
+        overallStatus,
+        requestedTarget,
+        hasDraft: Boolean(bundle.emailDraft),
+        hasMemory: (bundle.memoryStatus ?? 'missing') === 'ready',
+        cacheHit: bundle.cacheHit ?? false,
+      }),
+    failure: bundle.failure ?? {
+      failedStage: null,
+      failedTarget: null,
+      errorCode: null,
+      errorMessage: null,
+      partialOutputAvailable: false,
+    },
+    costSnapshot: bundle.costSnapshot ?? {
+      approximateTotalCost: bundle.costEstimate ?? 0,
+      cacheHit: bundle.cacheHit ?? false,
+      extractionModel: bundle.extractionModel ?? legacyModel ?? 'gpt-4o-mini',
+      synthesisModel: bundle.synthesisModel ?? legacyModel ?? 'gpt-4o-mini',
+      embeddingModel: bundle.embeddingModel ?? null,
+    },
+    lastRun: bundle.lastRun ?? {
+      requestedTarget,
+      startedAt: createdAt,
+      completedAt: createdAt,
+      updatedAt: createdAt,
+    },
+  };
+}
+
+function defaultTargetState(
+  target: TargetState['target'],
+  artifactState: TargetState['artifactState'],
+  updatedAt: string,
+): TargetState {
+  const status =
+    artifactState === 'not_generated'
+      ? 'not_generated'
+      : artifactState === 'failed'
+        ? 'failed'
+        : 'ready';
+  return {
+    target,
+    status,
+    artifactState,
+    updatedAt,
+    errorCode: null,
+    errorMessage: null,
+    lastRegeneratedAt: null,
+  };
+}
+
+function defaultTargetStates(input: {
+  createdAt: string;
+  overallStatus: AiOverallStatus;
+  requestedTarget: ArtifactBundle['requestedTarget'];
+  hasDraft: boolean;
+  hasMemory: boolean;
+  cacheHit: boolean;
+}) {
+  const readyState = input.cacheHit ? 'cached' : 'ready';
+  return {
+    summary: defaultTargetState('summary', readyState, input.createdAt),
+    action_items: defaultTargetState('action_items', readyState, input.createdAt),
+    email_draft: defaultTargetState('email_draft', input.hasDraft ? readyState : 'not_generated', input.createdAt),
+    memory: defaultTargetState('memory', input.hasMemory ? readyState : 'not_generated', input.createdAt),
+  };
+}
+
+function normalizeJob(job: JobRecord): JobRecord {
+  const overallStatus = job.overallStatus ?? (job.cacheHit ? 'cached_complete' : job.status === 'failed' ? 'failed' : job.status === 'completed' ? 'completed' : job.status);
+  return {
+    ...job,
+    requestedTarget: job.requestedTarget ?? 'all',
+    overallStatus,
+    summaryStatus: job.summaryStatus ?? (job.status === 'failed' ? 'failed' : job.status === 'completed' ? 'ready' : job.status === 'processing' ? 'processing' : 'queued'),
+    tasksStatus: job.tasksStatus ?? (job.status === 'failed' ? 'failed' : job.status === 'completed' ? 'ready' : job.status === 'processing' ? 'processing' : 'queued'),
+    draftStatus:
+      job.draftStatus ??
+      (job.status === 'failed'
+        ? 'failed'
+        : job.status === 'completed'
+          ? 'not_generated'
+          : job.status === 'processing'
+            ? 'processing'
+            : 'not_generated'),
+    memoryStatus: job.memoryStatus ?? (job.status === 'completed' ? 'ready' : job.status === 'failed' ? 'failed' : 'queued'),
+    failedStage: job.failedStage ?? null,
+    failedTarget: job.failedTarget ?? null,
+    partialOutputAvailable: job.partialOutputAvailable ?? false,
   };
 }
 
@@ -96,7 +202,9 @@ export class Store {
       const parsed = JSON.parse(raw) as Partial<StoreData>;
       return {
         devices: parsed.devices ?? {},
-        jobs: parsed.jobs ?? {},
+        jobs: Object.fromEntries(
+          Object.entries(parsed.jobs ?? {}).map(([jobId, value]) => [jobId, normalizeJob(value as JobRecord)]),
+        ),
         meetingJobs: parsed.meetingJobs ?? {},
         artifacts: Object.fromEntries(
           Object.entries(parsed.artifacts ?? {}).map(([meetingId, value]) => [

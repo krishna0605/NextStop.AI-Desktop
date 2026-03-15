@@ -58,6 +58,186 @@ fn upsert_ai_job_record(
     .map_err(|e| e.to_string())
 }
 
+fn replace_meeting_ai_targets(
+    db: &Database,
+    meeting_id: &str,
+    targets: Vec<(String, String, String, String, Option<String>, Option<String>, Option<String>)>,
+) -> Result<(), String> {
+    db.replace_meeting_ai_targets(meeting_id.to_string(), targets)
+        .map_err(|e| e.to_string())
+}
+
+fn upsert_meeting_ai_state(
+    db: &Database,
+    meeting_id: &str,
+    overall_status: String,
+    requested_target: Option<String>,
+    last_run_started_at: Option<String>,
+    last_run_completed_at: Option<String>,
+    cache_hit: bool,
+    cost_estimate: Option<f64>,
+    model_extraction: Option<String>,
+    model_synthesis: Option<String>,
+    model_embedding: Option<String>,
+    error_code: Option<String>,
+    error_message: Option<String>,
+) -> Result<(), String> {
+    db.upsert_meeting_ai_state(
+        meeting_id.to_string(),
+        overall_status,
+        requested_target,
+        last_run_started_at,
+        last_run_completed_at,
+        cache_hit,
+        cost_estimate,
+        model_extraction,
+        model_synthesis,
+        model_embedding,
+        error_code,
+        error_message,
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn apply_ai_job_snapshot(
+    db: &Database,
+    meeting_id: &str,
+    job: &crate::api::ai_gateway::GatewayJobStatusResponse,
+) -> Result<(), String> {
+    upsert_meeting_ai_state(
+        db,
+        meeting_id,
+        job.overall_status
+            .clone()
+            .unwrap_or_else(|| job.status.clone()),
+        job.requested_target.clone(),
+        Some(job.accepted_at.clone()),
+        if job.status == "completed" || job.status == "failed" {
+            Some(job.updated_at.clone())
+        } else {
+            None
+        },
+        job.cache_hit,
+        job.cost_estimate,
+        job.extraction_model.clone(),
+        job.synthesis_model.clone(),
+        None,
+        job.error_code.clone(),
+        job.error_message.clone(),
+    )?;
+
+    replace_meeting_ai_targets(
+        db,
+        meeting_id,
+        vec![
+            (
+                "summary".to_string(),
+                job.summary_status.clone().unwrap_or_else(|| "idle".to_string()),
+                if job.summary_status.as_deref() == Some("failed") {
+                    "failed".to_string()
+                } else if job.cache_hit {
+                    "cached".to_string()
+                } else if job.summary_status.as_deref() == Some("ready") {
+                    "ready".to_string()
+                } else {
+                    "not_generated".to_string()
+                },
+                job.updated_at.clone(),
+                if job.failed_target.as_deref() == Some("summary") {
+                    job.error_code.clone()
+                } else {
+                    None
+                },
+                if job.failed_target.as_deref() == Some("summary") {
+                    job.error_message.clone()
+                } else {
+                    None
+                },
+                None,
+            ),
+            (
+                "action_items".to_string(),
+                job.tasks_status.clone().unwrap_or_else(|| "idle".to_string()),
+                if job.tasks_status.as_deref() == Some("failed") {
+                    "failed".to_string()
+                } else if job.cache_hit {
+                    "cached".to_string()
+                } else if job.tasks_status.as_deref() == Some("ready") {
+                    "ready".to_string()
+                } else {
+                    "not_generated".to_string()
+                },
+                job.updated_at.clone(),
+                if job.failed_target.as_deref() == Some("action_items") {
+                    job.error_code.clone()
+                } else {
+                    None
+                },
+                if job.failed_target.as_deref() == Some("action_items") {
+                    job.error_message.clone()
+                } else {
+                    None
+                },
+                None,
+            ),
+            (
+                "email_draft".to_string(),
+                job.draft_status
+                    .clone()
+                    .unwrap_or_else(|| "not_generated".to_string()),
+                if job.draft_status.as_deref() == Some("failed") {
+                    "failed".to_string()
+                } else if job.cache_hit {
+                    "cached".to_string()
+                } else if job.draft_status.as_deref() == Some("ready") {
+                    "ready".to_string()
+                } else {
+                    "not_generated".to_string()
+                },
+                job.updated_at.clone(),
+                if job.failed_target.as_deref() == Some("email_draft") {
+                    job.error_code.clone()
+                } else {
+                    None
+                },
+                if job.failed_target.as_deref() == Some("email_draft") {
+                    job.error_message.clone()
+                } else {
+                    None
+                },
+                None,
+            ),
+            (
+                "memory".to_string(),
+                job.memory_status
+                    .clone()
+                    .unwrap_or_else(|| "not_generated".to_string()),
+                if job.memory_status.as_deref() == Some("failed") {
+                    "failed".to_string()
+                } else if job.cache_hit {
+                    "cached".to_string()
+                } else if job.memory_status.as_deref() == Some("ready") {
+                    "ready".to_string()
+                } else {
+                    "not_generated".to_string()
+                },
+                job.updated_at.clone(),
+                if job.failed_target.as_deref() == Some("memory") {
+                    job.error_code.clone()
+                } else {
+                    None
+                },
+                if job.failed_target.as_deref() == Some("memory") {
+                    job.error_message.clone()
+                } else {
+                    None
+                },
+                None,
+            ),
+        ],
+    )
+}
+
 fn apply_ai_artifact_bundle(
     db: &Database,
     meeting_id: &str,
@@ -178,6 +358,126 @@ fn apply_ai_artifact_bundle(
             .collect(),
     )
     .map_err(|e| e.to_string())?;
+
+    upsert_meeting_ai_state(
+        db,
+        meeting_id,
+        artifacts
+            .overall_status
+            .clone()
+            .unwrap_or_else(|| "completed".to_string()),
+        artifacts.requested_target.clone(),
+        artifacts
+            .last_run
+            .as_ref()
+            .map(|value| value.started_at.clone())
+            .or_else(|| Some(artifacts.meta.created_at.clone())),
+        artifacts
+            .last_run
+            .as_ref()
+            .and_then(|value| value.completed_at.clone())
+            .or_else(|| Some(artifacts.meta.created_at.clone())),
+        artifacts.meta.cache_hit,
+        artifacts
+            .cost_snapshot
+            .as_ref()
+            .map(|value| value.approximate_total_cost)
+            .or(artifacts.meta.cost_estimate),
+        Some(artifacts.meta.extraction_model.clone()),
+        Some(artifacts.meta.synthesis_model.clone()),
+        artifacts.embedding_model.clone(),
+        artifacts.failure.as_ref().and_then(|failure| failure.error_code.clone()),
+        artifacts
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.error_message.clone()),
+    )?;
+
+    let target_rows = if artifacts.target_states.is_empty() {
+        vec![
+            (
+                "summary".to_string(),
+                "ready".to_string(),
+                if artifacts.meta.cache_hit {
+                    "cached".to_string()
+                } else {
+                    "ready".to_string()
+                },
+                artifacts.meta.created_at.clone(),
+                None,
+                None,
+                None,
+            ),
+            (
+                "action_items".to_string(),
+                "ready".to_string(),
+                if artifacts.meta.cache_hit {
+                    "cached".to_string()
+                } else {
+                    "ready".to_string()
+                },
+                artifacts.meta.created_at.clone(),
+                None,
+                None,
+                None,
+            ),
+            (
+                "email_draft".to_string(),
+                if artifacts.email_draft.is_some() {
+                    "ready".to_string()
+                } else {
+                    "not_generated".to_string()
+                },
+                if artifacts.email_draft.is_some() {
+                    if artifacts.meta.cache_hit {
+                        "cached".to_string()
+                    } else {
+                        "ready".to_string()
+                    }
+                } else {
+                    "not_generated".to_string()
+                },
+                artifacts.meta.created_at.clone(),
+                None,
+                None,
+                None,
+            ),
+            (
+                "memory".to_string(),
+                artifacts
+                    .memory_status
+                    .clone()
+                    .unwrap_or_else(|| "not_generated".to_string()),
+                if artifacts.memory_status.as_deref() == Some("ready") {
+                    "ready".to_string()
+                } else {
+                    "not_generated".to_string()
+                },
+                artifacts.meta.created_at.clone(),
+                None,
+                None,
+                None,
+            ),
+        ]
+    } else {
+        artifacts
+            .target_states
+            .values()
+            .map(|target| {
+                (
+                    target.target.clone(),
+                    target.status.clone(),
+                    target.artifact_state.clone(),
+                    target.updated_at.clone(),
+                    target.error_code.clone(),
+                    target.error_message.clone(),
+                    target.last_regenerated_at.clone(),
+                )
+            })
+            .collect()
+    };
+
+    replace_meeting_ai_targets(db, meeting_id, target_rows)?;
 
     Ok(())
 }
@@ -638,6 +938,36 @@ pub async fn queue_post_meeting_analysis(
 ) -> Result<serde_json::Value, String> {
     let queued =
         crate::api::ai_gateway::queue_meeting_analysis(&db, &gateway_session, &meeting_id).await?;
+    let queued_job = crate::api::ai_gateway::GatewayJobStatusResponse {
+        job_id: queued.job_id.clone(),
+        meeting_id: meeting_id.clone(),
+        status: queued.status.clone(),
+        overall_status: Some(if queued.cache_hit {
+            "cached_complete".to_string()
+        } else {
+            queued.status.clone()
+        }),
+        requested_target: Some("all".to_string()),
+        stage: queued.stage.clone(),
+        updated_at: queued.accepted_at.clone(),
+        accepted_at: queued.accepted_at.clone(),
+        cache_hit: queued.cache_hit,
+        summary_status: Some("queued".to_string()),
+        tasks_status: Some("queued".to_string()),
+        draft_status: Some("not_generated".to_string()),
+        memory_status: Some("queued".to_string()),
+        error_code: None,
+        error_message: None,
+        failed_stage: None,
+        failed_target: None,
+        partial_output_available: Some(false),
+        extraction_model: None,
+        synthesis_model: None,
+        token_estimate: None,
+        extraction_token_estimate: None,
+        synthesis_token_estimate: None,
+        cost_estimate: None,
+    };
 
     upsert_ai_job_record(
         &db,
@@ -658,6 +988,7 @@ pub async fn queue_post_meeting_analysis(
         None,
         None,
     )?;
+    apply_ai_job_snapshot(&db, &meeting_id, &queued_job)?;
 
     if queued.status == "completed" {
         let artifacts =
@@ -746,6 +1077,7 @@ pub async fn get_ai_job_status(
         refreshed.synthesis_token_estimate.map(|value| value as i64),
         refreshed.cost_estimate,
     )?;
+    apply_ai_job_snapshot(&db, &meeting_id, &refreshed)?;
 
     if refreshed.status == "completed" || refreshed.status == "failed" {
         let artifacts =
@@ -902,6 +1234,53 @@ pub async fn regenerate_ai_artifacts(
         &target,
     )
     .await?;
+    let requested_target = target.clone();
+    let queued_job = crate::api::ai_gateway::GatewayJobStatusResponse {
+        job_id: queued.job_id.clone(),
+        meeting_id: meeting_id.clone(),
+        status: queued.status.clone(),
+        overall_status: Some(if queued.cache_hit {
+            "cached_complete".to_string()
+        } else {
+            queued.status.clone()
+        }),
+        requested_target: Some(requested_target.clone()),
+        stage: queued.stage.clone(),
+        updated_at: queued.accepted_at.clone(),
+        accepted_at: queued.accepted_at.clone(),
+        cache_hit: queued.cache_hit,
+        summary_status: Some(if requested_target == "summary" || requested_target == "all" {
+            "queued".to_string()
+        } else {
+            "ready".to_string()
+        }),
+        tasks_status: Some(if requested_target == "action_items" || requested_target == "all" {
+            "queued".to_string()
+        } else {
+            "ready".to_string()
+        }),
+        draft_status: Some(if requested_target == "email_draft" {
+            "queued".to_string()
+        } else {
+            "not_generated".to_string()
+        }),
+        memory_status: Some(if requested_target == "all" {
+            "queued".to_string()
+        } else {
+            "ready".to_string()
+        }),
+        error_code: None,
+        error_message: None,
+        failed_stage: None,
+        failed_target: None,
+        partial_output_available: Some(true),
+        extraction_model: None,
+        synthesis_model: None,
+        token_estimate: None,
+        extraction_token_estimate: None,
+        synthesis_token_estimate: None,
+        cost_estimate: None,
+    };
 
     upsert_ai_job_record(
         &db,
@@ -922,6 +1301,7 @@ pub async fn regenerate_ai_artifacts(
         None,
         None,
     )?;
+    apply_ai_job_snapshot(&db, &meeting_id, &queued_job)?;
 
     let payload = db
         .get_ai_job_by_meeting(meeting_id.clone())

@@ -18,7 +18,7 @@ const meetingSchema = z.object({
 });
 
 const regenerateSchema = z.object({
-  target: z.enum(['all', 'summary', 'email_draft']).default('all'),
+  target: z.enum(['all', 'summary', 'action_items', 'email_draft']).default('all'),
 });
 
 function readBearerToken(request: FastifyRequest): string | null {
@@ -115,12 +115,21 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
       job_id: job.jobId,
       meeting_id: job.meetingId,
       status: job.status,
+      overall_status: job.overallStatus ?? job.status,
+      requested_target: job.requestedTarget ?? 'all',
       stage: job.stage,
       updated_at: job.updatedAt,
       accepted_at: job.acceptedAt,
       cache_hit: job.cacheHit,
+      summary_status: job.summaryStatus ?? null,
+      tasks_status: job.tasksStatus ?? null,
+      draft_status: job.draftStatus ?? null,
+      memory_status: job.memoryStatus ?? null,
       error_code: job.errorCode ?? null,
       error_message: job.errorMessage ?? null,
+      failed_stage: job.failedStage ?? null,
+      failed_target: job.failedTarget ?? null,
+      partial_output_available: job.partialOutputAvailable ?? false,
       extraction_model: job.extractionModel ?? null,
       synthesis_model: job.synthesisModel ?? null,
       token_estimate: job.tokenEstimate ?? null,
@@ -149,6 +158,12 @@ export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager)
 
     return reply.send({
       meeting_id: artifacts.meetingId,
+      overall_status: artifacts.overallStatus ?? 'completed',
+      requested_target: artifacts.requestedTarget ?? 'all',
+      target_states: artifacts.targetStates ?? {},
+      failure: artifacts.failure ?? null,
+      cost_snapshot: artifacts.costSnapshot ?? null,
+      last_run: artifacts.lastRun ?? null,
       summary_short: artifacts.summaryShort,
       summary_full: artifacts.summaryFull,
       executive_bullets: artifacts.executiveBullets,

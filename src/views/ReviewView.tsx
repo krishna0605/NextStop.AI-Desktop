@@ -49,6 +49,29 @@ interface MeetingDetail {
     participantId?: string | null;
     content: string;
   }>;
+  aiState?: {
+    overallStatus: string;
+    requestedTarget?: string | null;
+    lastRunStartedAt?: string | null;
+    lastRunCompletedAt?: string | null;
+    cacheHit: boolean;
+    costEstimate?: number | null;
+    modelExtraction?: string | null;
+    modelSynthesis?: string | null;
+    modelEmbedding?: string | null;
+    errorCode?: string | null;
+    errorMessage?: string | null;
+    updatedAt?: string;
+  } | null;
+  aiTargets?: Array<{
+    target: string;
+    status: string;
+    artifactState: string;
+    updatedAt: string;
+    errorCode?: string | null;
+    errorMessage?: string | null;
+    lastRegeneratedAt?: string | null;
+  }>;
   actionItems: any[];
   highlights: Array<{
     id: string;
@@ -132,6 +155,10 @@ interface AiJobStatus {
   extractionTokenEstimate?: number | null;
   synthesisTokenEstimate?: number | null;
   costEstimate?: number | null;
+  overallStatus?: string | null;
+  requestedTarget?: string | null;
+  aiState?: MeetingDetail['aiState'];
+  aiTargets?: NonNullable<MeetingDetail['aiTargets']>;
 }
 
 export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => {
@@ -382,13 +409,39 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
   const isActive = meetingData.meeting.status === 'active';
   const participants = meetingData.participants || [];
   const synthesis = meetingData.synthesis;
+  const effectiveAiState = meetingData.aiState ?? aiJob?.aiState ?? null;
+  const effectiveAiTargets =
+    meetingData.aiTargets && meetingData.aiTargets.length > 0
+      ? meetingData.aiTargets
+      : (aiJob?.aiTargets ?? []);
+  const aiTargetMap = Object.fromEntries(
+    effectiveAiTargets.map((target) => [target.target, target]),
+  ) as Record<string, (typeof effectiveAiTargets)[number] | undefined>;
+  const summaryTarget = aiTargetMap.summary;
+  const tasksTarget = aiTargetMap.action_items;
+  const draftTarget = aiTargetMap.email_draft;
+  const memoryTarget = aiTargetMap.memory;
+  const overallAiStatus = effectiveAiState?.overallStatus ?? aiJob?.overallStatus ?? aiJob?.status ?? 'not_started';
+  const summaryStatusLabel = summaryTarget?.artifactState ?? (synthesis ? 'ready' : 'not_generated');
+  const tasksStatusLabel =
+    tasksTarget?.artifactState ?? ((meetingData.actionItems?.length || 0) > 0 ? 'ready' : 'not_generated');
+  const draftStatusLabel = draftTarget?.artifactState ?? (synthesis?.emailBody ? 'ready' : 'not_generated');
+  const memoryStatusLabel = memoryTarget?.artifactState ?? meetingData.memory?.status ?? 'not_generated';
+  const failureMessage =
+    summaryTarget?.errorMessage ||
+    tasksTarget?.errorMessage ||
+    draftTarget?.errorMessage ||
+    memoryTarget?.errorMessage ||
+    effectiveAiState?.errorMessage ||
+    aiJob?.errorMessage ||
+    null;
   const participantVisualMap = buildParticipantVisualMap(
     participants.map((participant) => participant.id),
   );
   const aiStatusTone =
-    aiJob?.status === 'completed'
+    overallAiStatus === 'completed' || overallAiStatus === 'cached_complete'
       ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
-      : aiJob?.status === 'failed'
+      : overallAiStatus === 'failed' || overallAiStatus === 'partial_failure'
         ? 'border-red-500/20 bg-red-500/10 text-red-300'
         : 'border-sky-500/20 bg-sky-500/10 text-sky-200';
 
@@ -426,6 +479,19 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
       await loadAiJobStatus();
     } catch (error) {
       toast.error(`Failed to regenerate summary: ${error}`);
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const regenerateTasks = async () => {
+    try {
+      setIsAiLoading(true);
+      await invoke('regenerate_ai_artifacts', { meetingId, target: 'action_items' });
+      toast.success('Task regeneration queued');
+      await loadAiJobStatus();
+    } catch (error) {
+      toast.error(`Failed to regenerate tasks: ${error}`);
     } finally {
       setIsAiLoading(false);
     }
@@ -643,13 +709,13 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
       <div className="brand-card-blue shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-base font-semibold text-zinc-100">AI Analysis</p>
+            <p className="text-base font-semibold text-zinc-100">AI Status Rail</p>
             <p className="mt-1 text-sm text-zinc-500">
-              Deepgram handles the transcript. OpenAI post-meeting analysis runs through the secure gateway.
+              Deepgram handles the transcript. The gateway preserves partial output and exposes target-level retries.
             </p>
           </div>
           <Badge className={aiStatusTone}>
-            {aiJob ? aiJob.status : 'Not started'}
+            {overallAiStatus.replace('_', ' ')}
           </Badge>
         </div>
 
@@ -670,27 +736,39 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
                   Context reused from {meetingData.memory.memoryContextUsedCount} meeting{meetingData.memory.memoryContextUsedCount === 1 ? '' : 's'}
                 </Badge>
               )}
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                Summary {summaryStatusLabel.replace('_', ' ')}
+              </Badge>
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                Tasks {tasksStatusLabel.replace('_', ' ')}
+              </Badge>
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                Draft {draftStatusLabel.replace('_', ' ')}
+              </Badge>
+              <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+                Memory {String(memoryStatusLabel).replace('_', ' ')}
+              </Badge>
             </div>
             <p className="mt-3 text-sm text-zinc-300">
               {aiJob
-                ? `Stage: ${aiJob.stage}. Submitted ${new Date(aiJob.submittedAt).toLocaleString()}.`
+                ? `Stage history: Queued -> Extracting -> Synthesizing -> Drafting -> Embedding -> Saved. Current stage: ${aiJob.stage}.`
                 : 'This meeting has not been queued for post-meeting AI analysis yet.'}
             </p>
-            {aiJob?.updatedAt && (
+            {(effectiveAiState?.lastRunCompletedAt || aiJob?.updatedAt) && (
               <p className="mt-2 text-xs text-zinc-500">
-                Last updated {new Date(aiJob.updatedAt).toLocaleString()}
+                Last updated {new Date(effectiveAiState?.lastRunCompletedAt || aiJob?.updatedAt || '').toLocaleString()}
               </p>
             )}
-            {(aiJob?.extractionModel || aiJob?.synthesisModel || aiJob?.tokenEstimate || aiJob?.costEstimate) && (
+            {(effectiveAiState?.modelExtraction || aiJob?.extractionModel || effectiveAiState?.modelSynthesis || aiJob?.synthesisModel || aiJob?.tokenEstimate || effectiveAiState?.costEstimate || aiJob?.costEstimate) && (
               <div className="mt-3 flex flex-wrap gap-2">
-                {aiJob?.extractionModel && (
+                {(effectiveAiState?.modelExtraction || aiJob?.extractionModel) && (
                   <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
-                    Extract {aiJob.extractionModel}
+                    Extract {effectiveAiState?.modelExtraction || aiJob?.extractionModel}
                   </Badge>
                 )}
-                {aiJob?.synthesisModel && (
+                {(effectiveAiState?.modelSynthesis || aiJob?.synthesisModel) && (
                   <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
-                    Synthesize {aiJob.synthesisModel}
+                    Synthesize {effectiveAiState?.modelSynthesis || aiJob?.synthesisModel}
                   </Badge>
                 )}
                 {aiJob?.tokenEstimate ? (
@@ -698,16 +776,16 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
                     Tokens ~{aiJob.tokenEstimate}
                   </Badge>
                 ) : null}
-                {typeof aiJob?.costEstimate === 'number' ? (
+                {typeof (effectiveAiState?.costEstimate ?? aiJob?.costEstimate) === 'number' ? (
                   <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
-                    Cost ~${aiJob.costEstimate.toFixed(4)}
+                    Cost ~${(effectiveAiState?.costEstimate ?? aiJob?.costEstimate ?? 0).toFixed(4)}
                   </Badge>
                 ) : null}
               </div>
             )}
-            {aiJob?.errorCode && (
+            {failureMessage && (
               <p className="mt-2 text-xs text-red-300">
-                Error: {aiJob.errorMessage || aiJob.errorCode}
+                Failure note: {failureMessage}
               </p>
             )}
           </div>
@@ -723,11 +801,27 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
             </Button>
             <Button
               variant="outline"
+              onClick={() => void retryAiAnalysis()}
+              disabled={isAiLoading || !aiJob}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              Retry All
+            </Button>
+            <Button
+              variant="outline"
               onClick={() => void regenerateSummary()}
               disabled={isAiLoading || !aiJob}
               className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
             >
               Regenerate Summary
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void regenerateTasks()}
+              disabled={isAiLoading || !aiJob}
+              className="brand-chip h-11 cursor-pointer rounded-xl border-white/[0.08] px-4 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+            >
+              Regenerate Tasks
             </Button>
             <Button
               variant="outline"
@@ -741,7 +835,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
               onClick={() => void (aiJob ? retryAiAnalysis() : queueAiAnalysis())}
               className="h-11 cursor-pointer rounded-xl bg-white text-black hover:bg-zinc-200"
             >
-              {aiJob ? 'Retry Analysis' : 'Queue Analysis'}
+              {aiJob ? 'Queue Analysis Again' : 'Queue Analysis'}
             </Button>
           </div>
         </div>
@@ -756,7 +850,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
             </p>
           </div>
           <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
-            {synthesis ? 'Synthesized' : 'Awaiting synthesis'}
+            {summaryStatusLabel.replace('_', ' ')}
           </Badge>
         </div>
 
@@ -788,6 +882,28 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
             Queue or regenerate AI analysis to populate the synthesized summary layer.
           </p>
         )}
+      </div>
+
+      <div className="brand-card-blue shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-base font-semibold text-zinc-100">Draft & Export</p>
+            <p className="mt-1 text-sm text-zinc-500">
+              Email drafts are request-based. If AI drafting is unavailable, export can still fall back cleanly.
+            </p>
+          </div>
+          <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+            {draftStatusLabel.replace('_', ' ')}
+          </Badge>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+            Source {synthesis?.emailBody ? 'AI Draft' : 'Fallback / not generated'}
+          </Badge>
+          <Badge variant="outline" className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
+            Notion export always available
+          </Badge>
+        </div>
       </div>
 
       <div className="brand-card-blue shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
@@ -1008,7 +1124,12 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack }) => 
         </div>
       </div>
 
-      <ExportBar meetingId={meetingId} hasNotion={hasNotion} />
+      <ExportBar
+        meetingId={meetingId}
+        hasNotion={hasNotion}
+        draftStatus={draftStatusLabel}
+        draftSource={synthesis?.emailBody ? 'AI Draft' : 'Fallback / not generated'}
+      />
     </div>
   );
 };

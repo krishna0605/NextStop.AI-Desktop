@@ -9,6 +9,17 @@ export type DeviceRecord = {
 };
 
 export type JobStatus = 'queued' | 'processing' | 'completed' | 'failed';
+export type RegenerateTarget = 'all' | 'summary' | 'action_items' | 'email_draft';
+export type AiOverallStatus =
+  | 'not_started'
+  | 'queued'
+  | 'processing'
+  | 'completed'
+  | 'partial_failure'
+  | 'failed'
+  | 'cached_complete';
+export type AiArtifactState = 'ready' | 'cached' | 'regenerated' | 'failed' | 'not_generated';
+export type AiTargetStatus = 'idle' | 'queued' | 'processing' | 'ready' | 'failed' | 'not_generated';
 export type JobStage =
   | 'queued'
   | 'validating'
@@ -95,6 +106,39 @@ export type MeetingMemoryRecord = {
   updatedAt: string;
 };
 
+export type TargetState = {
+  target: Exclude<RegenerateTarget, 'all'> | 'memory';
+  status: AiTargetStatus;
+  artifactState: AiArtifactState;
+  updatedAt: string;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  lastRegeneratedAt?: string | null;
+};
+
+export type FailureState = {
+  failedStage?: JobStage | null;
+  failedTarget?: RegenerateTarget | 'memory' | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  partialOutputAvailable: boolean;
+};
+
+export type CostSnapshot = {
+  approximateTotalCost: number;
+  cacheHit: boolean;
+  extractionModel?: string | null;
+  synthesisModel?: string | null;
+  embeddingModel?: string | null;
+};
+
+export type LastRunState = {
+  requestedTarget: RegenerateTarget;
+  startedAt: string;
+  completedAt?: string | null;
+  updatedAt: string;
+};
+
 export type ArtifactBundle = {
   meetingId: string;
   transcriptHash: string;
@@ -124,6 +168,12 @@ export type ArtifactBundle = {
   memoryLastUpdatedAt?: string | null;
   relatedMeetings?: RelatedMeeting[];
   memoryContextUsedCount?: number;
+  overallStatus?: AiOverallStatus;
+  requestedTarget?: RegenerateTarget;
+  targetStates?: Record<string, TargetState>;
+  failure?: FailureState;
+  costSnapshot?: CostSnapshot;
+  lastRun?: LastRunState;
 };
 
 export type JobRecord = {
@@ -152,6 +202,15 @@ export type JobRecord = {
   extractionTokenEstimate?: number;
   synthesisTokenEstimate?: number;
   costEstimate?: number;
+  requestedTarget?: RegenerateTarget;
+  overallStatus?: AiOverallStatus;
+  summaryStatus?: AiTargetStatus;
+  tasksStatus?: AiTargetStatus;
+  draftStatus?: AiTargetStatus;
+  memoryStatus?: AiTargetStatus;
+  failedStage?: JobStage | null;
+  failedTarget?: RegenerateTarget | 'memory' | null;
+  partialOutputAvailable?: boolean;
 };
 
 export type StoreData = {
@@ -176,4 +235,16 @@ export type GatewayPolicy = {
   embedding_model: string;
   memory_ui_surface: 'review';
   backfill_mode: 'progressive';
+  allowed_regenerate_targets: RegenerateTarget[];
+  default_extraction_model: string;
+  default_synthesis_model: string;
+  escalation_model: string;
+  partial_output_behavior: 'preserve';
+  ui_capabilities: {
+    summary_regenerate: true;
+    tasks_regenerate: true;
+    draft_generate: true;
+    memory_refresh: true;
+    memory_rebuild: true;
+  };
 };

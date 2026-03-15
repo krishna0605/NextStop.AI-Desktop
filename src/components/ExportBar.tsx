@@ -12,6 +12,8 @@ import { BookOpen, Copy, ExternalLink, Loader2, Mail } from 'lucide-react';
 interface ExportBarProps {
   meetingId: string;
   hasNotion: boolean;
+  draftStatus?: string;
+  draftSource?: string;
 }
 
 interface NotionDestination {
@@ -58,7 +60,7 @@ const NONE_VALUE = '__none__';
 const REQUIRED_PARENT_PREFIX = 'NextStopAI';
 const AUTO_PAGE_TITLE_TEMPLATE = '{meeting_title} - {date}';
 
-export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) => {
+export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion, draftStatus, draftSource }) => {
   const [exporting, setExporting] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
   const [notionPreviewOpen, setNotionPreviewOpen] = useState(false);
@@ -185,6 +187,20 @@ export const ExportBar: React.FC<ExportBarProps> = ({ meetingId, hasNotion }) =>
   return (
     <>
       <div className="pointer-events-none fixed bottom-6 right-6 z-40 flex flex-col gap-3 sm:flex-row">
+        {(draftStatus || draftSource) && (
+          <div className="pointer-events-auto mb-1 flex flex-wrap justify-end gap-2 sm:absolute sm:-top-10 sm:right-0">
+            {draftStatus ? (
+              <Badge className="border-white/10 bg-black/80 text-zinc-300">
+                Draft {draftStatus.replace('_', ' ')}
+              </Badge>
+            ) : null}
+            {draftSource ? (
+              <Badge className="border-white/10 bg-black/80 text-zinc-300">
+                {draftSource}
+              </Badge>
+            ) : null}
+          </div>
+        )}
         <Button
           variant="outline"
           onClick={loadNotionPreview}

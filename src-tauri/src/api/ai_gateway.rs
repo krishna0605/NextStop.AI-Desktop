@@ -43,6 +43,18 @@ pub struct GatewayPolicy {
     pub memory_ui_surface: Option<String>,
     #[serde(default)]
     pub backfill_mode: Option<String>,
+    #[serde(default)]
+    pub allowed_regenerate_targets: Vec<String>,
+    #[serde(default)]
+    pub default_extraction_model: Option<String>,
+    #[serde(default)]
+    pub default_synthesis_model: Option<String>,
+    #[serde(default)]
+    pub escalation_model: Option<String>,
+    #[serde(default)]
+    pub partial_output_behavior: Option<String>,
+    #[serde(default)]
+    pub ui_capabilities: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,12 +78,30 @@ pub struct GatewayJobStatusResponse {
     pub job_id: String,
     pub meeting_id: String,
     pub status: String,
+    #[serde(default)]
+    pub overall_status: Option<String>,
+    #[serde(default)]
+    pub requested_target: Option<String>,
     pub stage: String,
     pub updated_at: String,
     pub accepted_at: String,
     pub cache_hit: bool,
+    #[serde(default)]
+    pub summary_status: Option<String>,
+    #[serde(default)]
+    pub tasks_status: Option<String>,
+    #[serde(default)]
+    pub draft_status: Option<String>,
+    #[serde(default)]
+    pub memory_status: Option<String>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    #[serde(default)]
+    pub failed_stage: Option<String>,
+    #[serde(default)]
+    pub failed_target: Option<String>,
+    #[serde(default)]
+    pub partial_output_available: Option<bool>,
     pub extraction_model: Option<String>,
     pub synthesis_model: Option<String>,
     pub token_estimate: Option<u32>,
@@ -134,6 +164,62 @@ pub struct AiArtifactMeta {
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiTargetState {
+    pub target: String,
+    pub status: String,
+    #[serde(rename = "artifactState")]
+    pub artifact_state: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    #[serde(rename = "errorCode")]
+    pub error_code: Option<String>,
+    #[serde(rename = "errorMessage")]
+    pub error_message: Option<String>,
+    #[serde(rename = "lastRegeneratedAt")]
+    pub last_regenerated_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiFailureState {
+    #[serde(rename = "failedStage")]
+    pub failed_stage: Option<String>,
+    #[serde(rename = "failedTarget")]
+    pub failed_target: Option<String>,
+    #[serde(rename = "errorCode")]
+    pub error_code: Option<String>,
+    #[serde(rename = "errorMessage")]
+    pub error_message: Option<String>,
+    #[serde(rename = "partialOutputAvailable")]
+    pub partial_output_available: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiCostSnapshot {
+    #[serde(rename = "approximateTotalCost")]
+    pub approximate_total_cost: f64,
+    #[serde(rename = "cacheHit")]
+    pub cache_hit: bool,
+    #[serde(rename = "extractionModel")]
+    pub extraction_model: Option<String>,
+    #[serde(rename = "synthesisModel")]
+    pub synthesis_model: Option<String>,
+    #[serde(rename = "embeddingModel")]
+    pub embedding_model: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AiLastRun {
+    #[serde(rename = "requestedTarget")]
+    pub requested_target: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: String,
+    #[serde(rename = "completedAt")]
+    pub completed_at: Option<String>,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AiRelatedMeeting {
     pub meeting_id: String,
     pub title: String,
@@ -152,6 +238,18 @@ pub struct AiRelatedMeeting {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AiArtifactBundle {
     pub meeting_id: String,
+    #[serde(default)]
+    pub overall_status: Option<String>,
+    #[serde(default)]
+    pub requested_target: Option<String>,
+    #[serde(default)]
+    pub target_states: std::collections::HashMap<String, AiTargetState>,
+    #[serde(default)]
+    pub failure: Option<AiFailureState>,
+    #[serde(default)]
+    pub cost_snapshot: Option<AiCostSnapshot>,
+    #[serde(default)]
+    pub last_run: Option<AiLastRun>,
     pub summary_short: String,
     pub summary_full: String,
     pub executive_bullets: Vec<String>,

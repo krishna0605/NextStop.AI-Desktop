@@ -141,6 +141,18 @@ interface AiPipelinePolicy {
   embedding_model?: string | null;
   memory_ui_surface?: string | null;
   backfill_mode?: string | null;
+  allowed_regenerate_targets?: string[];
+  default_extraction_model?: string | null;
+  default_synthesis_model?: string | null;
+  escalation_model?: string | null;
+  partial_output_behavior?: string | null;
+  ui_capabilities?: {
+    summary_regenerate?: boolean;
+    tasks_regenerate?: boolean;
+    draft_generate?: boolean;
+    memory_refresh?: boolean;
+    memory_rebuild?: boolean;
+  } | null;
 }
 
 interface TrayActionPayload {
@@ -1313,12 +1325,24 @@ function App() {
                       <p className="mt-3 text-xs text-zinc-500">
                         Features enabled: {(aiPipelinePolicy?.features || []).join(', ') || 'Waiting for gateway policy'}
                       </p>
+                      <div className="mt-3 space-y-2 text-xs text-zinc-500">
+                        <p>
+                          Regeneration: {(aiPipelinePolicy?.allowed_regenerate_targets || ['summary', 'action_items', 'email_draft', 'all'])
+                            .map((target) => target === 'all' ? 'Full rerun' : target.replace('_', ' '))
+                            .join(', ')}
+                        </p>
+                        <p>
+                          Failure behavior: {aiPipelinePolicy?.partial_output_behavior === 'preserve' ? 'Preserve partial output' : 'Policy pending'}
+                        </p>
+                        <p>Cache policy: Reuses unchanged meeting results</p>
+                        <p>Cost visibility: Approximate meeting-level cost</p>
+                      </div>
                       <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-zinc-500">
                         <span className="rounded-full border border-white/[0.08] px-2 py-1">
-                          Extraction {(aiPipelinePolicy?.allowed_chat_models || [])[0] || 'gpt-4o-mini'}
+                          Extraction {aiPipelinePolicy?.default_extraction_model || (aiPipelinePolicy?.allowed_chat_models || [])[0] || 'gpt-4o-mini'}
                         </span>
                         <span className="rounded-full border border-white/[0.08] px-2 py-1">
-                          Synthesis hybrid {(aiPipelinePolicy?.allowed_chat_models || []).slice(0, 2).join(' -> ') || 'gpt-4o-mini -> gpt-4o'}
+                          Synthesis hybrid {[aiPipelinePolicy?.default_synthesis_model || 'gpt-4o-mini', aiPipelinePolicy?.escalation_model || 'gpt-4o'].join(' -> ')}
                         </span>
                         <span className="rounded-full border border-white/[0.08] px-2 py-1">
                           Embeddings {aiPipelinePolicy?.embedding_model || aiPipelinePolicy?.allowed_embedding_models?.[0] || 'text-embedding-3-small'}

@@ -203,6 +203,43 @@ impl Database {
             conn.execute("ALTER TABLE ai_jobs ADD COLUMN cost_estimate REAL", [])?;
         }
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_ai_state (
+                meeting_id TEXT PRIMARY KEY,
+                overall_status TEXT NOT NULL,
+                requested_target TEXT,
+                last_run_started_at DATETIME,
+                last_run_completed_at DATETIME,
+                cache_hit INTEGER NOT NULL DEFAULT 0,
+                cost_estimate REAL,
+                model_extraction TEXT,
+                model_synthesis TEXT,
+                model_embedding TEXT,
+                error_code TEXT,
+                error_message TEXT,
+                updated_at DATETIME NOT NULL,
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meeting_ai_targets (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                target TEXT NOT NULL,
+                status TEXT NOT NULL,
+                artifact_state TEXT NOT NULL,
+                updated_at DATETIME NOT NULL,
+                error_code TEXT,
+                error_message TEXT,
+                last_regenerated_at DATETIME,
+                UNIQUE(meeting_id, target),
+                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
+            )",
+            [],
+        )?;
+
         // speaker_profiles table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS speaker_profiles (
@@ -857,7 +894,7 @@ impl Database {
 
     pub fn get_ai_job_by_meeting(&self, meeting_id: String) -> Result<Option<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
+        let base = conn.query_row(
             "SELECT id, meeting_id, job_id, status, stage, submitted_at, updated_at, completed_at,
                     error_code, error_message, cache_hit, provider, mode, extraction_model,
                     synthesis_model, token_estimate, extraction_token_estimate, synthesis_token_estimate, cost_estimate
@@ -887,7 +924,161 @@ impl Database {
                 }))
             },
         )
-        .optional()
+        .optional()?;
+
+        let Some(mut base) = base else {
+            return Ok(None);
+        };
+
+        let meeting_id = base["meetingId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+
+        let ai_state: Option<serde_json::Value> = conn
+            .query_row(
+                "SELECT overall_status, requested_target, last_run_started_at, last_run_completed_at,
+                        cache_hit, cost_estimate, model_extraction, model_synthesis, model_embedding,
+                        error_code, error_message, updated_at
+                 FROM meeting_ai_state WHERE meeting_id = ?1",
+                params![meeting_id.clone()],
+                |row| {
+                    Ok(serde_json::json!({
+                        "overallStatus": row.get::<_, String>(0)?,
+                        "requestedTarget": row.get::<_, Option<String>>(1)?,
+                        "lastRunStartedAt": row.get::<_, Option<String>>(2)?,
+                        "lastRunCompletedAt": row.get::<_, Option<String>>(3)?,
+                        "cacheHit": row.get::<_, i32>(4)? == 1,
+                        "costEstimate": row.get::<_, Option<f64>>(5)?,
+                        "modelExtraction": row.get::<_, Option<String>>(6)?,
+                        "modelSynthesis": row.get::<_, Option<String>>(7)?,
+                        "modelEmbedding": row.get::<_, Option<String>>(8)?,
+                        "errorCode": row.get::<_, Option<String>>(9)?,
+                        "errorMessage": row.get::<_, Option<String>>(10)?,
+                        "updatedAt": row.get::<_, String>(11)?,
+                    }))
+                },
+            )
+            .optional()?;
+
+        let mut ai_targets_stmt = conn.prepare(
+            "SELECT target, status, artifact_state, updated_at, error_code, error_message, last_regenerated_at
+             FROM meeting_ai_targets WHERE meeting_id = ?1 ORDER BY target ASC"
+        )?;
+        let ai_targets: Vec<serde_json::Value> = ai_targets_stmt
+            .query_map(params![meeting_id], |row| {
+                Ok(serde_json::json!({
+                    "target": row.get::<_, String>(0)?,
+                    "status": row.get::<_, String>(1)?,
+                    "artifactState": row.get::<_, String>(2)?,
+                    "updatedAt": row.get::<_, String>(3)?,
+                    "errorCode": row.get::<_, Option<String>>(4)?,
+                    "errorMessage": row.get::<_, Option<String>>(5)?,
+                    "lastRegeneratedAt": row.get::<_, Option<String>>(6)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        if let Some(state) = ai_state {
+            base["overallStatus"] = state["overallStatus"].clone();
+            base["requestedTarget"] = state["requestedTarget"].clone();
+            base["aiState"] = state;
+        }
+        base["aiTargets"] = serde_json::Value::Array(ai_targets);
+
+        Ok(Some(base))
+    }
+
+    pub fn upsert_meeting_ai_state(
+        &self,
+        meeting_id: String,
+        overall_status: String,
+        requested_target: Option<String>,
+        last_run_started_at: Option<String>,
+        last_run_completed_at: Option<String>,
+        cache_hit: bool,
+        cost_estimate: Option<f64>,
+        model_extraction: Option<String>,
+        model_synthesis: Option<String>,
+        model_embedding: Option<String>,
+        error_code: Option<String>,
+        error_message: Option<String>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let updated_at = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO meeting_ai_state (
+                meeting_id, overall_status, requested_target, last_run_started_at, last_run_completed_at,
+                cache_hit, cost_estimate, model_extraction, model_synthesis, model_embedding,
+                error_code, error_message, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            ON CONFLICT(meeting_id) DO UPDATE SET
+                overall_status = excluded.overall_status,
+                requested_target = excluded.requested_target,
+                last_run_started_at = excluded.last_run_started_at,
+                last_run_completed_at = excluded.last_run_completed_at,
+                cache_hit = excluded.cache_hit,
+                cost_estimate = excluded.cost_estimate,
+                model_extraction = excluded.model_extraction,
+                model_synthesis = excluded.model_synthesis,
+                model_embedding = excluded.model_embedding,
+                error_code = excluded.error_code,
+                error_message = excluded.error_message,
+                updated_at = excluded.updated_at",
+            params![
+                meeting_id,
+                overall_status,
+                requested_target,
+                last_run_started_at,
+                last_run_completed_at,
+                if cache_hit { 1 } else { 0 },
+                cost_estimate,
+                model_extraction,
+                model_synthesis,
+                model_embedding,
+                error_code,
+                error_message,
+                updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn replace_meeting_ai_targets(
+        &self,
+        meeting_id: String,
+        items: Vec<(String, String, String, String, Option<String>, Option<String>, Option<String>)>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM meeting_ai_targets WHERE meeting_id = ?1",
+            params![meeting_id.clone()],
+        )?;
+
+        for (target, status, artifact_state, updated_at, error_code, error_message, last_regenerated_at) in items {
+            tx.execute(
+                "INSERT INTO meeting_ai_targets (
+                    id, meeting_id, target, status, artifact_state, updated_at,
+                    error_code, error_message, last_regenerated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    meeting_id.clone(),
+                    target,
+                    status,
+                    artifact_state,
+                    updated_at,
+                    error_code,
+                    error_message,
+                    last_regenerated_at,
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
     }
 
     // ── Intelligence Engine Methods ──
@@ -1562,6 +1753,51 @@ impl Database {
             .filter_map(|r| r.ok())
             .collect();
 
+        let ai_state: Option<serde_json::Value> = conn
+            .query_row(
+                "SELECT overall_status, requested_target, last_run_started_at, last_run_completed_at,
+                        cache_hit, cost_estimate, model_extraction, model_synthesis, model_embedding,
+                        error_code, error_message, updated_at
+                 FROM meeting_ai_state WHERE meeting_id = ?1",
+                params![meeting_id.clone()],
+                |row| {
+                    Ok(serde_json::json!({
+                        "overallStatus": row.get::<_, String>(0)?,
+                        "requestedTarget": row.get::<_, Option<String>>(1)?,
+                        "lastRunStartedAt": row.get::<_, Option<String>>(2)?,
+                        "lastRunCompletedAt": row.get::<_, Option<String>>(3)?,
+                        "cacheHit": row.get::<_, i32>(4)? == 1,
+                        "costEstimate": row.get::<_, Option<f64>>(5)?,
+                        "modelExtraction": row.get::<_, Option<String>>(6)?,
+                        "modelSynthesis": row.get::<_, Option<String>>(7)?,
+                        "modelEmbedding": row.get::<_, Option<String>>(8)?,
+                        "errorCode": row.get::<_, Option<String>>(9)?,
+                        "errorMessage": row.get::<_, Option<String>>(10)?,
+                        "updatedAt": row.get::<_, String>(11)?,
+                    }))
+                },
+            )
+            .optional()?;
+
+        let mut ai_targets_stmt = conn.prepare(
+            "SELECT target, status, artifact_state, updated_at, error_code, error_message, last_regenerated_at
+             FROM meeting_ai_targets WHERE meeting_id = ?1 ORDER BY target ASC"
+        )?;
+        let ai_targets: Vec<serde_json::Value> = ai_targets_stmt
+            .query_map(params![meeting_id.clone()], |row| {
+                Ok(serde_json::json!({
+                    "target": row.get::<_, String>(0)?,
+                    "status": row.get::<_, String>(1)?,
+                    "artifactState": row.get::<_, String>(2)?,
+                    "updatedAt": row.get::<_, String>(3)?,
+                    "errorCode": row.get::<_, Option<String>>(4)?,
+                    "errorMessage": row.get::<_, Option<String>>(5)?,
+                    "lastRegeneratedAt": row.get::<_, Option<String>>(6)?,
+                }))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
         let memory: Option<serde_json::Value> = conn
             .query_row(
                 "SELECT status, embedding_model, embedding_version, artifact_hash, last_embedded_at, memory_context_used_count
@@ -1611,6 +1847,8 @@ impl Database {
             "meeting": meeting,
             "participants": participants,
             "transcriptChunks": chunks,
+            "aiState": ai_state,
+            "aiTargets": ai_targets,
             "actionItems": action_items,
             "highlights": highlights,
             "summaries": summaries,
@@ -1832,6 +2070,8 @@ impl Database {
             params![meeting_id],
         )?;
         tx.execute("DELETE FROM ai_jobs WHERE meeting_id = ?1", params![meeting_id])?;
+        tx.execute("DELETE FROM meeting_ai_targets WHERE meeting_id = ?1", params![meeting_id])?;
+        tx.execute("DELETE FROM meeting_ai_state WHERE meeting_id = ?1", params![meeting_id])?;
         tx.execute("DELETE FROM meetings WHERE id = ?1", params![meeting_id])?;
 
         tx.commit()?;

@@ -51,5 +51,17 @@ export function getGatewayPolicy(): GatewayPolicy {
     embedding_model: embeddingModel,
     memory_ui_surface: 'review',
     backfill_mode: 'progressive',
+    allowed_regenerate_targets: ['all', 'summary', 'action_items', 'email_draft'],
+    default_extraction_model: allowedChatModels[0] ?? 'gpt-4o-mini',
+    default_synthesis_model: allowedChatModels[0] ?? 'gpt-4o-mini',
+    escalation_model: allowedChatModels.find((model) => model !== (allowedChatModels[0] ?? 'gpt-4o-mini')) ?? 'gpt-4o',
+    partial_output_behavior: 'preserve',
+    ui_capabilities: {
+      summary_regenerate: true,
+      tasks_regenerate: true,
+      draft_generate: true,
+      memory_refresh: true,
+      memory_rebuild: true,
+    },
   };
 }
