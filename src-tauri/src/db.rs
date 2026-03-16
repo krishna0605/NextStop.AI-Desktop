@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, OptionalExtension, Result};
+use std::path::Path;
 use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri::Manager;
@@ -42,6 +43,10 @@ impl Database {
         std::fs::create_dir_all(&app_dir).unwrap_or_default();
 
         let db_path = app_dir.join("nextstop_ai.sqlite");
+        Self::from_path(db_path)
+    }
+
+    pub fn from_path<P: AsRef<Path>>(db_path: P) -> Result<Self> {
         let conn = Connection::open(db_path)?;
 
         // Optimize for concurrent local access
@@ -2629,5 +2634,228 @@ impl Database {
         }
 
         Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Database;
+    use std::path::PathBuf;
+
+    fn test_db_path() -> PathBuf {
+        std::env::temp_dir().join(format!("nextstop-db-test-{}.sqlite", uuid::Uuid::new_v4()))
+    }
+
+    fn build_test_db() -> Database {
+        Database::from_path(test_db_path()).expect("test database should initialize")
+    }
+
+    fn seed_completed_meeting(db: &Database, meeting_id: &str) {
+        db.create_meeting(meeting_id.to_string(), "Weekly Product Sync".to_string())
+            .unwrap();
+        db.append_transcript_chunk(
+            format!("{meeting_id}-chunk-1"),
+            meeting_id.to_string(),
+            0.0,
+            12000.0,
+            "You".to_string(),
+            "We need to finalize the launch checklist.".to_string(),
+        )
+        .unwrap();
+        db.append_transcript_chunk(
+            format!("{meeting_id}-chunk-2"),
+            meeting_id.to_string(),
+            12001.0,
+            24000.0,
+            "Jordan".to_string(),
+            "I will own the rollout notes and customer comms.".to_string(),
+        )
+        .unwrap();
+        db.update_meeting_tags(
+            meeting_id.to_string(),
+            vec!["Product".to_string(), "Follow-up".to_string()],
+        )
+        .unwrap();
+        db.end_meeting(meeting_id.to_string()).unwrap();
+        db.upsert_meeting_ai_state(
+            meeting_id.to_string(),
+            "completed".to_string(),
+            Some("all".to_string()),
+            Some("2026-03-15T11:00:30.000Z".to_string()),
+            Some("2026-03-15T11:02:00.000Z".to_string()),
+            false,
+            Some(0.12),
+            Some("gpt-4o-mini".to_string()),
+            Some("gpt-4o-mini".to_string()),
+            Some("text-embedding-3-small".to_string()),
+            None,
+            None,
+            Some("healthy".to_string()),
+            Some("normal".to_string()),
+            true,
+            None,
+            Some("corr-123".to_string()),
+            None,
+            None,
+        )
+        .unwrap();
+        db.replace_meeting_ai_targets(
+            meeting_id.to_string(),
+            vec![
+                (
+                    "summary".to_string(),
+                    "ready".to_string(),
+                    "ready".to_string(),
+                    "2026-03-15T11:02:00.000Z".to_string(),
+                    None,
+                    None,
+                    None,
+                ),
+                (
+                    "action_items".to_string(),
+                    "ready".to_string(),
+                    "ready".to_string(),
+                    "2026-03-15T11:02:00.000Z".to_string(),
+                    None,
+                    None,
+                    None,
+                ),
+                (
+                    "email_draft".to_string(),
+                    "ready".to_string(),
+                    "ready".to_string(),
+                    "2026-03-15T11:02:00.000Z".to_string(),
+                    None,
+                    None,
+                    None,
+                ),
+                (
+                    "memory".to_string(),
+                    "ready".to_string(),
+                    "ready".to_string(),
+                    "2026-03-15T11:02:00.000Z".to_string(),
+                    None,
+                    None,
+                    None,
+                ),
+            ],
+        )
+        .unwrap();
+        db.upsert_meeting_synthesis(
+            meeting_id.to_string(),
+            "Aligned on launch readiness.".to_string(),
+            "Aligned on launch readiness, owners, and follow-ups.".to_string(),
+            vec![
+                "Checklist due Friday".to_string(),
+                "Jordan owns customer comms".to_string(),
+            ],
+            Some("Weekly Product Sync Follow-Up".to_string()),
+            Some("Thanks all. Here are the next steps.".to_string()),
+            Some("gpt-4o-mini".to_string()),
+            Some("gpt-4o-mini".to_string()),
+            Some("phase6-analysis-v1".to_string()),
+            Some(1200),
+            Some(600),
+            Some(600),
+            Some(0.12),
+        )
+        .unwrap();
+        db.replace_action_items(
+            meeting_id.to_string(),
+            vec![(
+                "Finalize launch checklist".to_string(),
+                Some("Alicia".to_string()),
+                Some("2026-03-19".to_string()),
+            )],
+        )
+        .unwrap();
+        db.replace_meeting_decisions(
+            meeting_id.to_string(),
+            vec![("Launch window remains unchanged".to_string(), 0.91)],
+        )
+        .unwrap();
+        db.replace_meeting_risks(
+            meeting_id.to_string(),
+            vec![("Customer comms draft still needs review".to_string(), 0.74)],
+        )
+        .unwrap();
+        db.replace_meeting_follow_ups(
+            meeting_id.to_string(),
+            vec![("Review checklist in Thursday sync".to_string(), 0.8)],
+        )
+        .unwrap();
+        db.upsert_meeting_memory(
+            meeting_id.to_string(),
+            "ready".to_string(),
+            Some("text-embedding-3-small".to_string()),
+            Some("phase4-memory-v1".to_string()),
+            None,
+            Some("2026-03-15T11:02:00.000Z".to_string()),
+            Some(1),
+        )
+        .unwrap();
+        db.upsert_meeting_file_registry(
+            meeting_id.to_string(),
+            Some("C:/tmp/archive".to_string()),
+            Some("C:/tmp/archive/transcript.txt".to_string()),
+            Some("C:/tmp/archive/audio.wav".to_string()),
+            Some("C:/tmp/archive/meeting.md".to_string()),
+            Some("C:/tmp/archive/meeting.pdf".to_string()),
+            Some("C:/tmp/archive/meeting.json".to_string()),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn get_all_meetings_exposes_ai_status_and_link_counts() {
+        let db = build_test_db();
+        seed_completed_meeting(&db, "meeting-1");
+        db.create_meeting("meeting-2".to_string(), "Previous Weekly Product Sync".to_string())
+            .unwrap();
+        db.end_meeting("meeting-2".to_string()).unwrap();
+        db.replace_meeting_context_links(
+            "meeting-1".to_string(),
+            vec!["meeting-2".to_string()],
+        )
+        .unwrap();
+
+        let meetings = db.get_all_meetings().unwrap();
+        let meeting = meetings
+            .iter()
+            .find(|item| item["id"] == "meeting-1")
+            .expect("meeting should be present");
+
+        assert_eq!(meeting["aiOverallStatus"], "completed");
+        assert_eq!(meeting["summaryReady"], true);
+        assert_eq!(meeting["linkedMeetingCount"], 1);
+        assert_eq!(meeting["speakerCount"], 2);
+    }
+
+    #[test]
+    fn get_meeting_detail_includes_linked_meetings_and_files() {
+        let db = build_test_db();
+        seed_completed_meeting(&db, "meeting-1");
+        db.create_meeting("meeting-2".to_string(), "Previous Weekly Product Sync".to_string())
+            .unwrap();
+        db.update_meeting_summary(
+            "meeting-2".to_string(),
+            "Earlier launch dependency review.".to_string(),
+        )
+        .unwrap();
+        db.end_meeting("meeting-2".to_string()).unwrap();
+        db.replace_meeting_context_links(
+            "meeting-1".to_string(),
+            vec!["meeting-2".to_string()],
+        )
+        .unwrap();
+
+        let detail = db.get_meeting_detail("meeting-1".to_string()).unwrap();
+
+        assert_eq!(detail["meeting"]["title"], "Weekly Product Sync");
+        assert_eq!(detail["aiState"]["overallStatus"], "completed");
+        assert_eq!(detail["linkedMeetings"][0]["title"], "Previous Weekly Product Sync");
+        assert_eq!(detail["files"]["pdfPath"], "C:/tmp/archive/meeting.pdf");
+        assert_eq!(detail["participants"].as_array().unwrap().len(), 2);
+        assert_eq!(detail["transcriptChunks"].as_array().unwrap().len(), 2);
     }
 }

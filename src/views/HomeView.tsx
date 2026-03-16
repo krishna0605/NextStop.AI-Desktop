@@ -307,6 +307,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             return (
               <div
                 key={meeting.id}
+                data-testid={`meeting-card-${meeting.id}`}
                 className="brand-card-mixed group flex min-h-[190px] w-full flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#04060c] p-5 text-left transition-colors hover:bg-white/[0.02]"
               >
               <button
@@ -319,7 +320,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <FileText className="h-5 w-5 text-zinc-300 transition-colors duration-200 group-hover:text-white" />
                     </div>
                     <div className="flex items-center gap-3">
-                      <Badge className={aiState.className}>{aiState.label}</Badge>
+                      <Badge data-testid={`meeting-ai-status-${meeting.id}`} className={aiState.className}>
+                        {aiState.label}
+                      </Badge>
                       <ChevronRight className="h-5 w-5 text-zinc-600 transition-colors duration-200 group-hover:text-[#f8de4f]" />
                     </div>
                   </div>

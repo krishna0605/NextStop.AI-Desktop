@@ -923,3 +923,31 @@ pub async fn fetch_related_meetings(
         .await
         .map_err(|e| format!("Failed to parse related meetings response: {e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{queue_meeting_analysis, GatewaySessionState};
+    use crate::db::Database;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    fn test_db_path() -> PathBuf {
+        std::env::temp_dir().join(format!("nextstop-ai-gateway-test-{}.sqlite", uuid::Uuid::new_v4()))
+    }
+
+    #[tokio::test]
+    async fn queue_meeting_analysis_rejects_empty_transcripts_before_network() {
+        let db = Database::from_path(test_db_path()).expect("db should initialize");
+        db.create_meeting("meeting-empty".to_string(), "Silent Meeting".to_string())
+            .expect("meeting should be created");
+        db.end_meeting("meeting-empty".to_string())
+            .expect("meeting should complete");
+
+        let session = Mutex::new(GatewaySessionState::default());
+        let error = queue_meeting_analysis(&db, &session, "meeting-empty")
+            .await
+            .expect_err("empty transcript should be rejected");
+
+        assert!(error.contains("No transcript is available for AI analysis yet."));
+    }
+}

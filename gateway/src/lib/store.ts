@@ -22,8 +22,11 @@ import type {
   TargetState,
 } from '../types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const STORE_PATH = path.join(DATA_DIR, 'store.json');
+type StoreOptions = {
+  dataDir?: string;
+  storePath?: string;
+  persist?: boolean;
+};
 
 function nowIso() {
   return new Date().toISOString();
@@ -288,22 +291,32 @@ function isExpired(isoString: string) {
 
 export class Store {
   private data: StoreData;
+  private readonly dataDir: string;
+  private readonly storePath: string;
+  private readonly persistEnabled: boolean;
 
-  constructor() {
+  constructor(options: StoreOptions = {}) {
+    this.dataDir = options.dataDir ?? path.resolve(process.cwd(), 'data');
+    this.storePath = options.storePath ?? path.join(this.dataDir, 'store.json');
+    this.persistEnabled = options.persist ?? true;
     this.data = this.load();
   }
 
   private load(): StoreData {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!this.persistEnabled) {
+      return emptyStore();
+    }
 
-    if (!fs.existsSync(STORE_PATH)) {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+
+    if (!fs.existsSync(this.storePath)) {
       const seed = emptyStore();
-      fs.writeFileSync(STORE_PATH, JSON.stringify(seed, null, 2), 'utf8');
+      fs.writeFileSync(this.storePath, JSON.stringify(seed, null, 2), 'utf8');
       return seed;
     }
 
     try {
-      const raw = fs.readFileSync(STORE_PATH, 'utf8');
+      const raw = fs.readFileSync(this.storePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<StoreData>;
       return {
         devices: parsed.devices ?? {},
@@ -341,13 +354,17 @@ export class Store {
       };
     } catch {
       const seed = emptyStore();
-      fs.writeFileSync(STORE_PATH, JSON.stringify(seed, null, 2), 'utf8');
+      fs.writeFileSync(this.storePath, JSON.stringify(seed, null, 2), 'utf8');
       return seed;
     }
   }
 
   private persist() {
-    fs.writeFileSync(STORE_PATH, JSON.stringify(this.data, null, 2), 'utf8');
+    if (!this.persistEnabled) {
+      return;
+    }
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    fs.writeFileSync(this.storePath, JSON.stringify(this.data, null, 2), 'utf8');
   }
 
   private cleanupVolatileState() {

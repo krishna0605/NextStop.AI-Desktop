@@ -606,6 +606,13 @@ fn set_google_warning(db: &Database, warning: Option<&str>) -> Result<(), String
 }
 
 fn meeting_documents_root() -> Result<PathBuf, String> {
+    if let Some(configured_root) = std::env::var_os("NEXTSTOP_MEETING_ARCHIVE_ROOT") {
+        let root = PathBuf::from(configured_root);
+        fs::create_dir_all(&root)
+            .map_err(|e| format!("Failed to create configured meeting archive root: {e}"))?;
+        return Ok(root);
+    }
+
     let documents =
         dirs::document_dir().ok_or_else(|| "Failed to resolve the user's Documents folder.".to_string())?;
     Ok(documents.join("NextStop AI").join("Meetings"))
@@ -2974,4 +2981,97 @@ pub fn disconnect_integration(db: State<'_, Database>, provider: String) -> Resu
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{export_meeting_pdf_to_archive, persist_markdown_export, persist_meeting_archive};
+    use crate::db::Database;
+    use std::path::PathBuf;
+
+    fn test_root(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("{name}-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn test_db_path() -> PathBuf {
+        std::env::temp_dir().join(format!("nextstop-commands-test-{}.sqlite", uuid::Uuid::new_v4()))
+    }
+
+    fn seed_meeting(db: &Database, meeting_id: &str) {
+        db.create_meeting(meeting_id.to_string(), "Weekly Product Sync".to_string())
+            .unwrap();
+        db.append_transcript_chunk(
+            format!("{meeting_id}-chunk-1"),
+            meeting_id.to_string(),
+            0.0,
+            12000.0,
+            "You".to_string(),
+            "We need to finalize the launch checklist.".to_string(),
+        )
+        .unwrap();
+        db.update_meeting_tags(
+            meeting_id.to_string(),
+            vec!["Product".to_string(), "Follow-up".to_string()],
+        )
+        .unwrap();
+        db.end_meeting(meeting_id.to_string()).unwrap();
+        db.upsert_meeting_synthesis(
+            meeting_id.to_string(),
+            "Aligned on launch readiness.".to_string(),
+            "Aligned on launch readiness, owners, and follow-ups.".to_string(),
+            vec!["Checklist due Friday".to_string()],
+            Some("Weekly Product Sync Follow-Up".to_string()),
+            Some("Thanks all. Here are the next steps.".to_string()),
+            Some("gpt-4o-mini".to_string()),
+            Some("gpt-4o-mini".to_string()),
+            Some("phase6-analysis-v1".to_string()),
+            Some(1200),
+            Some(600),
+            Some(600),
+            Some(0.12),
+        )
+        .unwrap();
+        db.replace_action_items(
+            meeting_id.to_string(),
+            vec![(
+                "Finalize launch checklist".to_string(),
+                Some("Alicia".to_string()),
+                Some("2026-03-19".to_string()),
+            )],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn archive_helpers_write_local_artifacts_and_registry_paths() {
+        let db = Database::from_path(test_db_path()).unwrap();
+        let archive_root = test_root("nextstop-archive-root");
+        std::env::set_var("NEXTSTOP_MEETING_ARCHIVE_ROOT", &archive_root);
+
+        seed_meeting(&db, "meeting-archive");
+
+        let files = persist_meeting_archive(&db, "meeting-archive").unwrap();
+        let transcript_path = archive_root.join("meeting-archive").join("transcript.txt");
+        let metadata_path = archive_root.join("meeting-archive").join("meeting.json");
+
+        assert!(transcript_path.exists());
+        assert!(metadata_path.exists());
+        assert_eq!(files["transcriptTxtPath"], transcript_path.to_string_lossy().to_string());
+        assert_eq!(files["metadataJsonPath"], metadata_path.to_string_lossy().to_string());
+
+        let (_, markdown_path) = persist_markdown_export(&db, "meeting-archive").unwrap();
+        assert!(PathBuf::from(&markdown_path).exists());
+
+        let pdf_path = export_meeting_pdf_to_archive(&db, "meeting-archive").unwrap();
+        assert!(PathBuf::from(&pdf_path).exists());
+
+        let registry = db
+            .get_meeting_file_registry("meeting-archive".to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(registry["markdownPath"], markdown_path);
+        assert_eq!(registry["pdfPath"], pdf_path);
+
+        std::env::remove_var("NEXTSTOP_MEETING_ARCHIVE_ROOT");
+    }
 }

@@ -13,6 +13,11 @@ import type {
   RegenerateTarget,
 } from '../types.js';
 
+export type QueueLike = Pick<
+  QueueManager,
+  'submit' | 'get' | 'getArtifacts' | 'regenerate' | 'generateEmailDraft' | 'rebuildMemory' | 'getRelatedMeetings'
+>;
+
 const meetingSchema = z.object({
   meeting_id: z.string().min(1),
   title: z.string().min(1),
@@ -235,7 +240,7 @@ function maybeReuseIdempotentJob(
   };
 }
 
-export function registerMeetingRoutes(app: FastifyInstance, queue: QueueManager, store: Store) {
+export function registerMeetingRoutes(app: FastifyInstance, queue: QueueLike, store: Store) {
   app.get('/v1/ai/policy', async (request, reply) => {
     const auth = await requireAuth(request, reply, store);
     if (!auth || 'statusCode' in auth) {

@@ -679,7 +679,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
               {overallAiStatus.replace('_', ' ')}
             </Badge>
           </div>
-          <div className="mt-4">
+          <div className="mt-4" data-testid="review-export-bar">
             <ExportBar
               meetingId={meetingId}
               hasNotion={hasNotion}
@@ -739,7 +739,10 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
             </div>
           </div>
 
-          <div className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4">
+          <div
+            data-testid="linked-meetings-section"
+            className="brand-card-mixed rounded-2xl border border-white/[0.06] bg-white/[0.03] px-5 py-4"
+          >
             <div className="flex items-center justify-between gap-3">
               <p className="text-base font-semibold text-zinc-100">Linked Meetings</p>
               <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-400">
@@ -990,12 +993,14 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
                 currentTime={currentTime}
                 onTimeUpdate={setCurrentTime}
               />
-              <SyncTranscript
-                chunks={meetingData.transcriptChunks || []}
-                currentTimeMs={currentTime * 1000}
-                onSeek={handleSeek}
-                highlightedChunkId={highlightedChunkId}
-              />
+              <div data-testid="review-transcript-section">
+                <SyncTranscript
+                  chunks={meetingData.transcriptChunks || []}
+                  currentTimeMs={currentTime * 1000}
+                  onSeek={handleSeek}
+                  highlightedChunkId={highlightedChunkId}
+                />
+              </div>
             </div>
             <div className="rounded-xl border border-white/[0.08] bg-black/20 px-4 py-4">
               <p className="text-sm font-semibold text-white">Participants</p>

@@ -33,6 +33,24 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Install gateway dependencies
+        run: npm ci --prefix gateway
+
+      - name: Frontend build
+        run: npm run build
+
+      - name: Frontend smoke tests
+        run: npm run test:web
+
+      - name: Gateway build
+        run: npm --prefix gateway run build
+
+      - name: Gateway route tests
+        run: npm --prefix gateway run test
+
+      - name: Cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
       - name: Cargo check
         run: cd src-tauri && cargo check --release
 
