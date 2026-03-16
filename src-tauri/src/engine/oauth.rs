@@ -1,10 +1,10 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Json, Query, State},
     response::Html,
-    routing::get,
+    routing::{get, post},
     Router,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -91,6 +91,22 @@ struct CallbackQuery {
     flow_state: Option<String>,
     #[serde(default)]
     error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryCompletionPayload {
+    access_token: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryCompletionResponse {
+    ok: bool,
+    message: String,
+    deep_link: String,
+    email: Option<String>,
 }
 
 fn success_html(provider: &str) -> String {
@@ -279,6 +295,193 @@ fn error_html(provider: &str, message: &str) -> String {
 </body>
 </html>"#
     )
+}
+
+fn recovery_html() -> String {
+    r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reset Password</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top, #1e293b 0%, #020617 60%);
+      color: #e2e8f0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    .card {
+      width: min(520px, calc(100vw - 32px));
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 20px;
+      background: rgba(15, 23, 42, 0.92);
+      box-shadow: 0 24px 80px rgba(15, 23, 42, 0.45);
+      padding: 32px;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: 28px;
+      color: #f8fafc;
+    }
+    p {
+      margin: 0;
+      color: #cbd5e1;
+      line-height: 1.6;
+    }
+    form {
+      margin-top: 24px;
+    }
+    label {
+      display: block;
+      margin-bottom: 8px;
+      color: #cbd5e1;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      margin-bottom: 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(15, 23, 42, 0.4);
+      color: #f8fafc;
+      padding: 12px 14px;
+      font-size: 14px;
+    }
+    input:focus {
+      outline: none;
+      border-color: rgba(96, 165, 250, 0.6);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+    }
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 12px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: progress;
+    }
+    .status {
+      margin-top: 16px;
+      min-height: 24px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    .status.error {
+      color: #fda4af;
+    }
+    .status.success {
+      color: #86efac;
+    }
+    .hint {
+      margin-top: 16px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Reset your password</h1>
+    <p>Choose a new password for your NextStop AI account, then return to the desktop app.</p>
+    <form id="recovery-form">
+      <label for="password">New password</label>
+      <input id="password" type="password" autocomplete="new-password" placeholder="Use at least 8 characters" required />
+      <label for="confirm-password">Confirm password</label>
+      <input id="confirm-password" type="password" autocomplete="new-password" placeholder="Re-enter your password" required />
+      <button id="submit-button" type="submit">Update password</button>
+    </form>
+    <div id="status" class="status"></div>
+    <p class="hint">Keep NextStop AI running while you complete this recovery flow.</p>
+  </div>
+  <script>
+    const form = document.getElementById('recovery-form');
+    const passwordInput = document.getElementById('password');
+    const confirmPasswordInput = document.getElementById('confirm-password');
+    const submitButton = document.getElementById('submit-button');
+    const status = document.getElementById('status');
+
+    function setStatus(message, tone) {
+      status.textContent = message || '';
+      status.className = 'status' + (tone ? ' ' + tone : '');
+    }
+
+    function readRecoveryPayload() {
+      const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const queryParams = new URLSearchParams(window.location.search);
+      return {
+        accessToken: params.get('access_token') || queryParams.get('access_token') || '',
+        errorDescription: params.get('error_description') || queryParams.get('error_description') || '',
+      };
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const { accessToken, errorDescription } = readRecoveryPayload();
+
+      if (errorDescription) {
+        setStatus(errorDescription, 'error');
+        return;
+      }
+
+      if (!accessToken) {
+        setStatus('This recovery link is missing the access token. Request a new password reset email from NextStop AI.', 'error');
+        return;
+      }
+
+      const password = passwordInput.value.trim();
+      const confirmPassword = confirmPasswordInput.value.trim();
+      if (password.length < 8) {
+        setStatus('Use at least 8 characters for your new password.', 'error');
+        return;
+      }
+
+      if (password !== confirmPassword) {
+        setStatus('Password and confirm password must match.', 'error');
+        return;
+      }
+
+      submitButton.disabled = true;
+      setStatus('Updating password...', '');
+
+      try {
+        const response = await fetch('/auth/recovery/complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            accessToken,
+            password,
+          }),
+        });
+        const payload = await response.json();
+        if (!response.ok || !payload.ok) {
+          throw new Error(payload.message || 'Password update failed.');
+        }
+
+        setStatus(payload.message || 'Password updated successfully.', 'success');
+        window.location.href = payload.deepLink || 'nextstop://auth/recovery?status=success';
+      } catch (error) {
+        setStatus(error.message || 'Password update failed.', 'error');
+        submitButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>"#
+        .to_string()
 }
 
 fn notion_client_secret() -> Option<String> {
@@ -648,6 +851,60 @@ async fn auth_callback(
     handle_supabase_auth_callback(state, code, flow_state).await
 }
 
+async fn auth_recovery_page() -> Html<String> {
+    Html(recovery_html())
+}
+
+async fn complete_auth_recovery(
+    State(state): State<Arc<OAuthServerState>>,
+    Json(payload): Json<RecoveryCompletionPayload>,
+) -> (axum::http::StatusCode, Json<RecoveryCompletionResponse>) {
+    let db = state.app_handle.state::<Database>();
+
+    match crate::auth::supabase::update_password_with_recovery(
+        &db,
+        &payload.access_token,
+        &payload.password,
+    )
+    .await
+    {
+        Ok(result) => {
+            if let Some(window) = state.app_handle.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+
+            let _ = state.app_handle.emit(
+                "auth_password_reset_completed",
+                serde_json::to_value(&result).unwrap_or_default(),
+            );
+
+            (
+                axum::http::StatusCode::OK,
+                Json(RecoveryCompletionResponse {
+                    ok: true,
+                    message: result.message,
+                    deep_link: "nextstop://auth/recovery?status=success".to_string(),
+                    email: if result.email.trim().is_empty() {
+                        None
+                    } else {
+                        Some(result.email)
+                    },
+                }),
+            )
+        }
+        Err(error) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(RecoveryCompletionResponse {
+                ok: false,
+                message: error,
+                deep_link: "nextstop://auth/recovery?status=error".to_string(),
+                email: None,
+            }),
+        ),
+    }
+}
+
 async fn root_callback(
     State(state): State<Arc<OAuthServerState>>,
     Query(params): Query<CallbackQuery>,
@@ -704,6 +961,8 @@ pub async fn ensure_server_running(app_handle: AppHandle) {
         .route("/notion/callback", get(notion_callback))
         .route("/google/callback", get(google_callback))
         .route("/auth/callback", get(auth_callback))
+        .route("/auth/recovery", get(auth_recovery_page))
+        .route("/auth/recovery/complete", post(complete_auth_recovery))
         .route("/", get(root_callback))
         .with_state(state);
 

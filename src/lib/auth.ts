@@ -24,6 +24,21 @@ export interface AuthStatus {
   source: 'live' | 'cached';
 }
 
+export type AuthSessionHealthState =
+  | 'healthy'
+  | 'cached_offline'
+  | 'refresh_failed_reauth_required'
+  | 'signed_out';
+
+export interface AuthSessionHealth {
+  state: AuthSessionHealthState;
+  lastSyncAt?: string | null;
+  emailVerified: boolean;
+  source: 'live' | 'cached' | 'signed_out';
+  reauthRequired: boolean;
+  email?: string | null;
+}
+
 export type AuthViewState = 'checking' | 'signed_out' | 'authenticated';
 
 export interface SignupResult {

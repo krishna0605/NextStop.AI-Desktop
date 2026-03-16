@@ -1061,19 +1061,62 @@ pub async fn get_auth_status(
     let has_refresh_token = crate::auth::store::load_secret("supabase_refresh_token").is_ok();
 
     if !has_refresh_token {
-        return Ok(cached.unwrap_or_else(crate::auth::supabase::signed_out_status));
+        if let Some(status) = cached {
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::RefreshFailedReauthRequired,
+                true,
+            );
+            return Ok(status);
+        }
+
+        let _ = crate::auth::supabase::set_auth_session_health_state(
+            &db,
+            crate::auth::supabase::AuthSessionHealthState::SignedOut,
+            false,
+        );
+        return Ok(crate::auth::supabase::signed_out_status());
     }
 
     match crate::auth::supabase::refresh_auth_session(&db).await {
-        Ok(status) => Ok(status),
+        Ok(status) => {
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::Healthy,
+                false,
+            );
+            Ok(status)
+        }
         Err(error) if crate::auth::supabase::is_network_error(&error) => {
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::CachedOffline,
+                false,
+            );
             Ok(cached.unwrap_or_else(crate::auth::supabase::signed_out_status))
         }
         Err(_) => {
+            crate::auth::supabase::clear_refresh_token_only();
+            if let Some(status) = cached {
+                let _ = crate::auth::supabase::set_auth_session_health_state(
+                    &db,
+                    crate::auth::supabase::AuthSessionHealthState::RefreshFailedReauthRequired,
+                    true,
+                );
+                return Ok(status);
+            }
+
             let _ = crate::auth::supabase::clear_auth_session(&db);
             Ok(crate::auth::supabase::signed_out_status())
         }
     }
+}
+
+#[tauri::command]
+pub fn get_auth_session_health(
+    db: State<'_, Database>,
+) -> Result<crate::auth::supabase::AuthSessionHealth, String> {
+    crate::auth::supabase::load_auth_session_health(&db)
 }
 
 #[tauri::command]
@@ -1086,6 +1129,30 @@ pub async fn sign_up_with_password(
 }
 
 #[tauri::command]
+pub async fn request_password_reset(
+    app: AppHandle,
+    db: State<'_, Database>,
+    email: String,
+) -> Result<crate::auth::supabase::AuthActionResult, String> {
+    crate::engine::oauth::ensure_server_running(app).await;
+    crate::auth::supabase::request_password_reset(&db, &email).await
+}
+
+#[tauri::command]
+pub async fn resend_verification_email(
+    app: AppHandle,
+    db: State<'_, Database>,
+    email: String,
+) -> Result<crate::auth::supabase::AuthActionResult, String> {
+    let result = crate::auth::supabase::resend_verification_email(&db, &email).await?;
+    let _ = app.emit(
+        "auth_verification_resent",
+        serde_json::to_value(&result).unwrap_or_default(),
+    );
+    Ok(result)
+}
+
+#[tauri::command]
 pub async fn sign_in_with_password(
     app: AppHandle,
     db: State<'_, Database>,
@@ -1093,6 +1160,11 @@ pub async fn sign_in_with_password(
     password: String,
 ) -> Result<crate::auth::supabase::AuthStatus, String> {
     let status = crate::auth::supabase::sign_in_with_password(&db, &email, &password).await?;
+    let _ = crate::auth::supabase::set_auth_session_health_state(
+        &db,
+        crate::auth::supabase::AuthSessionHealthState::Healthy,
+        false,
+    );
     let _ = app.emit("auth_connected", serde_json::to_value(&status).unwrap_or_default());
     Ok(status)
 }
@@ -1113,9 +1185,38 @@ pub async fn refresh_auth_session(
     app: AppHandle,
     db: State<'_, Database>,
 ) -> Result<crate::auth::supabase::AuthStatus, String> {
-    let status = crate::auth::supabase::refresh_auth_session(&db).await?;
-    let _ = app.emit("auth_connected", serde_json::to_value(&status).unwrap_or_default());
-    Ok(status)
+    match crate::auth::supabase::refresh_auth_session(&db).await {
+        Ok(status) => {
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::Healthy,
+                false,
+            );
+            let _ = app.emit("auth_connected", serde_json::to_value(&status).unwrap_or_default());
+            Ok(status)
+        }
+        Err(error) if crate::auth::supabase::is_network_error(&error) => {
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::CachedOffline,
+                false,
+            );
+            Err(error)
+        }
+        Err(error) => {
+            crate::auth::supabase::clear_refresh_token_only();
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::RefreshFailedReauthRequired,
+                true,
+            );
+            let _ = app.emit(
+                "auth_reauthentication_required",
+                serde_json::json!({ "message": error.clone() }),
+            );
+            Err(error)
+        }
+    }
 }
 
 #[tauri::command]

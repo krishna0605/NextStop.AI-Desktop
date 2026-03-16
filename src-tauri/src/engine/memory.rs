@@ -1,6 +1,5 @@
 use crate::db::Database;
-use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
-use std::sync::Arc;
+use fastembed::TextEmbedding;
 use uuid::Uuid;
 
 /// Cross-Meeting Memory Engine (Phase 8)

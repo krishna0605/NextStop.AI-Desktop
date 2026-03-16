@@ -1,19 +1,12 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrent } from '@tauri-apps/plugin-deep-link';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
-import { AuthGate } from './components/AuthGate';
+import { AuthGate, type AuthGateRecoveryHint } from './components/AuthGate';
 import { NavSidebar } from './components/NavSidebar';
-import { AudioVisualizer } from './components/AudioVisualizer';
-import { TranscriptPane } from './components/TranscriptPane';
-import { InsightsPanel } from './components/InsightsPanel';
 import { ViewErrorBoundary } from './components/ViewErrorBoundary';
-import { HomeView } from './views/HomeView';
-import { ReviewView } from './views/ReviewView';
-import { IntegrationsView } from './views/IntegrationsView';
-import { GoogleView } from './views/GoogleView';
-import { NotionView } from './views/NotionView';
 import { Toaster } from './components/ui/sonner';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card';
 import { Button } from './components/ui/button';
@@ -34,7 +27,7 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { Separator } from './components/ui/separator';
 import { Alert, AlertDescription } from './components/ui/alert';
 import { TextGenerateEffect } from './components/ui/text-generate-effect';
-import { type AuthStatus, type AuthViewState, toAccountProfile } from './lib/auth';
+import { type AuthSessionHealth, type AuthStatus, type AuthViewState, toAccountProfile } from './lib/auth';
 import {
   AlertCircle,
   AlertTriangle,
@@ -98,6 +91,11 @@ interface GoogleMeetLaunchResult {
   externalMeetUrl?: string | null;
   externalEventUrl?: string | null;
   message?: string;
+}
+
+interface AuthActionResult {
+  email: string;
+  message: string;
 }
 
 interface RecordingDashboardStats {
@@ -305,6 +303,52 @@ const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
     supportsFallback: true,
   },
 ];
+
+function parseAuthDeepLink(url: string): { kind: 'password_reset_complete' | null; status: string | null } {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'nextstop:' || parsed.host !== 'auth') {
+      return { kind: null, status: null };
+    }
+
+    if (parsed.pathname === '/recovery') {
+      return {
+        kind: 'password_reset_complete',
+        status: parsed.searchParams.get('status'),
+      };
+    }
+  } catch (_) {
+    // Ignore malformed deep links.
+  }
+
+  return { kind: null, status: null };
+}
+
+const AudioVisualizer = lazy(() =>
+  import('./components/AudioVisualizer').then((module) => ({ default: module.AudioVisualizer })),
+);
+const TranscriptPane = lazy(() =>
+  import('./components/TranscriptPane').then((module) => ({ default: module.TranscriptPane })),
+);
+const InsightsPanel = lazy(() =>
+  import('./components/InsightsPanel').then((module) => ({ default: module.InsightsPanel })),
+);
+const HomeView = lazy(() =>
+  import('./views/HomeView').then((module) => ({ default: module.HomeView })),
+);
+const ReviewView = lazy(() =>
+  import('./views/ReviewView').then((module) => ({ default: module.ReviewView })),
+);
+const IntegrationsView = lazy(() =>
+  import('./views/IntegrationsView').then((module) => ({ default: module.IntegrationsView })),
+);
+const GoogleView = lazy(() =>
+  import('./views/GoogleView').then((module) => ({ default: module.GoogleView })),
+);
+const NotionView = lazy(() =>
+  import('./views/NotionView').then((module) => ({ default: module.NotionView })),
+);
+
 const DEFAULT_PROVIDER_KEYS = AI_PROVIDER_DEFINITIONS.reduce(
   (acc, provider) => {
     acc[provider.id] = '';
@@ -343,6 +387,8 @@ function App() {
   const [authViewState, setAuthViewState] = useState<AuthViewState>('checking');
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [authSessionHealth, setAuthSessionHealth] = useState<AuthSessionHealth | null>(null);
+  const [authGateHint, setAuthGateHint] = useState<AuthGateRecoveryHint | null>(null);
   const [currentView, setCurrentView] = useState('home');
   const [reviewMeetingId, setReviewMeetingId] = useState<string | null>(null);
 
@@ -385,6 +431,33 @@ function App() {
   const [aiPipelinePolicy, setAiPipelinePolicy] = useState<AiPipelinePolicy | null>(null);
   const [aiPipelineError, setAiPipelineError] = useState<string | null>(null);
   const accountProfile = toAccountProfile(authStatus);
+  const contentSuspenseFallback = (
+    <div className="flex h-full items-center justify-center bg-black text-white">
+      <div className="space-y-3 text-center">
+        <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-white/15 border-t-white" />
+        <p className="text-sm text-zinc-400">Loading screen...</p>
+      </div>
+    </div>
+  );
+
+  const pushAuthGateHint = (hint: Omit<AuthGateRecoveryHint, 'key'>) => {
+    setAuthGateHint({
+      key: Date.now(),
+      ...hint,
+    });
+  };
+
+  const loadAuthSessionHealth = async () => {
+    try {
+      const health = await invoke<AuthSessionHealth>('get_auth_session_health');
+      setAuthSessionHealth(health);
+      return health;
+    } catch (error) {
+      console.error('[Auth] Failed to load session health:', error);
+      setAuthSessionHealth(null);
+      return null;
+    }
+  };
 
   useEffect(() => {
     let isActive = true;
@@ -398,6 +471,13 @@ function App() {
 
         setAuthStatus(status);
         setAuthViewState(status.authenticated ? 'authenticated' : 'signed_out');
+        const health = await loadAuthSessionHealth();
+        if (
+          health?.state === 'refresh_failed_reauth_required' &&
+          status.authenticated
+        ) {
+          toast.warning('This device needs you to sign in again to refresh the account session.');
+        }
       } catch (error) {
         if (!isActive) {
           return;
@@ -405,11 +485,42 @@ function App() {
 
         console.error('[Auth] Failed to bootstrap auth state:', error);
         setAuthStatus(null);
+        setAuthSessionHealth(null);
         setAuthViewState('signed_out');
       }
     };
 
     void bootstrap();
+
+    const processAuthDeepLink = (url: string) => {
+      const { kind, status } = parseAuthDeepLink(url);
+      if (kind !== 'password_reset_complete') {
+        return;
+      }
+
+      if (status === 'success') {
+        setAuthLoading(false);
+        setAuthStatus(null);
+        setAuthViewState('signed_out');
+        pushAuthGateHint({
+          mode: 'sign_in',
+          email: undefined,
+          message: 'Password updated successfully. Sign in with your new password.',
+          tone: 'success',
+          resetCompleted: true,
+        });
+        return;
+      }
+
+      if (status === 'error') {
+        pushAuthGateHint({
+          mode: 'reset_request',
+          email: undefined,
+          message: 'Password reset did not complete. Request a fresh recovery email and try again.',
+          tone: 'error',
+        });
+      }
+    };
 
     const authConnectedPromise = listen<AuthStatus>('auth_connected', (event) => {
       const payload = event.payload;
@@ -420,12 +531,22 @@ function App() {
       setAuthLoading(false);
       setAuthStatus(payload);
       setAuthViewState(payload.authenticated ? 'authenticated' : 'signed_out');
+      setAuthGateHint(null);
+      void loadAuthSessionHealth();
       toast.success('Signed in successfully');
     });
 
     const authSignedOutPromise = listen('auth_signed_out', () => {
       setAuthLoading(false);
       setAuthStatus(null);
+      setAuthSessionHealth({
+        state: 'signed_out',
+        lastSyncAt: null,
+        emailVerified: false,
+        source: 'signed_out',
+        reauthRequired: false,
+        email: null,
+      });
       setAuthViewState('signed_out');
       setCurrentView('home');
       setReviewMeetingId(null);
@@ -441,11 +562,55 @@ function App() {
       toast.error(event.payload?.message || 'Authentication failed.');
     });
 
+    const authPasswordResetPromise = listen<AuthActionResult>('auth_password_reset_completed', (event) => {
+      setAuthLoading(false);
+      setAuthStatus(null);
+      setAuthViewState('signed_out');
+      pushAuthGateHint({
+        mode: 'sign_in',
+        email: event.payload?.email || undefined,
+        message: event.payload?.message || 'Password updated successfully. Sign in with your new password.',
+        tone: 'success',
+        resetCompleted: true,
+      });
+      toast.success(event.payload?.message || 'Password updated successfully');
+    });
+
+    const authReauthRequiredPromise = listen<{ message?: string }>('auth_reauthentication_required', (event) => {
+      void loadAuthSessionHealth();
+      toast.warning(
+        event.payload?.message || 'This device needs you to sign in again before sensitive account actions continue.',
+      );
+    });
+
+    const authVerificationResentPromise = listen<AuthActionResult>('auth_verification_resent', (event) => {
+      if (!event.payload?.message) {
+        return;
+      }
+
+      toast.success(event.payload.message);
+    });
+
+    void getCurrent()
+      .then((urls) => {
+        urls?.forEach(processAuthDeepLink);
+      })
+      .catch(() => {});
+
+    const authDeepLinkPromise = listen<string[]>('oauth-deep-link', (event) => {
+      const urls = Array.isArray(event.payload) ? event.payload : [];
+      urls.forEach(processAuthDeepLink);
+    });
+
     return () => {
       isActive = false;
       void authConnectedPromise.then((unlisten) => unlisten());
       void authSignedOutPromise.then((unlisten) => unlisten());
       void authErrorPromise.then((unlisten) => unlisten());
+      void authPasswordResetPromise.then((unlisten) => unlisten());
+      void authReauthRequiredPromise.then((unlisten) => unlisten());
+      void authVerificationResentPromise.then((unlisten) => unlisten());
+      void authDeepLinkPromise.then((unlisten) => unlisten());
     };
   }, []);
 
@@ -819,11 +984,22 @@ function App() {
   const handleEmailSignIn = async (email: string, password: string) => {
     try {
       setAuthLoading(true);
+      setAuthGateHint(null);
       const status = await invoke<AuthStatus>('sign_in_with_password', { email, password });
       setAuthStatus(status);
       setAuthViewState('authenticated');
+      await loadAuthSessionHealth();
     } catch (error) {
-      toast.error(`${error}`);
+      const message = `${error}`;
+      if (message.toLowerCase().includes('verify your email')) {
+        pushAuthGateHint({
+          mode: 'sign_in',
+          email,
+          message: 'Verify your email before signing in. You can resend the verification email from this screen.',
+          tone: 'warning',
+        });
+      }
+      toast.error(message);
     } finally {
       setAuthLoading(false);
     }
@@ -845,6 +1021,30 @@ function App() {
     }
   };
 
+  const handlePasswordResetRequest = async (email: string) => {
+    try {
+      setAuthLoading(true);
+      return await invoke<AuthActionResult>('request_password_reset', { email });
+    } catch (error) {
+      toast.error(`${error}`);
+      throw error;
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleResendVerification = async (email: string) => {
+    try {
+      setAuthLoading(true);
+      return await invoke<AuthActionResult>('resend_verification_email', { email });
+    } catch (error) {
+      toast.error(`${error}`);
+      throw error;
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleGoogleAuth = async () => {
     try {
       setAuthLoading(true);
@@ -856,12 +1056,45 @@ function App() {
     }
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (options?: {
+    silentToast?: boolean;
+    prefillEmail?: string | null;
+    message?: string;
+  }) => {
     try {
+      if (options?.prefillEmail || options?.message) {
+        pushAuthGateHint({
+          mode: 'sign_in',
+          email: options.prefillEmail ?? undefined,
+          message: options.message,
+          tone: options?.message ? 'warning' : 'info',
+        });
+      } else {
+        setAuthGateHint(null);
+      }
+
       await invoke('sign_out');
-      toast.info('Signed out');
+      if (!options?.silentToast) {
+        toast.info('Signed out');
+      }
     } catch (error) {
       toast.error(`${error}`);
+    }
+  };
+
+  const handleRefreshCurrentSession = async () => {
+    try {
+      setAuthLoading(true);
+      const status = await invoke<AuthStatus>('refresh_auth_session');
+      setAuthStatus(status);
+      setAuthViewState(status.authenticated ? 'authenticated' : 'signed_out');
+      await loadAuthSessionHealth();
+      toast.success('Session refreshed');
+    } catch (error) {
+      await loadAuthSessionHealth();
+      toast.error(`${error}`);
+    } finally {
+      setAuthLoading(false);
     }
   };
 
@@ -1792,6 +2025,75 @@ function App() {
                       >
                         {(accountProfile?.accountStatus || 'active').replace('_', ' ')}
                       </Badge>
+                      <Badge
+                        variant="outline"
+                        className="border-white/[0.08] bg-white/[0.03] text-zinc-400"
+                      >
+                        {accountProfile?.emailVerified ? 'Email verified' : 'Email not verified'}
+                      </Badge>
+                    </div>
+                  </div>
+                  <div className="w-full rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-semibold text-white">Current Device Session</p>
+                      <Badge
+                        className={
+                          authSessionHealth?.state === 'refresh_failed_reauth_required'
+                            ? 'border-amber-500/20 bg-amber-500/10 text-amber-200'
+                            : authSessionHealth?.state === 'cached_offline'
+                              ? 'border-sky-500/20 bg-sky-500/10 text-sky-200'
+                              : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
+                        }
+                      >
+                        {(authSessionHealth?.state || 'healthy').replace(/_/g, ' ')}
+                      </Badge>
+                    </div>
+                    <div className="mt-3 space-y-2 text-xs text-zinc-500">
+                      <p>
+                        Last auth refresh:{' '}
+                        <span className="text-zinc-300">
+                          {authSessionHealth?.lastSyncAt
+                            ? new Date(authSessionHealth.lastSyncAt).toLocaleString()
+                            : 'Not available'}
+                        </span>
+                      </p>
+                      <p>
+                        Source:{' '}
+                        <span className="text-zinc-300">{authSessionHealth?.source || 'signed_out'}</span>
+                      </p>
+                      {authSessionHealth?.state === 'refresh_failed_reauth_required' ? (
+                        <p className="text-amber-200">
+                          Reauthenticate this device to keep account access and sync actions working.
+                        </p>
+                      ) : null}
+                      {authSessionHealth?.state === 'cached_offline' ? (
+                        <p className="text-sky-200">
+                          You are using cached account state because the latest refresh could not reach the network.
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <Button
+                        variant="outline"
+                        onClick={() => void handleRefreshCurrentSession()}
+                        disabled={authLoading}
+                        className="w-full cursor-pointer border-white/[0.06] text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+                      >
+                        Refresh Session
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        onClick={() =>
+                          void handleSignOut({
+                            silentToast: true,
+                            prefillEmail: accountProfile?.email,
+                            message: 'Sign in again to refresh the account session on this device.',
+                          })
+                        }
+                        className="w-full cursor-pointer text-zinc-400 hover:text-white"
+                      >
+                        Reauthenticate
+                      </Button>
                     </div>
                   </div>
                   <Button
@@ -2092,6 +2394,9 @@ function App() {
           onSignIn={handleEmailSignIn}
           onSignUp={handleEmailSignUp}
           onGoogleSignIn={handleGoogleAuth}
+          onRequestPasswordReset={handlePasswordResetRequest}
+          onResendVerification={handleResendVerification}
+          recoveryHint={authGateHint}
         />
         <Toaster position="bottom-right" theme="dark" richColors />
       </>
@@ -2130,7 +2435,7 @@ function App() {
             }}
             recoverLabel={currentView === 'review' ? 'Back To Recordings' : 'Go To Recordings'}
           >
-            {renderContent()}
+            <Suspense fallback={contentSuspenseFallback}>{renderContent()}</Suspense>
           </ViewErrorBoundary>
         </main>
       </div>

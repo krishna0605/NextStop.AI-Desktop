@@ -1,26 +1,21 @@
 #[cfg(feature = "cpp")]
-#[cfg(not(target_os = "macos"))]
 fn main() {
-    cc::Build::new()
+    let mut build = cc::Build::new();
+    build
         .cpp(true)
-        .flag("-std=c++11")
         .static_crt(false)
         .file("src/esaxx.cpp")
-        .include("src")
-        .compile("esaxx");
-}
+        .include("src");
 
-#[cfg(feature = "cpp")]
-#[cfg(target_os = "macos")]
-fn main() {
-    cc::Build::new()
-        .cpp(true)
-        .flag("-std=c++11")
-        .flag("-stdlib=libc++")
-        .static_crt(false)
-        .file("src/esaxx.cpp")
-        .include("src")
-        .compile("esaxx");
+    let compiler = build.get_compiler();
+    if !compiler.is_like_msvc() {
+        build.flag("-std=c++11");
+    }
+
+    #[cfg(target_os = "macos")]
+    build.flag("-stdlib=libc++");
+
+    build.compile("esaxx");
 }
 
 #[cfg(not(feature = "cpp"))]

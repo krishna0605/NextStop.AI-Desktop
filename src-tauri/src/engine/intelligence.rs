@@ -3,7 +3,6 @@
 /// Buffers finalized transcript chunks and triggers LLM analysis
 /// every ~500 words or ~120 seconds, whichever comes first.
 /// Extracts summaries, action items, and highlights.
-use std::sync::Arc;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;

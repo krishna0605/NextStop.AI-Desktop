@@ -1224,7 +1224,7 @@ impl Database {
         description: String,
         assignee: Option<String>,
         due_date: Option<String>,
-        priority: Option<String>,
+        _priority: Option<String>,
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
@@ -1273,7 +1273,7 @@ impl Database {
         meeting_id: String,
         summaries: Vec<(i32, String, String)>,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM meeting_summaries WHERE meeting_id = ?1",
@@ -1310,7 +1310,7 @@ impl Database {
         meeting_id: String,
         highlights: Vec<(String, String)>,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM highlights WHERE meeting_id = ?1",
@@ -1341,7 +1341,7 @@ impl Database {
         meeting_id: String,
         items: Vec<(String, Option<String>, Option<String>)>,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM action_items WHERE meeting_id = ?1",
@@ -1373,7 +1373,7 @@ impl Database {
         meeting_id: String,
         items: Vec<(String, f64)>,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM meeting_decisions WHERE meeting_id = ?1",
@@ -1404,7 +1404,7 @@ impl Database {
         meeting_id: String,
         items: Vec<(String, f64)>,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM meeting_risks WHERE meeting_id = ?1",
@@ -1435,7 +1435,7 @@ impl Database {
         meeting_id: String,
         items: Vec<(String, f64)>,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM meeting_follow_ups WHERE meeting_id = ?1",

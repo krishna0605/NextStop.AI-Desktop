@@ -4,6 +4,12 @@ use serde::{Deserialize, Serialize};
 
 const SUPABASE_REFRESH_KEY: &str = "supabase_refresh_token";
 const DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:3456/auth/callback";
+const DEFAULT_RECOVERY_REDIRECT_URI: &str = "http://127.0.0.1:3456/auth/recovery";
+const AUTH_REAUTH_REQUIRED_KEY: &str = "auth_reauth_required";
+const AUTH_SESSION_HEALTH_STATE_KEY: &str = "auth_session_health_state";
+const AUTH_LAST_RECOVERY_EMAIL_KEY: &str = "auth_last_recovery_email";
+const AUTH_LAST_PASSWORD_RESET_REQUESTED_AT_KEY: &str = "auth_last_password_reset_requested_at";
+const AUTH_LAST_VERIFICATION_RESENT_AT_KEY: &str = "auth_last_verification_resent_at";
 
 const AUTH_CACHE_KEYS: [&str; 8] = [
     "auth_user_id",
@@ -41,6 +47,33 @@ pub struct SignupResult {
     pub verification_required: bool,
     pub email: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthActionResult {
+    pub email: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthSessionHealthState {
+    Healthy,
+    CachedOffline,
+    RefreshFailedReauthRequired,
+    SignedOut,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthSessionHealth {
+    pub state: AuthSessionHealthState,
+    pub last_sync_at: Option<String>,
+    pub email_verified: bool,
+    pub source: String,
+    pub reauth_required: bool,
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -116,6 +149,14 @@ pub fn supabase_redirect_uri() -> String {
         .unwrap_or_else(|| DEFAULT_REDIRECT_URI.to_string())
 }
 
+fn recovery_redirect_uri() -> String {
+    load_env_value(&[
+        "NEXTSTOP_SUPABASE_RECOVERY_REDIRECT_URI",
+        "SUPABASE_RECOVERY_REDIRECT_URI",
+    ])
+    .unwrap_or_else(|| DEFAULT_RECOVERY_REDIRECT_URI.to_string())
+}
+
 fn auth_base_url() -> Result<String, String> {
     let base = supabase_url().ok_or("Supabase URL is not configured. Set NEXTSTOP_SUPABASE_URL.".to_string())?;
     Ok(format!("{}/auth/v1", base))
@@ -167,6 +208,14 @@ fn parse_error_text(status: StatusCode, body: String) -> String {
         if let Some(message) = parsed.message.or(parsed.error_description).or(parsed.error) {
             let trimmed = message.trim();
             if !trimmed.is_empty() {
+                let normalized = trimmed.to_ascii_lowercase();
+                if normalized.contains("email not confirmed")
+                    || normalized.contains("email not verified")
+                    || normalized.contains("verify your email")
+                {
+                    return "Verify your email before signing in to the desktop app.".to_string();
+                }
+
                 return trimmed.to_string();
             }
         }
@@ -307,8 +356,109 @@ fn cache_auth_status(db: &Database, status: &AuthStatus) -> Result<(), String> {
         chrono::Utc::now().to_rfc3339(),
     )
     .map_err(|error| error.to_string())?;
+    db.set_setting(
+        AUTH_REAUTH_REQUIRED_KEY.to_string(),
+        "false".to_string(),
+    )
+    .map_err(|error| error.to_string())?;
+    db.set_setting(
+        AUTH_SESSION_HEALTH_STATE_KEY.to_string(),
+        "healthy".to_string(),
+    )
+    .map_err(|error| error.to_string())?;
 
     Ok(())
+}
+
+fn get_setting_value(db: &Database, key: &str) -> Result<Option<String>, String> {
+    db.get_setting(key.to_string())
+        .map(as_non_empty)
+        .map_err(|error| error.to_string())
+}
+
+fn set_setting_value(db: &Database, key: &str, value: Option<&str>) -> Result<(), String> {
+    db.set_setting(
+        key.to_string(),
+        value.unwrap_or_default().to_string(),
+    )
+    .map_err(|error| error.to_string())
+}
+
+pub fn set_auth_session_health_state(
+    db: &Database,
+    state: AuthSessionHealthState,
+    reauth_required: bool,
+) -> Result<(), String> {
+    let state_value = match state {
+        AuthSessionHealthState::Healthy => "healthy",
+        AuthSessionHealthState::CachedOffline => "cached_offline",
+        AuthSessionHealthState::RefreshFailedReauthRequired => "refresh_failed_reauth_required",
+        AuthSessionHealthState::SignedOut => "signed_out",
+    };
+
+    set_setting_value(db, AUTH_SESSION_HEALTH_STATE_KEY, Some(state_value))?;
+    set_setting_value(
+        db,
+        AUTH_REAUTH_REQUIRED_KEY,
+        Some(if reauth_required { "true" } else { "false" }),
+    )
+}
+
+pub fn load_auth_session_health(db: &Database) -> Result<AuthSessionHealth, String> {
+    let cached = load_cached_auth_status(db)?;
+    let reauth_required = get_setting_value(db, AUTH_REAUTH_REQUIRED_KEY)?
+        .map(|value| value == "true")
+        .unwrap_or(false);
+    let state = match get_setting_value(db, AUTH_SESSION_HEALTH_STATE_KEY)?.as_deref() {
+        Some("healthy") => AuthSessionHealthState::Healthy,
+        Some("cached_offline") => AuthSessionHealthState::CachedOffline,
+        Some("refresh_failed_reauth_required") => {
+            AuthSessionHealthState::RefreshFailedReauthRequired
+        }
+        Some("signed_out") => AuthSessionHealthState::SignedOut,
+        _ if cached.is_none() => AuthSessionHealthState::SignedOut,
+        _ if reauth_required => AuthSessionHealthState::RefreshFailedReauthRequired,
+        _ => AuthSessionHealthState::Healthy,
+    };
+
+    Ok(AuthSessionHealth {
+        state: state.clone(),
+        last_sync_at: get_setting_value(db, "auth_last_sync_at")?,
+        email_verified: cached.as_ref().map(|status| status.email_verified).unwrap_or(false),
+        source: match state {
+            AuthSessionHealthState::Healthy => "live".to_string(),
+            AuthSessionHealthState::SignedOut => "signed_out".to_string(),
+            _ => "cached".to_string(),
+        },
+        reauth_required,
+        email: cached.and_then(|status| status.user.map(|user| user.email)),
+    })
+}
+
+pub fn remember_recovery_email(db: &Database, email: &str) -> Result<(), String> {
+    set_setting_value(db, AUTH_LAST_RECOVERY_EMAIL_KEY, Some(email.trim()))?;
+    set_setting_value(
+        db,
+        AUTH_LAST_PASSWORD_RESET_REQUESTED_AT_KEY,
+        Some(&chrono::Utc::now().to_rfc3339()),
+    )
+}
+
+pub fn load_last_recovery_email(db: &Database) -> Result<Option<String>, String> {
+    get_setting_value(db, AUTH_LAST_RECOVERY_EMAIL_KEY)
+}
+
+pub fn remember_verification_email(db: &Database, email: &str) -> Result<(), String> {
+    set_setting_value(db, AUTH_LAST_RECOVERY_EMAIL_KEY, Some(email.trim()))?;
+    set_setting_value(
+        db,
+        AUTH_LAST_VERIFICATION_RESENT_AT_KEY,
+        Some(&chrono::Utc::now().to_rfc3339()),
+    )
+}
+
+pub fn clear_refresh_token_only() {
+    let _ = crate::auth::store::delete_secret(SUPABASE_REFRESH_KEY);
 }
 
 pub fn load_cached_auth_status(db: &Database) -> Result<Option<AuthStatus>, String> {
@@ -372,12 +522,14 @@ pub fn signed_out_status() -> AuthStatus {
 }
 
 pub fn clear_auth_session(db: &Database) -> Result<(), String> {
-    let _ = crate::auth::store::delete_secret(SUPABASE_REFRESH_KEY);
+    clear_refresh_token_only();
 
     for key in AUTH_CACHE_KEYS {
         db.set_setting(key.to_string(), String::new())
             .map_err(|error| error.to_string())?;
     }
+
+    set_auth_session_health_state(db, AuthSessionHealthState::SignedOut, false)?;
 
     Ok(())
 }
@@ -503,6 +655,123 @@ pub async fn sign_up_with_password(
     })
 }
 
+pub async fn request_password_reset(
+    db: &Database,
+    email: &str,
+) -> Result<AuthActionResult, String> {
+    let trimmed_email = email.trim();
+    if trimmed_email.is_empty() {
+        return Err("Enter your email before requesting a password reset.".to_string());
+    }
+
+    let client = build_client()?;
+    let url = format!("{}{}", auth_base_url()?, "/recover");
+
+    let response = auth_headers(client.post(url))?
+        .json(&serde_json::json!({
+            "email": trimmed_email,
+            "redirect_to": recovery_redirect_uri(),
+        }))
+        .send()
+        .await
+        .map_err(|error| format!("Failed to request password reset: {error}"))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|error| format!("Failed to read password reset response: {error}"))?;
+
+    if !status.is_success() {
+        return Err(parse_error_text(status, body));
+    }
+
+    remember_recovery_email(db, trimmed_email)?;
+
+    Ok(AuthActionResult {
+        email: trimmed_email.to_string(),
+        message: "Check your email for a password reset link. Keep NextStop AI running while you open the recovery page.".to_string(),
+    })
+}
+
+pub async fn resend_verification_email(
+    db: &Database,
+    email: &str,
+) -> Result<AuthActionResult, String> {
+    let trimmed_email = email.trim();
+    if trimmed_email.is_empty() {
+        return Err("Enter your email before resending verification.".to_string());
+    }
+
+    let client = build_client()?;
+    let url = format!("{}{}", auth_base_url()?, "/resend");
+
+    let response = auth_headers(client.post(url))?
+        .json(&serde_json::json!({
+            "type": "signup",
+            "email": trimmed_email,
+        }))
+        .send()
+        .await
+        .map_err(|error| format!("Failed to resend verification email: {error}"))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|error| format!("Failed to read verification resend response: {error}"))?;
+
+    if !status.is_success() {
+        return Err(parse_error_text(status, body));
+    }
+
+    remember_verification_email(db, trimmed_email)?;
+
+    Ok(AuthActionResult {
+        email: trimmed_email.to_string(),
+        message: "Verification email sent. Open your inbox and confirm the account before signing in.".to_string(),
+    })
+}
+
+pub async fn update_password_with_recovery(
+    db: &Database,
+    access_token: &str,
+    new_password: &str,
+) -> Result<AuthActionResult, String> {
+    if new_password.trim().len() < 8 {
+        return Err("Use at least 8 characters for your new password.".to_string());
+    }
+
+    let client = build_client()?;
+    let url = format!("{}{}", auth_base_url()?, "/user");
+
+    let response = bearer_headers(client.put(url), access_token)?
+        .json(&serde_json::json!({
+            "password": new_password,
+        }))
+        .send()
+        .await
+        .map_err(|error| format!("Failed to update password: {error}"))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|error| format!("Failed to read password update response: {error}"))?;
+
+    if !status.is_success() {
+        return Err(parse_error_text(status, body));
+    }
+
+    let email = load_last_recovery_email(db)?.unwrap_or_default();
+    clear_auth_session(db)?;
+
+    Ok(AuthActionResult {
+        email,
+        message: "Password updated successfully. Sign in with your new password.".to_string(),
+    })
+}
+
 pub fn build_google_oauth_url(flow_state: &str, code_challenge: &str) -> Result<String, String> {
     let base = auth_base_url()?;
     let mut redirect_uri = supabase_redirect_uri();
@@ -563,4 +832,29 @@ pub fn is_network_error(message: &str) -> bool {
         || normalized.contains("connection")
         || normalized.contains("error sending request")
         || normalized.contains("network")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_error_text, AuthSessionHealthState};
+    use reqwest::StatusCode;
+
+    #[test]
+    fn auth_errors_normalize_unverified_email_message() {
+        let message = parse_error_text(
+            StatusCode::BAD_REQUEST,
+            r#"{"message":"Email not confirmed"}"#.to_string(),
+        );
+
+        assert_eq!(
+            message,
+            "Verify your email before signing in to the desktop app."
+        );
+    }
+
+    #[test]
+    fn session_health_state_serializes_as_snake_case() {
+        let serialized = serde_json::to_string(&AuthSessionHealthState::CachedOffline).unwrap();
+        assert_eq!(serialized, "\"cached_offline\"");
+    }
 }

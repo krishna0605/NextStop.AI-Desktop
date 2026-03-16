@@ -75,7 +75,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_auth_status,
+            commands::get_auth_session_health,
             commands::sign_up_with_password,
+            commands::request_password_reset,
+            commands::resend_verification_email,
             commands::sign_in_with_password,
             commands::start_google_sign_in,
             commands::refresh_auth_session,
