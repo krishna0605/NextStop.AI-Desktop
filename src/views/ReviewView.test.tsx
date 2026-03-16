@@ -4,6 +4,7 @@ import { invokeMock, listenMock } from '@/test/mocks/tauri';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReviewView } from './ReviewView';
 import { reviewDetailFixture, reviewTranscriptOnlyFixture } from '@/test/fixtures/meetingFixtures';
+import { type EntitlementSnapshot } from '@/lib/auth';
 
 vi.mock('../components/AudioScrubber', () => ({
   AudioScrubber: () => <div data-testid="audio-scrubber">Audio Scrubber</div>,
@@ -137,10 +138,35 @@ describe('ReviewView', () => {
     });
   }
 
+  const premiumEntitlements: EntitlementSnapshot = {
+    planTier: 'premium',
+    billingStatus: 'active',
+    billingSource: 'website_managed',
+    lastSyncAt: '2026-03-16T11:20:00.000Z',
+    manageUrl: 'https://nextstop.ai/account',
+    upgradeUrl: 'https://nextstop.ai/billing',
+    source: 'live',
+    stale: false,
+    syncError: null,
+    aiAnalysis: { allowed: true, state: 'allowed', userMessage: 'AI review is enabled.' },
+    notionExport: { allowed: true, state: 'allowed', userMessage: 'Notion export is enabled.' },
+    emailExport: { allowed: true, state: 'allowed', userMessage: 'Email export is enabled.' },
+    pdfExport: { allowed: true, state: 'allowed', userMessage: 'PDF export is enabled.' },
+    meetingMemory: { allowed: true, state: 'allowed', userMessage: 'Meeting memory is enabled.' },
+    advancedIntegrations: { allowed: true, state: 'allowed', userMessage: 'Advanced integrations are enabled.' },
+  };
+
   it('renders the simplified review flow and supports participant/device actions', async () => {
     mockReviewInvokes();
 
-    render(<ReviewView meetingId="meeting-ready" onBack={() => undefined} uiMode="simple" />);
+    render(
+      <ReviewView
+        meetingId="meeting-ready"
+        onBack={() => undefined}
+        uiMode="simple"
+        entitlementSnapshot={premiumEntitlements}
+      />,
+    );
 
     expect(await screen.findByText('Meeting Review')).toBeInTheDocument();
     expect(screen.getByTestId('review-export-bar')).toBeInTheDocument();
@@ -179,7 +205,14 @@ describe('ReviewView', () => {
   it('stays usable for transcript-only review data while AI is still processing', async () => {
     mockReviewInvokes(reviewTranscriptOnlyFixture);
 
-    render(<ReviewView meetingId="meeting-ready" onBack={() => undefined} uiMode="simple" />);
+    render(
+      <ReviewView
+        meetingId="meeting-ready"
+        onBack={() => undefined}
+        uiMode="simple"
+        entitlementSnapshot={premiumEntitlements}
+      />,
+    );
 
     expect(await screen.findByText('Meeting Review')).toBeInTheDocument();
     expect(screen.getByText(/AI is still preparing this meeting/i)).toBeInTheDocument();
@@ -188,5 +221,60 @@ describe('ReviewView', () => {
     await userEvent.click(screen.getByText('More details'));
     expect(await screen.findByTestId('review-transcript-section')).toBeInTheDocument();
     expect(screen.getByTestId('sync-transcript')).toBeInTheDocument();
+  });
+
+  it('shows a website-upgrade gate when AI review and premium exports are locked', async () => {
+    mockReviewInvokes(reviewTranscriptOnlyFixture);
+    const onOpenBillingWebsite = vi.fn();
+    const onRefreshEntitlements = vi.fn();
+
+    render(
+      <ReviewView
+        meetingId="meeting-ready"
+        onBack={() => undefined}
+        uiMode="simple"
+        entitlementSnapshot={{
+          ...premiumEntitlements,
+          planTier: 'free',
+          billingStatus: 'free',
+          aiAnalysis: {
+            allowed: false,
+            state: 'locked',
+            userMessage: 'Upgrade on the website to unlock full AI review.',
+          },
+          notionExport: {
+            allowed: false,
+            state: 'locked',
+            userMessage: 'Upgrade on the website to unlock premium exports.',
+          },
+          emailExport: {
+            allowed: false,
+            state: 'locked',
+            userMessage: 'Upgrade on the website to unlock premium exports.',
+          },
+          pdfExport: {
+            allowed: false,
+            state: 'locked',
+            userMessage: 'Upgrade on the website to unlock premium exports.',
+          },
+          meetingMemory: {
+            allowed: false,
+            state: 'locked',
+            userMessage: 'Upgrade on the website to unlock memory.',
+          },
+        }}
+        onOpenBillingWebsite={onOpenBillingWebsite}
+        onRefreshEntitlements={onRefreshEntitlements}
+      />,
+    );
+
+    expect(await screen.findByTestId('review-premium-gate')).toBeInTheDocument();
+    expect(screen.getByTestId('export-premium-gate')).toBeInTheDocument();
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Upgrade On Website' })[0]);
+    expect(onOpenBillingWebsite).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Refresh Entitlements' })[0]);
+    expect(onRefreshEntitlements).toHaveBeenCalledTimes(1);
   });
 });

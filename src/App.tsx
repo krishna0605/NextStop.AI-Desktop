@@ -27,14 +27,19 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { Separator } from './components/ui/separator';
 import { Alert, AlertDescription } from './components/ui/alert';
 import { TextGenerateEffect } from './components/ui/text-generate-effect';
-import { type AuthSessionHealth, type AuthStatus, type AuthViewState, toAccountProfile } from './lib/auth';
+import {
+  type AuthSessionHealth,
+  type AuthStatus,
+  type AuthViewState,
+  type BillingStatus,
+  type EntitlementSnapshot,
+  toAccountProfile,
+} from './lib/auth';
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
-  Eye,
-  EyeOff,
   FileText,
   KeyRound,
   Lightbulb,
@@ -363,13 +368,6 @@ const DEFAULT_PROVIDER_MODELS = AI_PROVIDER_DEFINITIONS.reduce(
   },
   {} as Record<AiProviderId, string>,
 );
-const DEFAULT_PROVIDER_VISIBILITY = AI_PROVIDER_DEFINITIONS.reduce(
-  (acc, provider) => {
-    acc[provider.id] = false;
-    return acc;
-  },
-  {} as Record<AiProviderId, boolean>,
-);
 const DEFAULT_MODEL_ROUTING = {
   liveIntelligence: 'deepgram / nova-3',
   finalSummary: 'openai / gpt-4o-mini',
@@ -389,6 +387,9 @@ function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authSessionHealth, setAuthSessionHealth] = useState<AuthSessionHealth | null>(null);
   const [authGateHint, setAuthGateHint] = useState<AuthGateRecoveryHint | null>(null);
+  const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(null);
+  const [entitlementSnapshot, setEntitlementSnapshot] = useState<EntitlementSnapshot | null>(null);
+  const [isEntitlementRefreshing, setIsEntitlementRefreshing] = useState(false);
   const [currentView, setCurrentView] = useState('home');
   const [reviewMeetingId, setReviewMeetingId] = useState<string | null>(null);
 
@@ -399,8 +400,6 @@ function App() {
   const [apiKeyReady, setApiKeyReady] = useState(false);
   const [providerKeys, setProviderKeys] = useState<Record<AiProviderId, string>>(DEFAULT_PROVIDER_KEYS);
   const [providerModels, setProviderModels] = useState<Record<AiProviderId, string>>(DEFAULT_PROVIDER_MODELS);
-  const [showProviderKeys, setShowProviderKeys] = useState<Record<AiProviderId, boolean>>(DEFAULT_PROVIDER_VISIBILITY);
-  const [selectedSettingsProvider, setSelectedSettingsProvider] = useState<AiProviderId>('openrouter');
   const [fallbackProvider, setFallbackProvider] = useState<AiProviderId>('openrouter');
   const [modelRouting, setModelRouting] = useState(DEFAULT_MODEL_ROUTING);
   const [recordingDefaults, setRecordingDefaults] = useState(DEFAULT_RECORDING_DEFAULTS);
@@ -459,6 +458,23 @@ function App() {
     }
   };
 
+  const loadBillingWorkspace = async () => {
+    try {
+      const [nextBillingStatus, nextEntitlements] = await Promise.all([
+        invoke<BillingStatus>('get_billing_status'),
+        invoke<EntitlementSnapshot>('get_entitlement_snapshot'),
+      ]);
+      setBillingStatus(nextBillingStatus);
+      setEntitlementSnapshot(nextEntitlements);
+      return { billingStatus: nextBillingStatus, entitlementSnapshot: nextEntitlements };
+    } catch (error) {
+      console.error('[Billing] Failed to load billing workspace:', error);
+      setBillingStatus(null);
+      setEntitlementSnapshot(null);
+      return null;
+    }
+  };
+
   useEffect(() => {
     let isActive = true;
 
@@ -472,6 +488,7 @@ function App() {
         setAuthStatus(status);
         setAuthViewState(status.authenticated ? 'authenticated' : 'signed_out');
         const health = await loadAuthSessionHealth();
+        await loadBillingWorkspace();
         if (
           health?.state === 'refresh_failed_reauth_required' &&
           status.authenticated
@@ -533,12 +550,15 @@ function App() {
       setAuthViewState(payload.authenticated ? 'authenticated' : 'signed_out');
       setAuthGateHint(null);
       void loadAuthSessionHealth();
+      void loadBillingWorkspace();
       toast.success('Signed in successfully');
     });
 
     const authSignedOutPromise = listen('auth_signed_out', () => {
       setAuthLoading(false);
       setAuthStatus(null);
+      setBillingStatus(null);
+      setEntitlementSnapshot(null);
       setAuthSessionHealth({
         state: 'signed_out',
         lastSyncAt: null,
@@ -583,6 +603,10 @@ function App() {
       );
     });
 
+    const entitlementsChangedPromise = listen('entitlements_changed', () => {
+      void loadBillingWorkspace();
+    });
+
     const authVerificationResentPromise = listen<AuthActionResult>('auth_verification_resent', (event) => {
       if (!event.payload?.message) {
         return;
@@ -610,6 +634,7 @@ function App() {
       void authPasswordResetPromise.then((unlisten) => unlisten());
       void authReauthRequiredPromise.then((unlisten) => unlisten());
       void authVerificationResentPromise.then((unlisten) => unlisten());
+      void entitlementsChangedPromise.then((unlisten) => unlisten());
       void authDeepLinkPromise.then((unlisten) => unlisten());
     };
   }, []);
@@ -715,6 +740,20 @@ function App() {
     }
 
     void loadSettingsWorkspace();
+    void loadBillingWorkspace();
+  }, [authViewState]);
+
+  useEffect(() => {
+    if (authViewState !== 'authenticated') {
+      return;
+    }
+
+    const handleWindowFocus = () => {
+      void loadBillingWorkspace();
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    return () => window.removeEventListener('focus', handleWindowFocus);
   }, [authViewState]);
 
   useEffect(() => {
@@ -989,6 +1028,7 @@ function App() {
       setAuthStatus(status);
       setAuthViewState('authenticated');
       await loadAuthSessionHealth();
+      await loadBillingWorkspace();
     } catch (error) {
       const message = `${error}`;
       if (message.toLowerCase().includes('verify your email')) {
@@ -1074,6 +1114,8 @@ function App() {
       }
 
       await invoke('sign_out');
+      setBillingStatus(null);
+      setEntitlementSnapshot(null);
       if (!options?.silentToast) {
         toast.info('Signed out');
       }
@@ -1089,12 +1131,40 @@ function App() {
       setAuthStatus(status);
       setAuthViewState(status.authenticated ? 'authenticated' : 'signed_out');
       await loadAuthSessionHealth();
+      await loadBillingWorkspace();
       toast.success('Session refreshed');
     } catch (error) {
       await loadAuthSessionHealth();
       toast.error(`${error}`);
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleRefreshEntitlements = async () => {
+    try {
+      setIsEntitlementRefreshing(true);
+      const snapshot = await invoke<EntitlementSnapshot>('refresh_entitlements');
+      setEntitlementSnapshot(snapshot);
+      await loadAuthSessionHealth();
+      await loadBillingWorkspace();
+      toast.success('Website plan and entitlements refreshed');
+    } catch (error) {
+      await loadAuthSessionHealth();
+      await loadBillingWorkspace();
+      toast.error(`${error}`);
+    } finally {
+      setIsEntitlementRefreshing(false);
+    }
+  };
+
+  const handleOpenWebsiteBilling = async (section: 'billing' | 'account' = 'billing') => {
+    try {
+      await invoke('open_website_billing_page', {
+        section: section === 'account' ? 'account' : null,
+      });
+    } catch (error) {
+      toast.error(`${error}`);
     }
   };
 
@@ -1249,7 +1319,11 @@ function App() {
         notionParentPageId: selectedNotionPageId || null,
         notionParentPageTitle: selectedNotionPageTitle || null,
         autoSyncToNotion: Boolean(
-          autoSyncToNotion && notionConnected && selectedNotionPageId && selectedNotionPageTitle,
+          autoSyncToNotion &&
+            notionConnected &&
+            entitlementSnapshot?.notionExport.allowed !== false &&
+            selectedNotionPageId &&
+            selectedNotionPageTitle,
         ),
         launchUrl: meetLaunchUrl,
       });
@@ -1287,14 +1361,25 @@ function App() {
           await invoke('end_meeting', { meetingId });
         } catch (_) {}
 
-        try {
-          await invoke('queue_post_meeting_analysis', { meetingId });
-          toast.success('Post-meeting AI analysis queued');
-        } catch (error) {
-          toast.error(`Meeting ended, but AI analysis could not be queued: ${error}`);
+        const aiAnalysisAllowed = entitlementSnapshot?.aiAnalysis.allowed ?? true;
+        const notionExportAllowed = entitlementSnapshot?.notionExport.allowed ?? true;
+
+        if (aiAnalysisAllowed) {
+          try {
+            await invoke('queue_post_meeting_analysis', { meetingId });
+            toast.success('Post-meeting AI analysis queued');
+          } catch (error) {
+            toast.error(`Meeting ended, but AI analysis could not be queued: ${error}`);
+          }
+        } else {
+          toast.info(
+            entitlementSnapshot?.aiAnalysis.userMessage ||
+              'Meeting ended. Your transcript is saved locally. Upgrade on the website to unlock AI review.',
+          );
         }
 
         if (
+          notionExportAllowed &&
           activeSessionMeta?.autoSyncToNotion &&
           activeSessionMeta.notionParentPageId &&
           activeSessionMeta.notionParentPageTitle
@@ -1310,10 +1395,22 @@ function App() {
           } catch (error) {
             toast.error(`Meeting ended, but Notion sync failed: ${error}`);
           }
+        } else if (
+          !notionExportAllowed &&
+          activeSessionMeta?.autoSyncToNotion &&
+          activeSessionMeta.notionParentPageId &&
+          activeSessionMeta.notionParentPageTitle
+        ) {
+          toast.info(
+            entitlementSnapshot?.notionExport.userMessage ||
+              'Automatic Notion sync is available on paid website plans. Your local archive is still saved.',
+          );
         }
 
         setCurrentView('meetings');
-        toast.info('Meeting ended. AI is summarizing it in the background.');
+        if (aiAnalysisAllowed) {
+          toast.info('Meeting ended. AI is summarizing it in the background.');
+        }
         setMeetingId(null);
         setMeetingTitle(null);
         setActiveSessionMeta(null);
@@ -1473,6 +1570,9 @@ function App() {
         <ReviewView
           meetingId={reviewMeetingId}
           uiMode="simple"
+          entitlementSnapshot={entitlementSnapshot}
+          onOpenBillingWebsite={() => void handleOpenWebsiteBilling('billing')}
+          onRefreshEntitlements={() => void handleRefreshEntitlements()}
           onBack={() => {
             setCurrentView('meetings');
             setReviewMeetingId(null);
@@ -1531,14 +1631,6 @@ function App() {
     }
 
     if (currentView === 'settings') {
-      const selectedProvider =
-        AI_PROVIDER_DEFINITIONS.find((provider) => provider.id === selectedSettingsProvider) ??
-        AI_PROVIDER_DEFINITIONS[0];
-      const selectedProviderManaged = selectedProvider.id === 'openai';
-      const selectedProviderConfigured = selectedProviderManaged
-        ? Boolean(aiPipelinePolicy)
-        : Boolean((providerKeys[selectedProvider.id] ?? '').trim());
-      const selectedProviderVisible = showProviderKeys[selectedProvider.id];
       const aiPipelineReady = Boolean(aiPipelinePolicy) && aiPipelinePolicy?.gateway_status !== 'missing_openai_key';
 
       return (
@@ -1694,187 +1786,102 @@ function App() {
               <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-4">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
-                    <KeyRound className="h-4 w-4 text-zinc-400" /> Bring Your Own AI
+                    <KeyRound className="h-4 w-4 text-zinc-400" /> Managed AI Access
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="brand-subcard flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
                     <div>
-                      <p className="text-sm font-semibold text-white">Fallback Provider</p>
-                      <p className="mt-1 text-xs text-zinc-600">Used when built-in credits or the primary path are unavailable.</p>
+                      <p className="text-sm font-semibold text-white">Website-managed product path</p>
+                      <p className="mt-1 text-xs text-zinc-600">
+                        Billing, plan upgrades, and entitlement changes now happen on your website account. The desktop app reflects that state here.
+                      </p>
                     </div>
-                    <Select value={fallbackProvider} onValueChange={(value) => setFallbackProvider(value as AiProviderId)}>
-                      <SelectTrigger className="h-11 w-[220px] border-white/[0.06] bg-zinc-950 text-sm text-zinc-300">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {AI_PROVIDER_DEFINITIONS.filter((provider) => provider.supportsFallback).map((provider) => (
-                          <SelectItem key={provider.id} value={provider.id}>
-                            {provider.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <Badge className="border-white/[0.08] bg-white/[0.02] text-zinc-300">
+                      {billingStatus?.billingSource === 'website_managed' ? 'Website-managed' : 'Sync pending'}
+                    </Badge>
                   </div>
 
-                  <div className="grid gap-4 xl:grid-cols-[0.42fr_0.58fr]">
+                  <div className="grid gap-4 xl:grid-cols-3">
                     <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                      <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
-                        Provider
-                      </Label>
-                      <Select
-                        value={selectedSettingsProvider}
-                        onValueChange={(value) => setSelectedSettingsProvider(value as AiProviderId)}
-                      >
-                        <SelectTrigger className="mt-2 h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {AI_PROVIDER_DEFINITIONS.map((provider) => (
-                            <SelectItem key={provider.id} value={provider.id}>
-                              {provider.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Current Plan
+                      </p>
+                      <p className="mt-3 text-2xl font-semibold text-white">
+                        {(billingStatus?.planTier || accountProfile?.planTier || 'free').toUpperCase()}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-600">
+                        Upgrades and renewals are controlled from your website account.
+                      </p>
+                    </div>
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Billing Status
+                      </p>
+                      <p className="mt-3 text-lg font-semibold text-white">
+                        {(billingStatus?.billingStatus || 'free').replace(/_/g, ' ')}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-600">
+                        {billingStatus?.renewalAt
+                          ? `Renews ${new Date(billingStatus.renewalAt).toLocaleString()}`
+                          : 'Renewal date will appear after the website account syncs a paid plan.'}
+                      </p>
+                    </div>
+                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                        Entitlement Sync
+                      </p>
+                      <p className="mt-3 text-lg font-semibold text-white">
+                        {entitlementSnapshot?.stale ? 'Needs refresh' : 'Up to date'}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-600">
+                        {billingStatus?.lastEntitlementSyncAt
+                          ? `Last synced ${new Date(billingStatus.lastEntitlementSyncAt).toLocaleString()}`
+                          : 'Refresh after upgrading on the website to unlock paid desktop features.'}
+                      </p>
+                    </div>
+                  </div>
 
-                      <div className="brand-subcard mt-4 rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-semibold text-white">{selectedProvider.label}</p>
-                          <Badge
-                            className={
-                              selectedProviderConfigured
-                                ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
-                                : 'border-zinc-700 bg-zinc-800 text-zinc-400'
-                            }
-                          >
-                            {selectedProviderConfigured ? 'Configured' : 'Not set'}
-                          </Badge>
-                        </div>
-                        <p className="mt-2 text-xs leading-6 text-zinc-500">{selectedProvider.description}</p>
-                        <div className="mt-4 flex flex-wrap gap-2">
-                          <Badge variant="outline" className="border-white/[0.08] bg-white/[0.03] text-zinc-400">
-                            {selectedProvider.keyLabel}
-                          </Badge>
-                          {selectedProviderManaged && (
-                            <Badge className="border-amber-500/20 bg-amber-500/10 text-amber-200">
-                              Server-managed
-                            </Badge>
-                          )}
-                          {selectedProvider.supportsFallback && (
-                            <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
-                              Fallback-ready
-                            </Badge>
-                          )}
-                        </div>
+                  <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <p className="text-sm font-semibold text-white">Managed access notes</p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3">
+                        <p className="text-sm font-medium text-white">AI analysis</p>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          {entitlementSnapshot?.aiAnalysis.userMessage ||
+                            'Post-meeting AI analysis is enabled once the website account has the right plan.'}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3">
+                        <p className="text-sm font-medium text-white">Exports & integrations</p>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          Notion, email, PDF, and advanced sync actions now follow your website entitlement state instead of local provider setup.
+                        </p>
                       </div>
                     </div>
-
-                    <div className="brand-subcard rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold text-white">{selectedProvider.label} Configuration</p>
-                          <p className="mt-1 text-xs text-zinc-600">
-                            {selectedProviderManaged
-                              ? 'OpenAI is managed by your secure gateway in production. The desktop app never stores the production OpenAI key locally.'
-                              : 'Connect one provider at a time here. You can switch providers from the selector whenever you want.'}
-                          </p>
-                        </div>
-                        <Badge variant="outline" className="border-white/[0.08] bg-white/[0.03] text-zinc-400">
-                          {selectedProvider.id}
-                        </Badge>
-                      </div>
-
-                        <div className="mt-5 space-y-4">
-                          {selectedProviderManaged ? (
-                            <>
-                              <div className="space-y-2">
-                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
-                                  Runtime Mode
-                                </Label>
-                                <Input
-                                  value={aiPipelineReady ? 'Server-managed' : 'Needs gateway connection'}
-                                  disabled
-                                  className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-400"
-                                />
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
-                                  Allowed Models
-                                </Label>
-                                <Input
-                                  value={(aiPipelinePolicy?.allowed_chat_models || []).join(', ')}
-                                  disabled
-                                  placeholder="Waiting for gateway policy"
-                                  className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-400"
-                                />
-                              </div>
-                              <div className="brand-subcard rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
-                                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">How it works</p>
-                                <p className="mt-2 text-sm leading-6 text-zinc-400">
-                                  The production OpenAI key stays on your gateway. This desktop app only receives policy and job status, never the raw key.
-                                </p>
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <div className="space-y-2">
-                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
-                                  API Key
-                                </Label>
-                                <div className="relative">
-                                  <Input
-                                    type={selectedProviderVisible ? 'text' : 'password'}
-                                    value={providerKeys[selectedProvider.id]}
-                                    onChange={(event) => {
-                                      const nextValue = event.target.value;
-                                      setProviderKeys((prev) => ({ ...prev, [selectedProvider.id]: nextValue }));
-                                    }}
-                                    placeholder={selectedProvider.placeholder}
-                                    className="h-11 border-white/[0.06] bg-zinc-950 pr-12 text-sm text-zinc-300"
-                                  />
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={() =>
-                                      setShowProviderKeys((prev) => ({
-                                        ...prev,
-                                        [selectedProvider.id]: !prev[selectedProvider.id],
-                                      }))
-                                    }
-                                    className="absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 cursor-pointer text-zinc-500 hover:text-white"
-                                  >
-                                    {selectedProviderVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                  </Button>
-                                </div>
-                              </div>
-
-                              <div className="space-y-2">
-                                <Label className="text-xs uppercase tracking-[0.16em] text-zinc-500">
-                                  Default Model
-                                </Label>
-                                <Input
-                                  value={providerModels[selectedProvider.id]}
-                                  onChange={(event) =>
-                                    setProviderModels((prev) => ({
-                                      ...prev,
-                                      [selectedProvider.id]: event.target.value,
-                                    }))
-                                  }
-                                  placeholder={selectedProvider.defaultModel}
-                                  className="h-11 border-white/[0.06] bg-zinc-950 text-sm text-zinc-300"
-                                />
-                              </div>
-
-                              <div className="brand-subcard rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-4">
-                                <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">How it works</p>
-                                <p className="mt-2 text-sm leading-6 text-zinc-400">
-                                  Save the provider you want to use. Then choose which model handles summaries, action items, and drafts in the routing section below.
-                                </p>
-                              </div>
-                            </>
-                          )}
-                        </div>
+                    <div className="mt-4 flex flex-wrap gap-3">
+                      <Button
+                        variant="outline"
+                        onClick={() => void handleOpenWebsiteBilling('billing')}
+                        className="cursor-pointer border-white/[0.06] text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+                      >
+                        Upgrade On Website
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        onClick={() => void handleOpenWebsiteBilling('account')}
+                        className="cursor-pointer text-zinc-400 hover:text-white"
+                      >
+                        Manage Account On Website
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        onClick={() => void handleRefreshEntitlements()}
+                        disabled={isEntitlementRefreshing}
+                        className="cursor-pointer text-zinc-400 hover:text-white"
+                      >
+                        {isEntitlementRefreshing ? 'Refreshing...' : 'Refresh Entitlements'}
+                      </Button>
                     </div>
                   </div>
                 </CardContent>
@@ -1935,13 +1942,16 @@ function App() {
                   <div className="brand-subcard flex items-center justify-between rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
                     <div>
                       <p className="text-sm font-medium text-white">Auto-sync to Notion</p>
-                      <p className="text-xs text-zinc-600">Automatically push page-first exports when the meeting ends.</p>
+                      <p className="text-xs text-zinc-600">
+                        Automatically push page-first exports when the meeting ends, if your website plan includes Notion export.
+                      </p>
                     </div>
                     <Switch
                       checked={recordingDefaults.autoSyncToNotion}
                       onCheckedChange={(checked) =>
                         setRecordingDefaults((prev) => ({ ...prev, autoSyncToNotion: checked }))
                       }
+                      disabled={entitlementSnapshot?.notionExport.allowed === false}
                       className="cursor-pointer"
                     />
                   </div>
@@ -2001,7 +2011,7 @@ function App() {
               <Card className="brand-card-blue border-white/[0.06] bg-[#1C1C1C]">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base font-semibold text-white">
-                    <UserIcon className="h-4 w-4 text-zinc-400" /> User Profile
+                    <UserIcon className="h-4 w-4 text-zinc-400" /> Account & Billing
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col items-center gap-4 pt-2">
@@ -2017,13 +2027,13 @@ function App() {
                     </p>
                     <div className="mt-3 flex flex-wrap justify-center gap-2">
                       <Badge className="border-sky-500/20 bg-sky-500/10 text-sky-200">
-                        {(accountProfile?.planTier || 'free').toUpperCase()}
+                        {(billingStatus?.planTier || accountProfile?.planTier || 'free').toUpperCase()}
                       </Badge>
                       <Badge
                         variant="outline"
                         className="border-white/[0.08] bg-white/[0.03] text-zinc-400"
                       >
-                        {(accountProfile?.accountStatus || 'active').replace('_', ' ')}
+                        {(billingStatus?.billingStatus || accountProfile?.accountStatus || 'free').replace(/_/g, ' ')}
                       </Badge>
                       <Badge
                         variant="outline"
@@ -2034,6 +2044,20 @@ function App() {
                     </div>
                   </div>
                   <div className="w-full rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-4">
+                    <div className="mb-4 grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3 text-left">
+                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Billing source</p>
+                        <p className="mt-2 text-sm text-zinc-200">Website-managed</p>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.06] bg-zinc-950/70 px-4 py-3 text-left">
+                        <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Last entitlement sync</p>
+                        <p className="mt-2 text-sm text-zinc-200">
+                          {billingStatus?.lastEntitlementSyncAt
+                            ? new Date(billingStatus.lastEntitlementSyncAt).toLocaleString()
+                            : 'Not synced yet'}
+                        </p>
+                      </div>
+                    </div>
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-semibold text-white">Current Device Session</p>
                       <Badge
@@ -2093,6 +2117,23 @@ function App() {
                         className="w-full cursor-pointer text-zinc-400 hover:text-white"
                       >
                         Reauthenticate
+                      </Button>
+                    </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <Button
+                        variant="outline"
+                        onClick={() => void handleOpenWebsiteBilling('account')}
+                        className="w-full cursor-pointer border-white/[0.06] text-zinc-300 hover:bg-white/[0.04] hover:text-white"
+                      >
+                        Manage On Website
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        onClick={() => void handleRefreshEntitlements()}
+                        disabled={isEntitlementRefreshing}
+                        className="w-full cursor-pointer text-zinc-400 hover:text-white"
+                      >
+                        {isEntitlementRefreshing ? 'Refreshing...' : 'Refresh Entitlements'}
                       </Button>
                     </div>
                   </div>
@@ -2617,7 +2658,9 @@ function App() {
                 </Select>
                 <p className="text-[11px] text-zinc-600">
                   {notionConnected
-                    ? 'If auto-sync is enabled, the finished meeting will export into this page.'
+                    ? entitlementSnapshot?.notionExport.allowed === false
+                      ? 'Connect the page now if you want, then upgrade on the website to unlock automatic Notion export.'
+                      : 'If auto-sync is enabled, the finished meeting will export into this page.'
                     : 'Connect Notion to enable page routing and auto-sync.'}
                 </p>
               </div>
@@ -2631,12 +2674,14 @@ function App() {
                   <Switch
                     checked={autoSyncToNotion}
                     onCheckedChange={setAutoSyncToNotion}
-                    disabled={!notionConnected}
+                    disabled={!notionConnected || entitlementSnapshot?.notionExport.allowed === false}
                     className="cursor-pointer"
                   />
                 </div>
                 <p className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-3 text-xs text-zinc-500">
-                  When this session ends, NextStop saves the meeting locally, returns you to Recordings, and starts AI summarization automatically.
+                  {entitlementSnapshot?.aiAnalysis.allowed === false
+                    ? 'When this session ends, NextStop saves the meeting locally and returns you to Recordings. Upgrade on the website to unlock AI summarization and premium exports.'
+                    : 'When this session ends, NextStop saves the meeting locally, returns you to Recordings, and starts AI summarization automatically.'}
                 </p>
               </div>
             </div>

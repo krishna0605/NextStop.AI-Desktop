@@ -1120,6 +1120,20 @@ pub fn get_auth_session_health(
 }
 
 #[tauri::command]
+pub fn get_billing_status(
+    db: State<'_, Database>,
+) -> Result<crate::auth::supabase::BillingStatus, String> {
+    crate::auth::supabase::load_billing_status(&db)
+}
+
+#[tauri::command]
+pub fn get_entitlement_snapshot(
+    db: State<'_, Database>,
+) -> Result<crate::auth::supabase::EntitlementSnapshot, String> {
+    crate::auth::supabase::load_entitlement_snapshot(&db)
+}
+
+#[tauri::command]
 pub async fn sign_up_with_password(
     name: String,
     email: String,
@@ -1220,10 +1234,85 @@ pub async fn refresh_auth_session(
 }
 
 #[tauri::command]
+pub async fn refresh_entitlements(
+    app: AppHandle,
+    db: State<'_, Database>,
+) -> Result<crate::auth::supabase::EntitlementSnapshot, String> {
+    let mut sync_error: Option<String> = None;
+
+    match crate::auth::supabase::refresh_auth_session(&db).await {
+        Ok(status) => {
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::Healthy,
+                false,
+            );
+            let _ = app.emit(
+                "auth_connected",
+                serde_json::to_value(&status).unwrap_or_default(),
+            );
+        }
+        Err(error) if crate::auth::supabase::is_network_error(&error) => {
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::CachedOffline,
+                false,
+            );
+            sync_error = Some(
+                "Using cached website plan state because the latest entitlement refresh could not reach the network."
+                    .to_string(),
+            );
+        }
+        Err(error) => {
+            crate::auth::supabase::clear_refresh_token_only();
+            let _ = crate::auth::supabase::set_auth_session_health_state(
+                &db,
+                crate::auth::supabase::AuthSessionHealthState::RefreshFailedReauthRequired,
+                true,
+            );
+            let _ = app.emit(
+                "auth_reauthentication_required",
+                serde_json::json!({
+                    "message": "Reauthenticate this device to refresh the latest website billing state.",
+                }),
+            );
+            sync_error = Some(error);
+        }
+    }
+
+    let mut snapshot = crate::auth::supabase::load_entitlement_snapshot(&db)?;
+    if sync_error.is_some() {
+        snapshot.sync_error = sync_error;
+        snapshot.stale = true;
+    }
+
+    let _ = app.emit(
+        "entitlements_changed",
+        serde_json::to_value(&snapshot).unwrap_or_default(),
+    );
+
+    Ok(snapshot)
+}
+
+#[tauri::command]
 pub fn sign_out(app: AppHandle, db: State<'_, Database>) -> Result<(), String> {
     crate::auth::supabase::clear_auth_session(&db)?;
     let _ = app.emit("auth_signed_out", ());
     Ok(())
+}
+
+#[tauri::command]
+pub fn open_website_billing_page(section: Option<String>) -> Result<(), String> {
+    let target = match section.as_deref() {
+        Some("account") => crate::auth::supabase::website_account_url(),
+        _ => crate::auth::supabase::website_billing_url(),
+    }
+    .ok_or_else(|| {
+        "Website billing URL is not configured. Set NEXTSTOP_WEBSITE_BILLING_URL or NEXTSTOP_WEBSITE_URL."
+            .to_string()
+    })?;
+
+    open::that(target).map_err(|e| format!("Failed to open billing page: {}", e))
 }
 
 #[tauri::command]

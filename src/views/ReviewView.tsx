@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { type EntitlementSnapshot } from '@/lib/auth';
 import { type UiMode } from '@/lib/uiMode';
 import { buildParticipantVisualMap } from '@/lib/participantLabels';
 import { ArrowLeft, Check, CheckCircle2, PencilLine, Radio, Users, X } from 'lucide-react';
@@ -20,6 +21,9 @@ interface ReviewViewProps {
   meetingId: string;
   onBack: () => void;
   uiMode?: UiMode;
+  entitlementSnapshot?: EntitlementSnapshot | null;
+  onOpenBillingWebsite?: () => void;
+  onRefreshEntitlements?: () => void;
 }
 
 interface AudioDeviceInfo {
@@ -204,7 +208,14 @@ interface AiJobStatus {
   rolloutMode?: string | null;
 }
 
-export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMode = 'advanced' }) => {
+export const ReviewView: React.FC<ReviewViewProps> = ({
+  meetingId,
+  onBack,
+  uiMode = 'advanced',
+  entitlementSnapshot,
+  onOpenBillingWebsite,
+  onRefreshEntitlements,
+}) => {
   const pageScrollRef = useRef<HTMLDivElement | null>(null);
   const lastAutoMemoryMeetingRef = useRef<string | null>(null);
   const [meetingData, setMeetingData] = useState<MeetingDetail | null>(null);
@@ -308,7 +319,14 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
     const hasSynthesis = Boolean(meetingData?.synthesis);
     const memoryStatus = meetingData?.memory?.status ?? 'missing';
 
-    if (!meetingData || isLoading || !hasSynthesis || isMemoryLoading || memoryStatus !== 'missing') {
+    if (
+      !meetingData ||
+      isLoading ||
+      !hasSynthesis ||
+      isMemoryLoading ||
+      memoryStatus !== 'missing' ||
+      entitlementSnapshot?.meetingMemory.allowed === false
+    ) {
       return;
     }
 
@@ -328,7 +346,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
       .finally(() => {
         setIsMemoryLoading(false);
       });
-  }, [meetingId, meetingData, isLoading, isMemoryLoading]);
+  }, [meetingId, meetingData, isLoading, isMemoryLoading, entitlementSnapshot?.meetingMemory.allowed]);
 
   const loadIntegrationStatus = async () => {
     try {
@@ -541,6 +559,10 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
   const participantVisualMap = buildParticipantVisualMap(
     participants.map((participant) => participant.id),
   );
+  const aiAnalysisLocked = entitlementSnapshot?.aiAnalysis.allowed === false;
+  const lockedSummaryMessage =
+    entitlementSnapshot?.aiAnalysis.userMessage ||
+    'Your current website plan does not include full AI review for this meeting yet.';
   const aiStatusTone =
     overallAiStatus === 'completed' || overallAiStatus === 'cached_complete'
       ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300'
@@ -669,16 +691,45 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
             <div>
               <p className="text-base font-semibold text-zinc-100">Meeting Review</p>
               <p className="mt-2 text-sm leading-6 text-zinc-300">
-                {diagnosticsMessage ||
-                  synthesis?.summaryShort ||
-                  asText(meetingData.meeting.summary) ||
-                  'AI is still preparing this meeting. Your transcript and local files are already saved.'}
+                {aiAnalysisLocked
+                  ? lockedSummaryMessage
+                  : diagnosticsMessage ||
+                    synthesis?.summaryShort ||
+                    asText(meetingData.meeting.summary) ||
+                    'AI is still preparing this meeting. Your transcript and local files are already saved.'}
               </p>
             </div>
             <Badge className={aiStatusTone}>
               {overallAiStatus.replace('_', ' ')}
             </Badge>
           </div>
+          {aiAnalysisLocked ? (
+            <div
+              data-testid="review-premium-gate"
+              className="mt-4 rounded-2xl border border-amber-500/20 bg-amber-500/10 px-4 py-4"
+            >
+              <p className="text-sm font-semibold text-amber-100">Premium feature locked</p>
+              <p className="mt-2 text-sm leading-6 text-amber-50/80">
+                Upgrade on the website to unlock full AI analysis, then refresh entitlements here without leaving your saved local meeting archive behind.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Button
+                  variant="outline"
+                  onClick={onOpenBillingWebsite}
+                  className="cursor-pointer border-amber-300/30 bg-transparent text-amber-100 hover:bg-amber-300/10 hover:text-white"
+                >
+                  Upgrade On Website
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={onRefreshEntitlements}
+                  className="cursor-pointer text-amber-100 hover:text-white"
+                >
+                  Refresh Entitlements
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <div className="mt-4" data-testid="review-export-bar">
             <ExportBar
               meetingId={meetingId}
@@ -686,6 +737,12 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ meetingId, onBack, uiMod
               draftStatus={draftStatusLabel}
               draftSource={synthesis?.emailBody ? 'AI Draft' : 'Fallback / not generated'}
               variant="inline"
+              notionAllowed={entitlementSnapshot?.notionExport.allowed ?? true}
+              emailAllowed={entitlementSnapshot?.emailExport.allowed ?? true}
+              pdfAllowed={entitlementSnapshot?.pdfExport.allowed ?? true}
+              premiumGateMessage={entitlementSnapshot?.notionExport.userMessage}
+              onOpenBillingWebsite={onOpenBillingWebsite}
+              onRefreshEntitlements={onRefreshEntitlements}
             />
           </div>
         </div>

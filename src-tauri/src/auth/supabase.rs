@@ -76,6 +76,50 @@ pub struct AuthSessionHealth {
     pub email: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingStatus {
+    pub email: Option<String>,
+    pub plan_tier: String,
+    pub billing_status: String,
+    pub billing_source: String,
+    pub renewal_at: Option<String>,
+    pub manage_url: Option<String>,
+    pub upgrade_url: Option<String>,
+    pub last_entitlement_sync_at: Option<String>,
+    pub source: String,
+    pub stale: bool,
+    pub sync_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureEntitlement {
+    pub allowed: bool,
+    pub state: String,
+    pub user_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntitlementSnapshot {
+    pub plan_tier: String,
+    pub billing_status: String,
+    pub billing_source: String,
+    pub last_sync_at: Option<String>,
+    pub manage_url: Option<String>,
+    pub upgrade_url: Option<String>,
+    pub source: String,
+    pub stale: bool,
+    pub sync_error: Option<String>,
+    pub ai_analysis: FeatureEntitlement,
+    pub notion_export: FeatureEntitlement,
+    pub email_export: FeatureEntitlement,
+    pub pdf_export: FeatureEntitlement,
+    pub meeting_memory: FeatureEntitlement,
+    pub advanced_integrations: FeatureEntitlement,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct SessionResponse {
     access_token: Option<String>,
@@ -112,7 +156,7 @@ struct ProfileRow {
     account_status: Option<String>,
 }
 
-fn load_env_value(keys: &[&str]) -> Option<String> {
+pub fn load_env_value(keys: &[&str]) -> Option<String> {
     for key in keys {
         if let Ok(value) = std::env::var(key) {
             let trimmed = value.trim();
@@ -155,6 +199,89 @@ fn recovery_redirect_uri() -> String {
         "SUPABASE_RECOVERY_REDIRECT_URI",
     ])
     .unwrap_or_else(|| DEFAULT_RECOVERY_REDIRECT_URI.to_string())
+}
+
+fn website_root_url() -> Option<String> {
+    load_env_value(&["NEXTSTOP_WEBSITE_URL", "NEXTSTOP_APP_WEBSITE_URL"])
+        .map(|value| value.trim_end_matches('/').to_string())
+}
+
+pub fn website_account_url() -> Option<String> {
+    load_env_value(&["NEXTSTOP_WEBSITE_ACCOUNT_URL"])
+        .or_else(|| website_root_url().map(|root| format!("{root}/account")))
+}
+
+pub fn website_billing_url() -> Option<String> {
+    load_env_value(&["NEXTSTOP_WEBSITE_BILLING_URL"])
+        .or_else(|| website_root_url().map(|root| format!("{root}/account/billing")))
+}
+
+fn normalize_plan_tier(plan_tier: &str) -> String {
+    match plan_tier.trim().to_ascii_lowercase().as_str() {
+        "premium" => "premium".to_string(),
+        "business" => "business".to_string(),
+        _ => "free".to_string(),
+    }
+}
+
+fn normalize_account_status(account_status: &str) -> String {
+    match account_status.trim().to_ascii_lowercase().as_str() {
+        "trialing" => "trialing".to_string(),
+        "past_due" => "past_due".to_string(),
+        "active" => "active".to_string(),
+        _ => "inactive".to_string(),
+    }
+}
+
+fn normalize_billing_status(plan_tier: &str, account_status: &str) -> String {
+    let normalized_plan = normalize_plan_tier(plan_tier);
+    if normalized_plan == "free" {
+        return "free".to_string();
+    }
+
+    match normalize_account_status(account_status).as_str() {
+        "trialing" => "trialing".to_string(),
+        "past_due" => "past_due".to_string(),
+        "active" => "active".to_string(),
+        _ => "expired".to_string(),
+    }
+}
+
+fn paid_access_allowed(billing_status: &str) -> bool {
+    matches!(billing_status, "active" | "trialing" | "canceled_active_until_end")
+}
+
+fn locked_feature_message(label: &str) -> String {
+    format!(
+        "{label} is managed through your website plan. Upgrade on the website and refresh entitlements here."
+    )
+}
+
+fn build_feature_entitlement(
+    label: &str,
+    allowed: bool,
+    stale: bool,
+    sync_error: Option<String>,
+) -> FeatureEntitlement {
+    if allowed {
+        return FeatureEntitlement {
+            allowed: true,
+            state: if stale && sync_error.is_some() {
+                "sync_error".to_string()
+            } else {
+                "allowed".to_string()
+            },
+            user_message: sync_error.unwrap_or_else(|| {
+                format!("{label} is included in your current website-managed plan.")
+            }),
+        };
+    }
+
+    FeatureEntitlement {
+        allowed: false,
+        state: "locked".to_string(),
+        user_message: locked_feature_message(label),
+    }
 }
 
 fn auth_base_url() -> Result<String, String> {
@@ -432,6 +559,102 @@ pub fn load_auth_session_health(db: &Database) -> Result<AuthSessionHealth, Stri
         },
         reauth_required,
         email: cached.and_then(|status| status.user.map(|user| user.email)),
+    })
+}
+
+pub fn load_billing_status(db: &Database) -> Result<BillingStatus, String> {
+    let cached = load_cached_auth_status(db)?;
+    let session_health = load_auth_session_health(db)?;
+    let plan_tier = cached
+        .as_ref()
+        .map(|status| normalize_plan_tier(&status.plan_tier))
+        .unwrap_or_else(|| "free".to_string());
+    let account_status = cached
+        .as_ref()
+        .map(|status| normalize_account_status(&status.account_status))
+        .unwrap_or_else(|| "inactive".to_string());
+    let billing_status = normalize_billing_status(&plan_tier, &account_status);
+    let sync_error = match session_health.state {
+        AuthSessionHealthState::CachedOffline => Some(
+            "Using cached website plan state because the latest entitlement refresh could not reach the network."
+                .to_string(),
+        ),
+        AuthSessionHealthState::RefreshFailedReauthRequired => Some(
+            "Reauthenticate this device to refresh the latest website billing state.".to_string(),
+        ),
+        _ => None,
+    };
+
+    Ok(BillingStatus {
+        email: cached
+            .as_ref()
+            .and_then(|status| status.user.as_ref().map(|user| user.email.clone())),
+        plan_tier,
+        billing_status,
+        billing_source: "website_managed".to_string(),
+        renewal_at: get_setting_value(db, "auth_billing_renewal_at")?,
+        manage_url: website_account_url(),
+        upgrade_url: website_billing_url(),
+        last_entitlement_sync_at: get_setting_value(db, "auth_last_sync_at")?,
+        source: session_health.source.clone(),
+        stale: session_health.state != AuthSessionHealthState::Healthy,
+        sync_error,
+    })
+}
+
+pub fn load_entitlement_snapshot(db: &Database) -> Result<EntitlementSnapshot, String> {
+    let billing = load_billing_status(db)?;
+    let paid_allowed = paid_access_allowed(&billing.billing_status);
+    let premium_plan = matches!(billing.plan_tier.as_str(), "premium" | "business");
+    let paid_features_allowed = premium_plan && paid_allowed;
+    let sync_error = billing.sync_error.clone();
+
+    Ok(EntitlementSnapshot {
+        plan_tier: billing.plan_tier.clone(),
+        billing_status: billing.billing_status.clone(),
+        billing_source: billing.billing_source.clone(),
+        last_sync_at: billing.last_entitlement_sync_at.clone(),
+        manage_url: billing.manage_url.clone(),
+        upgrade_url: billing.upgrade_url.clone(),
+        source: billing.source.clone(),
+        stale: billing.stale,
+        sync_error: billing.sync_error.clone(),
+        ai_analysis: build_feature_entitlement(
+            "AI analysis",
+            paid_features_allowed,
+            billing.stale,
+            sync_error.clone(),
+        ),
+        notion_export: build_feature_entitlement(
+            "Notion export",
+            paid_features_allowed,
+            billing.stale,
+            sync_error.clone(),
+        ),
+        email_export: build_feature_entitlement(
+            "Email export",
+            paid_features_allowed,
+            billing.stale,
+            sync_error.clone(),
+        ),
+        pdf_export: build_feature_entitlement(
+            "PDF export",
+            paid_features_allowed,
+            billing.stale,
+            sync_error.clone(),
+        ),
+        meeting_memory: build_feature_entitlement(
+            "Meeting memory",
+            paid_features_allowed,
+            billing.stale,
+            sync_error.clone(),
+        ),
+        advanced_integrations: build_feature_entitlement(
+            "Premium integrations",
+            paid_features_allowed,
+            billing.stale,
+            sync_error,
+        ),
     })
 }
 
@@ -836,7 +1059,10 @@ pub fn is_network_error(message: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_error_text, AuthSessionHealthState};
+    use super::{
+        build_feature_entitlement, normalize_billing_status, parse_error_text,
+        AuthSessionHealthState,
+    };
     use reqwest::StatusCode;
 
     #[test]
@@ -856,5 +1082,22 @@ mod tests {
     fn session_health_state_serializes_as_snake_case() {
         let serialized = serde_json::to_string(&AuthSessionHealthState::CachedOffline).unwrap();
         assert_eq!(serialized, "\"cached_offline\"");
+    }
+
+    #[test]
+    fn free_plan_maps_to_free_billing_state() {
+        assert_eq!(normalize_billing_status("free", "active"), "free");
+    }
+
+    #[test]
+    fn locked_entitlement_uses_upgrade_message_when_sync_is_healthy() {
+        let entitlement = build_feature_entitlement("Notion export", false, false, None);
+
+        assert!(!entitlement.allowed);
+        assert_eq!(entitlement.state, "locked");
+        assert_eq!(
+            entitlement.user_message,
+            "Notion export is managed through your website plan. Upgrade on the website and refresh entitlements here."
+        );
     }
 }

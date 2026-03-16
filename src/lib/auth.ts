@@ -2,6 +2,14 @@ export type PlanTier = 'free' | 'premium' | 'business';
 
 export type AccountStatus = 'active' | 'inactive' | 'trialing' | 'past_due';
 
+export type BillingState =
+  | 'free'
+  | 'trialing'
+  | 'active'
+  | 'past_due'
+  | 'canceled_active_until_end'
+  | 'expired';
+
 export interface AccountProfile {
   id: string;
   email: string;
@@ -37,6 +45,44 @@ export interface AuthSessionHealth {
   source: 'live' | 'cached' | 'signed_out';
   reauthRequired: boolean;
   email?: string | null;
+}
+
+export interface BillingStatus {
+  email?: string | null;
+  planTier: PlanTier;
+  billingStatus: BillingState;
+  billingSource: 'website_managed';
+  renewalAt?: string | null;
+  manageUrl?: string | null;
+  upgradeUrl?: string | null;
+  lastEntitlementSyncAt?: string | null;
+  source: 'live' | 'cached' | 'signed_out';
+  stale: boolean;
+  syncError?: string | null;
+}
+
+export interface FeatureEntitlement {
+  allowed: boolean;
+  state: 'allowed' | 'locked' | 'quota_limited' | 'sync_error';
+  userMessage: string;
+}
+
+export interface EntitlementSnapshot {
+  planTier: PlanTier;
+  billingStatus: BillingState;
+  billingSource: 'website_managed';
+  lastSyncAt?: string | null;
+  manageUrl?: string | null;
+  upgradeUrl?: string | null;
+  source: 'live' | 'cached' | 'signed_out';
+  stale: boolean;
+  syncError?: string | null;
+  aiAnalysis: FeatureEntitlement;
+  notionExport: FeatureEntitlement;
+  emailExport: FeatureEntitlement;
+  pdfExport: FeatureEntitlement;
+  meetingMemory: FeatureEntitlement;
+  advancedIntegrations: FeatureEntitlement;
 }
 
 export type AuthViewState = 'checking' | 'signed_out' | 'authenticated';

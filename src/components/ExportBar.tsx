@@ -15,6 +15,12 @@ interface ExportBarProps {
   draftStatus?: string;
   draftSource?: string;
   variant?: 'floating' | 'inline';
+  notionAllowed?: boolean;
+  emailAllowed?: boolean;
+  pdfAllowed?: boolean;
+  premiumGateMessage?: string;
+  onOpenBillingWebsite?: () => void;
+  onRefreshEntitlements?: () => void;
 }
 
 interface NotionDestination {
@@ -67,6 +73,12 @@ export const ExportBar: React.FC<ExportBarProps> = ({
   draftStatus,
   draftSource,
   variant = 'floating',
+  notionAllowed = true,
+  emailAllowed = true,
+  pdfAllowed = true,
+  premiumGateMessage,
+  onOpenBillingWebsite,
+  onRefreshEntitlements,
 }) => {
   const [exporting, setExporting] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
@@ -216,6 +228,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({
     variant === 'inline'
       ? 'h-11 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/40 px-4 text-sm font-semibold text-zinc-200 hover:bg-white/[0.08] hover:text-white disabled:opacity-40'
       : 'pointer-events-auto h-12 cursor-pointer gap-2 rounded-2xl border-white/10 bg-black/85 px-5 text-sm font-semibold text-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.35)] backdrop-blur-xl hover:bg-white/[0.08] hover:text-white disabled:opacity-40';
+  const anyPremiumExportLocked = !notionAllowed || !emailAllowed || !pdfAllowed;
 
   return (
     <>
@@ -237,11 +250,13 @@ export const ExportBar: React.FC<ExportBarProps> = ({
         <Button
           variant="outline"
           onClick={loadNotionPreview}
-          disabled={!hasNotion || exporting === 'Notion'}
+          disabled={!hasNotion || !notionAllowed || exporting === 'Notion'}
           className={`brand-float-button ${buttonClassName}`}
           title={
             !hasNotion
               ? 'Connect Notion in Integrations first'
+              : !notionAllowed
+                ? premiumGateMessage || 'Upgrade on the website to unlock Notion export'
               : 'Preview the meeting page before syncing it to Notion'
           }
         >
@@ -256,9 +271,9 @@ export const ExportBar: React.FC<ExportBarProps> = ({
         <Button
           variant="outline"
           onClick={openEmailDraft}
-          disabled={exporting === 'Email'}
+          disabled={!emailAllowed || exporting === 'Email'}
           className={`brand-float-button-gold ${buttonClassName}`}
-          title="Generate and send a follow-up email"
+          title={emailAllowed ? 'Generate and send a follow-up email' : premiumGateMessage || 'Upgrade on the website to unlock email export'}
         >
           {exporting === 'Email' ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -286,9 +301,9 @@ export const ExportBar: React.FC<ExportBarProps> = ({
         <Button
           variant="outline"
           onClick={exportPdf}
-          disabled={exporting === 'PDF'}
+          disabled={!pdfAllowed || exporting === 'PDF'}
           className={`brand-float-button ${buttonClassName}`}
-          title="Export this meeting as a local PDF"
+          title={pdfAllowed ? 'Export this meeting as a local PDF' : premiumGateMessage || 'Upgrade on the website to unlock PDF export'}
         >
           {exporting === 'PDF' ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -298,6 +313,41 @@ export const ExportBar: React.FC<ExportBarProps> = ({
           PDF
         </Button>
       </div>
+
+      {anyPremiumExportLocked ? (
+        <div
+          data-testid="export-premium-gate"
+          className="mt-3 rounded-2xl border border-amber-500/20 bg-amber-500/10 px-4 py-3"
+        >
+          <p className="text-sm font-medium text-amber-100">Premium exports are website-plan controlled.</p>
+          <p className="mt-1 text-xs leading-5 text-amber-50/80">
+            {premiumGateMessage ||
+              'Upgrade on the website and then refresh entitlements here to unlock Notion, email, and PDF export.'}
+          </p>
+          {(onOpenBillingWebsite || onRefreshEntitlements) ? (
+            <div className="mt-3 flex flex-wrap gap-3">
+              {onOpenBillingWebsite ? (
+                <Button
+                  variant="outline"
+                  onClick={onOpenBillingWebsite}
+                  className="h-9 cursor-pointer border-amber-300/30 bg-transparent px-3 text-xs text-amber-100 hover:bg-amber-300/10 hover:text-white"
+                >
+                  Upgrade On Website
+                </Button>
+              ) : null}
+              {onRefreshEntitlements ? (
+                <Button
+                  variant="ghost"
+                  onClick={onRefreshEntitlements}
+                  className="h-9 cursor-pointer px-3 text-xs text-amber-100 hover:text-white"
+                >
+                  Refresh Entitlements
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <>
         <Dialog open={notionPreviewOpen} onOpenChange={setNotionPreviewOpen}>
