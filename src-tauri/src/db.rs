@@ -77,6 +77,11 @@ impl Database {
                 status TEXT NOT NULL,
                 summary TEXT,
                 tags_json TEXT,
+                source_type TEXT NOT NULL DEFAULT 'browser_tab',
+                remote_meeting_id TEXT,
+                sync_state TEXT NOT NULL DEFAULT 'local_only',
+                last_synced_at DATETIME,
+                last_sync_error TEXT,
                 created_at DATETIME NOT NULL,
                 updated_at DATETIME NOT NULL,
                 version INTEGER NOT NULL DEFAULT 1,
@@ -87,6 +92,27 @@ impl Database {
 
         if !Self::has_column(&conn, "meetings", "tags_json")? {
             conn.execute("ALTER TABLE meetings ADD COLUMN tags_json TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meetings", "source_type")? {
+            conn.execute(
+                "ALTER TABLE meetings ADD COLUMN source_type TEXT NOT NULL DEFAULT 'browser_tab'",
+                [],
+            )?;
+        }
+        if !Self::has_column(&conn, "meetings", "remote_meeting_id")? {
+            conn.execute("ALTER TABLE meetings ADD COLUMN remote_meeting_id TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meetings", "sync_state")? {
+            conn.execute(
+                "ALTER TABLE meetings ADD COLUMN sync_state TEXT NOT NULL DEFAULT 'local_only'",
+                [],
+            )?;
+        }
+        if !Self::has_column(&conn, "meetings", "last_synced_at")? {
+            conn.execute("ALTER TABLE meetings ADD COLUMN last_synced_at DATETIME", [])?;
+        }
+        if !Self::has_column(&conn, "meetings", "last_sync_error")? {
+            conn.execute("ALTER TABLE meetings ADD COLUMN last_sync_error TEXT", [])?;
         }
 
         // transcript_chunks table
@@ -144,10 +170,21 @@ impl Database {
                 payload TEXT,
                 retry_count INTEGER NOT NULL DEFAULT 0,
                 state TEXT NOT NULL DEFAULT 'pending',
-                created_at DATETIME NOT NULL
+                last_error TEXT,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL
             )",
             [],
         )?;
+        if !Self::has_column(&conn, "sync_queue", "last_error")? {
+            conn.execute("ALTER TABLE sync_queue ADD COLUMN last_error TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "sync_queue", "updated_at")? {
+            conn.execute(
+                "ALTER TABLE sync_queue ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                [],
+            )?;
+        }
 
         // settings table
         conn.execute(
@@ -513,12 +550,23 @@ impl Database {
     }
 
     pub fn create_meeting(&self, id: String, title: String) -> Result<()> {
+        self.create_meeting_with_source(id, title, "browser_tab".to_string())
+    }
+
+    pub fn create_meeting_with_source(
+        &self,
+        id: String,
+        title: String,
+        source_type: String,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO meetings (id, title, start_time, status, tags_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'active', '[]', ?3, ?3)",
-            (&id, &title, &now),
+            "INSERT INTO meetings (
+                id, title, start_time, status, tags_json, source_type, sync_state, created_at, updated_at
+             )
+             VALUES (?1, ?2, ?3, 'active', '[]', ?4, 'pending', ?3, ?3)",
+            (&id, &title, &now, &source_type),
         )?;
         drop(conn);
         self.ensure_participant_for_speaker(id, "You".to_string())?;
@@ -879,6 +927,119 @@ impl Database {
             return Ok(Some(value));
         }
         Ok(None)
+    }
+
+    pub fn enqueue_sync_job(
+        &self,
+        table_name: String,
+        record_id: String,
+        operation: String,
+        payload: Option<String>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO sync_queue (
+                table_name, record_id, operation, payload, retry_count, state, last_error, created_at, updated_at
+             )
+             VALUES (?1, ?2, ?3, ?4, 0, 'pending', NULL, ?5, ?5)",
+            params![table_name, record_id, operation, payload, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_pending_sync_jobs(&self, limit: usize) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, table_name, record_id, operation, payload, retry_count, state, last_error, created_at, updated_at
+             FROM sync_queue
+             WHERE state IN ('pending', 'failed')
+             ORDER BY created_at ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            let payload_raw: Option<String> = row.get(4)?;
+            Ok(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "tableName": row.get::<_, String>(1)?,
+                "recordId": row.get::<_, String>(2)?,
+                "operation": row.get::<_, String>(3)?,
+                "payload": payload_raw
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .unwrap_or(serde_json::Value::Null),
+                "retryCount": row.get::<_, i64>(5)?,
+                "state": row.get::<_, String>(6)?,
+                "lastError": row.get::<_, Option<String>>(7)?,
+                "createdAt": row.get::<_, String>(8)?,
+                "updatedAt": row.get::<_, String>(9)?,
+            }))
+        })?;
+
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+
+        Ok(items)
+    }
+
+    pub fn mark_sync_job_processing(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE sync_queue
+             SET state = 'processing', updated_at = ?2
+             WHERE id = ?1",
+            params![id, chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_sync_job_completed(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE sync_queue
+             SET state = 'completed', last_error = NULL, updated_at = ?2
+             WHERE id = ?1",
+            params![id, chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_sync_job_failed(&self, id: i64, error: String) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE sync_queue
+             SET state = 'failed',
+                 retry_count = retry_count + 1,
+                 last_error = ?2,
+                 updated_at = ?3
+             WHERE id = ?1",
+            params![id, error, chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_meeting_sync_state(
+        &self,
+        meeting_id: String,
+        sync_state: String,
+        remote_meeting_id: Option<String>,
+        last_sync_error: Option<String>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE meetings
+             SET sync_state = ?2,
+                 remote_meeting_id = COALESCE(?3, remote_meeting_id),
+                 last_synced_at = ?4,
+                 last_sync_error = ?5,
+                 updated_at = ?4
+             WHERE id = ?1",
+            params![meeting_id, sync_state, remote_meeting_id, now, last_sync_error],
+        )?;
+        Ok(())
     }
 
     pub fn upsert_ai_job(
@@ -1576,6 +1737,7 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT m.id, m.title, m.start_time, m.end_time, m.status, m.summary, m.tags_json,
+                    m.source_type, m.remote_meeting_id, m.sync_state, m.last_synced_at, m.last_sync_error,
                     mas.overall_status,
                     aj.stage,
                     mas.updated_at,
@@ -1621,18 +1783,23 @@ impl Database {
                 "status": row.get::<_, String>(4)?,
                 "summary": row.get::<_, Option<String>>(5)?,
                 "tags": tags,
-                "aiOverallStatus": row.get::<_, Option<String>>(7)?.unwrap_or_else(|| "not_started".to_string()),
-                "aiStage": row.get::<_, Option<String>>(8)?,
-                "lastAiUpdatedAt": row.get::<_, Option<String>>(9)?,
-                "aiFailureMessage": row.get::<_, Option<String>>(10)?,
-                "taskCount": row.get::<_, i32>(11)?,
-                "speakerCount": row.get::<_, i32>(12)?,
-                "chunkCount": row.get::<_, i32>(13)?,
-                "linkedMeetingCount": row.get::<_, i32>(14)?,
-                "summaryReady": row.get::<_, i32>(15)? == 1,
-                "tasksReady": row.get::<_, i32>(16)? == 1,
-                "draftReady": row.get::<_, i32>(17)? == 1,
-                "memoryReady": row.get::<_, i32>(18)? == 1,
+                "sourceType": row.get::<_, String>(7)?,
+                "remoteMeetingId": row.get::<_, Option<String>>(8)?,
+                "syncState": row.get::<_, String>(9)?,
+                "lastSyncedAt": row.get::<_, Option<String>>(10)?,
+                "lastSyncError": row.get::<_, Option<String>>(11)?,
+                "aiOverallStatus": row.get::<_, Option<String>>(12)?.unwrap_or_else(|| "not_started".to_string()),
+                "aiStage": row.get::<_, Option<String>>(13)?,
+                "lastAiUpdatedAt": row.get::<_, Option<String>>(14)?,
+                "aiFailureMessage": row.get::<_, Option<String>>(15)?,
+                "taskCount": row.get::<_, i32>(16)?,
+                "speakerCount": row.get::<_, i32>(17)?,
+                "chunkCount": row.get::<_, i32>(18)?,
+                "linkedMeetingCount": row.get::<_, i32>(19)?,
+                "summaryReady": row.get::<_, i32>(20)? == 1,
+                "tasksReady": row.get::<_, i32>(21)? == 1,
+                "draftReady": row.get::<_, i32>(22)? == 1,
+                "memoryReady": row.get::<_, i32>(23)? == 1,
             }))
         })?;
         for row in rows {
@@ -1680,7 +1847,10 @@ impl Database {
 
         // Meeting metadata
         let meeting: serde_json::Value = conn.query_row(
-            "SELECT id, title, start_time, end_time, status, summary, tags_json FROM meetings WHERE id = ?1",
+            "SELECT id, title, start_time, end_time, status, summary, tags_json,
+                    source_type, remote_meeting_id, sync_state, last_synced_at, last_sync_error
+             FROM meetings
+             WHERE id = ?1",
             params![meeting_id.clone()],
             |row| {
                 let tags_raw: Option<String> = row.get(6)?;
@@ -1696,6 +1866,11 @@ impl Database {
                     "status": row.get::<_, String>(4)?,
                     "summary": row.get::<_, Option<String>>(5)?,
                     "tags": tags,
+                    "sourceType": row.get::<_, String>(7)?,
+                    "remoteMeetingId": row.get::<_, Option<String>>(8)?,
+                    "syncState": row.get::<_, String>(9)?,
+                    "lastSyncedAt": row.get::<_, Option<String>>(10)?,
+                    "lastSyncError": row.get::<_, Option<String>>(11)?,
                 }))
             },
         )?;
@@ -2591,6 +2766,34 @@ impl Database {
         }
 
         Ok(items)
+    }
+
+    pub fn get_integration_export_by_id(&self, export_id: String) -> Result<Option<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, meeting_id, provider, external_id, status, payload, created_at
+             FROM integration_exports
+             WHERE id = ?1",
+            params![export_id],
+            |row| {
+                let payload_raw: Option<String> = row.get(5)?;
+                let payload_json = payload_raw
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .unwrap_or_else(|| serde_json::json!({}));
+
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "meetingId": row.get::<_, String>(1)?,
+                    "provider": row.get::<_, String>(2)?,
+                    "externalId": row.get::<_, Option<String>>(3)?,
+                    "status": row.get::<_, String>(4)?,
+                    "payload": payload_json,
+                    "createdAt": row.get::<_, String>(6)?,
+                }))
+            },
+        )
+        .optional()
     }
 
     pub fn save_meeting_embedding(

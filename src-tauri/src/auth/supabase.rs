@@ -11,14 +11,17 @@ const AUTH_LAST_RECOVERY_EMAIL_KEY: &str = "auth_last_recovery_email";
 const AUTH_LAST_PASSWORD_RESET_REQUESTED_AT_KEY: &str = "auth_last_password_reset_requested_at";
 const AUTH_LAST_VERIFICATION_RESENT_AT_KEY: &str = "auth_last_verification_resent_at";
 
-const AUTH_CACHE_KEYS: [&str; 8] = [
+const AUTH_CACHE_KEYS: [&str; 11] = [
     "auth_user_id",
     "auth_user_email",
     "auth_display_name",
     "auth_plan_tier",
     "auth_account_status",
+    "auth_plan_code",
+    "auth_access_state",
     "auth_email_verified",
     "auth_last_sync_at",
+    "auth_billing_renewal_at",
     "auth_access_token_expires_at",
 ];
 
@@ -150,10 +153,11 @@ struct ErrorResponse {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 struct ProfileRow {
     id: Option<String>,
-    email: Option<String>,
-    display_name: Option<String>,
-    plan_tier: Option<String>,
-    account_status: Option<String>,
+    billing_email: Option<String>,
+    full_name: Option<String>,
+    plan_code: Option<String>,
+    access_state: Option<String>,
+    current_period_end: Option<String>,
 }
 
 pub fn load_env_value(keys: &[&str]) -> Option<String> {
@@ -221,6 +225,22 @@ fn normalize_plan_tier(plan_tier: &str) -> String {
         "premium" => "premium".to_string(),
         "business" => "business".to_string(),
         _ => "free".to_string(),
+    }
+}
+
+fn plan_code_to_plan_tier(plan_code: &str) -> String {
+    match plan_code.trim().to_ascii_lowercase().as_str() {
+        "pro_trial" | "pro_monthly" => "premium".to_string(),
+        _ => "free".to_string(),
+    }
+}
+
+fn access_state_to_account_status(access_state: &str) -> String {
+    match access_state.trim().to_ascii_lowercase().as_str() {
+        "trialing" => "trialing".to_string(),
+        "active" => "active".to_string(),
+        "past_due" => "past_due".to_string(),
+        _ => "inactive".to_string(),
     }
 }
 
@@ -387,7 +407,7 @@ async fn fetch_profile(access_token: &str, user: &SupabaseUser) -> Result<Option
     let client = build_client()?;
     let base = rest_base_url()?;
     let url = format!(
-        "{}/profiles?id=eq.{}&select=id,email,display_name,plan_tier,account_status",
+        "{}/profiles?id=eq.{}&select=id,billing_email,full_name,plan_code,access_state,current_period_end",
         base, user.id
     );
 
@@ -423,10 +443,10 @@ async fn try_upsert_profile(
 
     let body = serde_json::json!({
         "id": user.id,
-        "email": user.email.clone().unwrap_or_default(),
-        "display_name": display_name,
-        "plan_tier": "free",
-        "account_status": "active",
+        "billing_email": user.email.clone().unwrap_or_default(),
+        "full_name": display_name,
+        "plan_code": "none",
+        "access_state": "no_plan",
     });
 
     let response = bearer_headers(client.post(url), access_token)?
@@ -746,6 +766,7 @@ pub fn signed_out_status() -> AuthStatus {
 
 pub fn clear_auth_session(db: &Database) -> Result<(), String> {
     clear_refresh_token_only();
+    crate::workspace_sync::clear_access_token();
 
     for key in AUTH_CACHE_KEYS {
         db.set_setting(key.to_string(), String::new())
@@ -782,30 +803,53 @@ async fn finalize_session(db: &Database, session: SessionResponse) -> Result<Aut
     let _ = try_upsert_profile(&access_token, &user, display_name.as_deref()).await;
     let profile = fetch_profile(&access_token, &user).await.ok().flatten();
 
+    crate::workspace_sync::save_access_token(&access_token)?;
+
+    let bootstrap = crate::workspace_sync::refresh_bootstrap(db).await.ok();
+    let live_display_name = bootstrap
+        .as_ref()
+        .and_then(|snapshot| snapshot.user.display_name.clone())
+        .or_else(|| profile.as_ref().and_then(|row| row.full_name.clone()))
+        .or(display_name);
+    let plan_code = bootstrap
+        .as_ref()
+        .and_then(|snapshot| snapshot.profile.plan_code.clone())
+        .or_else(|| profile.as_ref().and_then(|row| row.plan_code.clone()))
+        .unwrap_or_else(|| "none".to_string());
+    let access_state = bootstrap
+        .as_ref()
+        .and_then(|snapshot| snapshot.profile.access_state.clone())
+        .or_else(|| profile.as_ref().and_then(|row| row.access_state.clone()))
+        .unwrap_or_else(|| "no_plan".to_string());
+    let renewal_at = bootstrap
+        .as_ref()
+        .and_then(|snapshot| snapshot.profile.current_period_end.clone())
+        .or_else(|| profile.as_ref().and_then(|row| row.current_period_end.clone()));
+
     let status = AuthStatus {
         authenticated: true,
         user: Some(AuthUser {
             id: user.id.clone(),
             email: email.clone(),
-            display_name: profile
-                .as_ref()
-                .and_then(|row| row.display_name.clone())
-                .or(display_name),
+            display_name: live_display_name,
         }),
-        plan_tier: profile
-            .as_ref()
-            .and_then(|row| row.plan_tier.clone())
-            .unwrap_or_else(|| "free".to_string()),
-        account_status: profile
-            .as_ref()
-            .and_then(|row| row.account_status.clone())
-            .unwrap_or_else(|| "active".to_string()),
+        plan_tier: plan_code_to_plan_tier(&plan_code),
+        account_status: access_state_to_account_status(&access_state),
         email_verified,
         source: "live".to_string(),
     };
 
     crate::auth::store::save_secret(SUPABASE_REFRESH_KEY, &refresh_token)?;
     cache_auth_status(db, &status)?;
+    db.set_setting("auth_plan_code".to_string(), plan_code)
+        .map_err(|error| error.to_string())?;
+    db.set_setting("auth_access_state".to_string(), access_state)
+        .map_err(|error| error.to_string())?;
+    db.set_setting(
+        "auth_billing_renewal_at".to_string(),
+        renewal_at.unwrap_or_default(),
+    )
+    .map_err(|error| error.to_string())?;
 
     if let Some(expires_in) = session.expires_in {
         db.set_setting(

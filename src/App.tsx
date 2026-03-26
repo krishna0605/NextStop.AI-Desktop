@@ -1271,7 +1271,16 @@ function App() {
       const id = crypto.randomUUID();
       let meetLaunchUrl: string | null = null;
 
-      await invoke('create_meeting', { id, title });
+      await invoke('create_meeting', {
+        id,
+        title,
+        sourceType:
+          sessionMode === 'instant_google_meet'
+            ? 'google_meet'
+            : sessionMode === 'quick_local_notes'
+              ? 'quick_notes'
+              : 'browser_tab',
+      });
       createdMeetingId = id;
 
       if (tags.length > 0) {

@@ -16,6 +16,7 @@ pub mod local;
 pub mod screen;
 pub mod setup;
 pub mod tray;
+pub mod workspace_sync;
 
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, WindowEvent};

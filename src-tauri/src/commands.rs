@@ -1329,13 +1329,17 @@ pub async fn get_account_profile(
 }
 
 #[tauri::command]
-pub fn create_meeting(
+pub async fn create_meeting(
     app: AppHandle,
     db: State<'_, Database>,
     id: String,
     title: String,
+    source_type: String,
 ) -> Result<(), String> {
-    db.create_meeting(id.clone(), title).map_err(|e| e.to_string())?;
+    db.create_meeting_with_source(id.clone(), title, source_type.clone())
+        .map_err(|e| e.to_string())?;
+    let _ = crate::workspace_sync::enqueue_meeting_upsert(&db, &id, &source_type);
+    let _ = crate::workspace_sync::process_sync_queue(&db).await;
     let _ = persist_meeting_archive(&db, &id);
     let _ = app.emit(
         "meetings_changed",
@@ -1565,6 +1569,8 @@ pub async fn queue_post_meeting_analysis(
         let artifacts =
             crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await?;
         apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+        let _ = crate::workspace_sync::enqueue_meeting_outputs(&db, &meeting_id);
+        let _ = crate::workspace_sync::process_sync_queue(&db).await;
     }
 
     let payload = db
@@ -1655,6 +1661,8 @@ pub async fn get_ai_job_status(
             crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await;
         if let Ok(artifacts) = artifacts {
             apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+            let _ = crate::workspace_sync::enqueue_meeting_outputs(&db, &meeting_id);
+            let _ = crate::workspace_sync::process_sync_queue(&db).await;
             let _ = app.emit(
                 "meetings_changed",
                 serde_json::json!({
@@ -1695,6 +1703,8 @@ pub async fn apply_ai_artifacts_to_meeting(
     let artifacts =
         crate::api::ai_gateway::fetch_ai_artifacts(&db, &gateway_session, &meeting_id).await?;
     apply_ai_artifact_bundle(&db, &meeting_id, &artifacts)?;
+    let _ = crate::workspace_sync::enqueue_meeting_outputs(&db, &meeting_id);
+    let _ = crate::workspace_sync::process_sync_queue(&db).await;
 
     let _ = app.emit(
         "meetings_changed",
@@ -2173,7 +2183,7 @@ pub fn update_meeting_tags(
 }
 
 #[tauri::command]
-pub fn end_meeting(
+pub async fn end_meeting(
     app: AppHandle,
     db: State<'_, Database>,
     meeting_id: String,
@@ -2203,6 +2213,8 @@ pub fn end_meeting(
     }
 
     let _ = persist_meeting_archive(&db, &meeting_id);
+    let _ = crate::workspace_sync::enqueue_meeting_status(&db, &meeting_id, "processing");
+    let _ = crate::workspace_sync::process_sync_queue(&db).await;
 
     let _ = app.emit(
         "meetings_changed",
@@ -2826,14 +2838,16 @@ pub async fn export_to_notion(
             });
 
             db.save_integration_export(
-                export_id,
-                meeting_id,
+                export_id.clone(),
+                meeting_id.clone(),
                 "notion".to_string(),
                 result.external_id.clone(),
                 "success".to_string(),
                 payload.to_string(),
             )
             .map_err(|e| e.to_string())?;
+            let _ = crate::workspace_sync::enqueue_export_sync(&db, &meeting_id, &export_id);
+            let _ = crate::workspace_sync::process_sync_queue(&db).await;
 
             let _ = app.emit("notion_sync_history_changed", ());
 
@@ -2859,14 +2873,16 @@ pub async fn export_to_notion(
             });
 
             db.save_integration_export(
-                export_id,
-                meeting_id,
+                export_id.clone(),
+                meeting_id.clone(),
                 "notion".to_string(),
                 None,
                 "failed".to_string(),
                 payload.to_string(),
             )
             .map_err(|e| e.to_string())?;
+            let _ = crate::workspace_sync::enqueue_export_sync(&db, &meeting_id, &export_id);
+            let _ = crate::workspace_sync::process_sync_queue(&db).await;
 
             let _ = app.emit("notion_sync_history_changed", ());
             Err(error)
