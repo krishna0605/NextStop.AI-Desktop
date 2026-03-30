@@ -805,7 +805,13 @@ async fn finalize_session(db: &Database, session: SessionResponse) -> Result<Aut
 
     crate::workspace_sync::save_access_token(&access_token)?;
 
-    let bootstrap = crate::workspace_sync::refresh_bootstrap(db).await.ok();
+    let bootstrap = match crate::workspace_sync::refresh_bootstrap(db).await {
+        Ok(snapshot) => Some(snapshot),
+        Err(error) => {
+            let _ = db.set_setting("workspace_sync_last_error".to_string(), error);
+            None
+        }
+    };
     let live_display_name = bootstrap
         .as_ref()
         .and_then(|snapshot| snapshot.user.display_name.clone())

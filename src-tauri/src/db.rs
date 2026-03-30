@@ -78,6 +78,7 @@ impl Database {
                 summary TEXT,
                 tags_json TEXT,
                 source_type TEXT NOT NULL DEFAULT 'browser_tab',
+                owner_user_id TEXT,
                 remote_meeting_id TEXT,
                 sync_state TEXT NOT NULL DEFAULT 'local_only',
                 last_synced_at DATETIME,
@@ -98,6 +99,9 @@ impl Database {
                 "ALTER TABLE meetings ADD COLUMN source_type TEXT NOT NULL DEFAULT 'browser_tab'",
                 [],
             )?;
+        }
+        if !Self::has_column(&conn, "meetings", "owner_user_id")? {
+            conn.execute("ALTER TABLE meetings ADD COLUMN owner_user_id TEXT", [])?;
         }
         if !Self::has_column(&conn, "meetings", "remote_meeting_id")? {
             conn.execute("ALTER TABLE meetings ADD COLUMN remote_meeting_id TEXT", [])?;
@@ -561,12 +565,20 @@ impl Database {
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
+        let owner_user_id: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'auth_user_id'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .filter(|value: &String| !value.trim().is_empty());
         conn.execute(
             "INSERT INTO meetings (
-                id, title, start_time, status, tags_json, source_type, sync_state, created_at, updated_at
+                id, title, start_time, status, tags_json, source_type, owner_user_id, sync_state, created_at, updated_at
              )
-             VALUES (?1, ?2, ?3, 'active', '[]', ?4, 'pending', ?3, ?3)",
-            (&id, &title, &now, &source_type),
+             VALUES (?1, ?2, ?3, 'active', '[]', ?4, ?5, 'pending', ?3, ?3)",
+            (&id, &title, &now, &source_type, &owner_user_id),
         )?;
         drop(conn);
         self.ensure_participant_for_speaker(id, "You".to_string())?;
@@ -938,6 +950,34 @@ impl Database {
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
+        let existing_id: Option<i64> = conn
+            .query_row(
+                "SELECT id
+                 FROM sync_queue
+                 WHERE record_id = ?1
+                   AND operation = ?2
+                   AND state IN ('pending', 'processing', 'failed')
+                 ORDER BY id DESC
+                 LIMIT 1",
+                params![record_id.clone(), operation.clone()],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if let Some(existing_id) = existing_id {
+            conn.execute(
+                "UPDATE sync_queue
+                 SET table_name = ?2,
+                     payload = ?3,
+                     state = CASE WHEN state = 'processing' THEN state ELSE 'pending' END,
+                     last_error = NULL,
+                     updated_at = ?4
+                 WHERE id = ?1",
+                params![existing_id, table_name, payload, now],
+            )?;
+            return Ok(());
+        }
+
         conn.execute(
             "INSERT INTO sync_queue (
                 table_name, record_id, operation, payload, retry_count, state, last_error, created_at, updated_at
@@ -995,6 +1035,19 @@ impl Database {
         Ok(())
     }
 
+    pub fn revive_stale_processing_jobs(&self, stale_before_rfc3339: String) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE sync_queue
+             SET state = 'failed',
+                 last_error = COALESCE(last_error, 'Sync job was interrupted and has been rescheduled.'),
+                 updated_at = ?2
+             WHERE state = 'processing'
+               AND updated_at < ?1",
+            params![stale_before_rfc3339, chrono::Utc::now().to_rfc3339()],
+        )
+    }
+
     pub fn mark_sync_job_completed(&self, id: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -1040,6 +1093,92 @@ impl Database {
             params![meeting_id, sync_state, remote_meeting_id, now, last_sync_error],
         )?;
         Ok(())
+    }
+
+    pub fn claim_unowned_meetings_for_user(&self, user_id: String) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE meetings
+             SET owner_user_id = ?1
+             WHERE owner_user_id IS NULL",
+            params![user_id],
+        )
+    }
+
+    pub fn list_legacy_output_candidate_meeting_ids(
+        &self,
+        user_id: String,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT m.id
+             FROM meetings m
+             WHERE m.deleted_at IS NULL
+               AND COALESCE(m.owner_user_id, '') = ?1
+               AND m.remote_meeting_id IS NULL
+               AND m.status = 'completed'
+               AND (
+                    COALESCE(NULLIF(TRIM(m.summary), ''), NULL) IS NOT NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM meeting_synthesis ms
+                        WHERE ms.meeting_id = m.id
+                          AND (
+                            COALESCE(NULLIF(TRIM(ms.summary_short), ''), NULL) IS NOT NULL
+                            OR COALESCE(NULLIF(TRIM(ms.summary_full), ''), NULL) IS NOT NULL
+                          )
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM meeting_ai_targets mat
+                        WHERE mat.meeting_id = m.id
+                          AND mat.target = 'summary'
+                          AND mat.artifact_state IN ('ready', 'cached', 'regenerated')
+                    )
+               )
+             ORDER BY m.start_time DESC
+             LIMIT ?2",
+        )?;
+
+        let rows = stmt.query_map(params![user_id, limit as i64], |row| row.get::<_, String>(0))?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
+    pub fn list_legacy_shell_candidate_meeting_ids(
+        &self,
+        user_id: String,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT m.id
+             FROM meetings m
+             WHERE m.deleted_at IS NULL
+               AND COALESCE(m.owner_user_id, '') = ?1
+               AND m.remote_meeting_id IS NULL
+               AND m.status IN ('active', 'completed')
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM sync_queue sq
+                   WHERE sq.record_id = m.id
+                     AND sq.operation = 'meeting_outputs'
+                     AND sq.state IN ('pending', 'processing', 'failed')
+               )
+             ORDER BY m.start_time DESC
+             LIMIT ?2",
+        )?;
+
+        let rows = stmt.query_map(params![user_id, limit as i64], |row| row.get::<_, String>(0))?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
     }
 
     pub fn upsert_ai_job(

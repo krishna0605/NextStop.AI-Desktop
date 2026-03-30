@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 const SUPABASE_ACCESS_KEY: &str = "supabase_access_token";
 const DEVICE_ID_SETTING: &str = "workspace_device_id";
+const WORKSPACE_SYNC_LAST_ERROR_KEY: &str = "workspace_sync_last_error";
+const WORKSPACE_SYNC_LAST_RECOVERY_AT_KEY: &str = "workspace_sync_last_recovery_at";
+const BACKFILL_BATCH_SIZE: usize = 50;
+const STALE_PROCESSING_WINDOW_MINUTES: i64 = 15;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -275,6 +279,65 @@ fn build_sync_metadata(detail: &serde_json::Value, transcript_storage: &str) -> 
     })
 }
 
+fn set_sync_error(db: &Database, message: &str) {
+    let _ = db.set_setting(
+        WORKSPACE_SYNC_LAST_ERROR_KEY.to_string(),
+        message.trim().to_string(),
+    );
+}
+
+fn clear_sync_error(db: &Database) {
+    let _ = db.set_setting(WORKSPACE_SYNC_LAST_ERROR_KEY.to_string(), String::new());
+}
+
+async fn ensure_sync_authenticated(db: &Database) -> Result<(), String> {
+    if load_access_token().is_ok() {
+        return Ok(());
+    }
+
+    crate::auth::supabase::refresh_auth_session(db)
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("Desktop sync could not refresh the session: {error}"))
+}
+
+fn current_auth_user_id(db: &Database) -> Result<Option<String>, String> {
+    db.get_setting("auth_user_id".to_string())
+        .map_err(|error| error.to_string())
+        .map(|value| value.filter(|item| !item.trim().is_empty()))
+}
+
+fn reconcile_legacy_meeting_sync(db: &Database, user_id: &str) -> Result<(), String> {
+    db.claim_unowned_meetings_for_user(user_id.to_string())
+        .map_err(|error| error.to_string())?;
+
+    let output_candidates = db
+        .list_legacy_output_candidate_meeting_ids(user_id.to_string(), BACKFILL_BATCH_SIZE)
+        .map_err(|error| error.to_string())?;
+    for meeting_id in output_candidates {
+        let _ = enqueue_meeting_outputs(db, &meeting_id);
+    }
+
+    let shell_candidates = db
+        .list_legacy_shell_candidate_meeting_ids(user_id.to_string(), BACKFILL_BATCH_SIZE)
+        .map_err(|error| error.to_string())?;
+    for meeting_id in shell_candidates {
+        let detail = db
+            .get_meeting_detail(meeting_id.clone())
+            .map_err(|error| error.to_string())?;
+        let source_type = as_string(detail["meeting"].get("sourceType"))
+            .unwrap_or_else(|| "browser_tab".to_string());
+        let _ = enqueue_meeting_upsert(db, &meeting_id, &source_type);
+    }
+
+    let _ = db.set_setting(
+        WORKSPACE_SYNC_LAST_RECOVERY_AT_KEY.to_string(),
+        chrono::Utc::now().to_rfc3339(),
+    );
+
+    Ok(())
+}
+
 fn local_status_to_shared(status: &str) -> String {
     match status {
         "active" => "capturing".to_string(),
@@ -396,7 +459,9 @@ pub async fn refresh_bootstrap(db: &Database) -> Result<DesktopBootstrapResponse
         .await
         .map_err(|error| format!("Failed to parse desktop bootstrap: {error}"))?;
     cache_bootstrap(db, &bootstrap)?;
-    let _ = ensure_device_registered(db).await;
+    ensure_device_registered(db).await?;
+    reconcile_legacy_meeting_sync(db, &bootstrap.user.id)?;
+    clear_sync_error(db);
     Ok(bootstrap)
 }
 
@@ -734,9 +799,24 @@ async fn sync_meeting_outputs_impl(
 }
 
 pub async fn process_sync_queue(db: &Database) -> Result<(), String> {
-    if backend_base_url().is_none() || load_access_token().is_err() {
-        return Ok(());
+    if backend_base_url().is_none() {
+        let error = "Desktop sync is blocked because NEXTSTOP_BACKEND_URL is not configured.";
+        set_sync_error(db, error);
+        return Err(error.to_string());
     }
+
+    ensure_sync_authenticated(db).await.inspect_err(|error| {
+        set_sync_error(db, error);
+    })?;
+
+    if let Some(user_id) = current_auth_user_id(db)? {
+        reconcile_legacy_meeting_sync(db, &user_id)?;
+    }
+
+    let stale_before =
+        (chrono::Utc::now() - chrono::Duration::minutes(STALE_PROCESSING_WINDOW_MINUTES))
+            .to_rfc3339();
+    let _ = db.revive_stale_processing_jobs(stale_before);
 
     let jobs = db
         .list_pending_sync_jobs(20)
@@ -784,6 +864,7 @@ pub async fn process_sync_queue(db: &Database) -> Result<(), String> {
             Ok(_) => {
                 db.mark_sync_job_completed(id)
                     .map_err(|error| error.to_string())?;
+                clear_sync_error(db);
             }
             Err(error) => {
                 let _ = db.update_meeting_sync_state(
@@ -792,6 +873,7 @@ pub async fn process_sync_queue(db: &Database) -> Result<(), String> {
                     None,
                     Some(error.clone()),
                 );
+                set_sync_error(db, &error);
                 db.mark_sync_job_failed(id, error)
                     .map_err(|db_error| db_error.to_string())?;
             }

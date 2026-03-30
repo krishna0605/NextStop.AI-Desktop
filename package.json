@@ -12,7 +12,8 @@
     "test:gateway": "npm --prefix gateway run test",
     "verify": "npm run test:web && npm run test:rust && npm run test:gateway",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:dev:hidden": "powershell -NoProfile -Command \"Start-Process powershell -WorkingDirectory '.' -ArgumentList '-NoProfile','-Command','npm run tauri dev' -WindowStyle Hidden\""
   },
   "dependencies": {
     "@base-ui/react": "^1.2.0",

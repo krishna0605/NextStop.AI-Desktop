@@ -22,7 +22,6 @@
         "decorations": true,
         "transparent": false,
         "contentProtected": false,
-        "additionalBrowserArgs": "--disable-gpu --disable-gpu-compositing --disable-direct-composition",
         "alwaysOnTop": false,
         "skipTaskbar": false,
         "visible": true,

@@ -70,8 +70,7 @@ struct RawCaptureProcessInfo {
     command_line: Option<String>,
 }
 
-const SOFTWARE_RENDER_ARGS: &str =
-    "--disable-gpu --disable-gpu-compositing --disable-direct-composition";
+const SOFTWARE_RENDER_ARGS: &str = "";
 
 #[cfg(target_os = "windows")]
 mod platform {
@@ -165,7 +164,6 @@ mod platform {
         .resizable(true)
         .focused(true)
         .content_protected(false)
-        .additional_browser_args(SOFTWARE_RENDER_ARGS)
         .data_directory(data_directory)
         .build()
         .map_err(|error| error.to_string())?;
