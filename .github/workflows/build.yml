@@ -94,6 +94,20 @@ jobs:
       - name: Gateway route tests
         run: npm --prefix gateway run test
 
+      # ort-sys (ONNX runtime for fastembed) symlinks its DLLs into target
+      # subfolders when Developer Mode is on, as on hosted runners, and its
+      # build script panics if `examples`/`deps` do not exist yet.
+      - name: Prepare ONNX runtime DLL folders
+        shell: pwsh
+        run: |
+          foreach ($profile in 'debug', 'release') {
+            foreach ($base in "src-tauri/target/$profile", "src-tauri/target/$profile/build") {
+              foreach ($sub in 'examples', 'deps') {
+                New-Item -ItemType Directory -Force -Path "$base/$sub" | Out-Null
+              }
+            }
+          }
+
       - name: Cargo test
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
