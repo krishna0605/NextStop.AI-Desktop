@@ -44,7 +44,8 @@ pub fn google_client_id() -> String {
 }
 
 fn clear_google_refresh_token_backup(db: &Database) -> Result<(), String> {
-    db.set_setting(GOOGLE_REFRESH_TOKEN_BACKUP_KEY.to_string(), String::new())
+    // Remove the legacy plaintext row entirely rather than leaving it blank.
+    db.delete_setting(GOOGLE_REFRESH_TOKEN_BACKUP_KEY.to_string())
         .map_err(|e| e.to_string())
 }
 

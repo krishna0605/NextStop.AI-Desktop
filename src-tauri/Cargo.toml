@@ -60,6 +60,7 @@ ort = { version = "2.0.0-rc.11", features = ["download-binaries"], optional = tr
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots", "connect"] }
 futures-util = "0.3.32"
 tauri-plugin-deep-link = "2.4.7"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
