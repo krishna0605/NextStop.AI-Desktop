@@ -503,11 +503,16 @@ async fn fetch_page(
 }
 
 async fn fetch_all_remote_meetings(db: &Database, user_id: &str) -> Result<Vec<serde_json::Value>, String> {
+    const SIGN_IN_AGAIN: &str = "Sign in again with Google to sync your meetings.";
+    // No saved session (e.g. first run after an upgrade, or a cleared
+    // credential store) means the user has to sign in once more.
     let mut token = match crate::workspace_sync::load_access_token() {
         Ok(token) => token,
         Err(_) => {
-            crate::auth::supabase::refresh_auth_session(db).await?;
-            crate::workspace_sync::load_access_token()?
+            crate::auth::supabase::refresh_auth_session(db)
+                .await
+                .map_err(|_| SIGN_IN_AGAIN.to_string())?;
+            crate::workspace_sync::load_access_token().map_err(|_| SIGN_IN_AGAIN.to_string())?
         }
     };
     let mut refreshed = false;
@@ -527,10 +532,10 @@ async fn fetch_all_remote_meetings(db: &Database, user_id: &str) -> Result<Vec<s
                 refreshed = true;
                 crate::auth::supabase::refresh_auth_session(db)
                     .await
-                    .map_err(|_| "Your sign-in expired. Sign in again to sync meetings.".to_string())?;
-                token = crate::workspace_sync::load_access_token()?;
+                    .map_err(|_| SIGN_IN_AGAIN.to_string())?;
+                token = crate::workspace_sync::load_access_token().map_err(|_| SIGN_IN_AGAIN.to_string())?;
             }
-            Err(_) => return Err("Your sign-in expired. Sign in again to sync meetings.".into()),
+            Err(_) => return Err(SIGN_IN_AGAIN.into()),
         }
     }
 }
