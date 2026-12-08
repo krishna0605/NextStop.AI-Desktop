@@ -45,12 +45,14 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "Found forbidden Gemini secret env name in source." }
           git grep -n "GOCSPX-" -- src-tauri/src
           if ($LASTEXITCODE -eq 0) { throw "Found a Google OAuth client secret literal in source." }
+          exit 0
 
       - name: Guard against Deepgram secret regressions
         shell: pwsh
         run: |
           git grep -n "deepgram_api_key: Some" -- src-tauri/src
           if ($LASTEXITCODE -eq 0) { throw "Found forbidden Deepgram default key assignment in source." }
+          exit 0
 
       - name: Guard against plaintext provider-key storage regressions
         shell: pwsh
@@ -61,6 +63,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "Found forbidden OpenAI config persistence field in source." }
           git grep -n '"openai_api_key" =>' -- src-tauri/src/config.rs
           if ($LASTEXITCODE -eq 0) { throw "Found forbidden OpenAI config persistence setter in source." }
+          exit 0
 
       - name: Guard against Google refresh-token fallback regressions
         shell: pwsh
@@ -69,6 +72,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "Found forbidden Google refresh-token backup fallback error path in source." }
           git grep -n 'Secure storage save failed, using DB fallback for refresh token' -- src-tauri/src/integrations/google_auth.rs
           if ($LASTEXITCODE -eq 0) { throw "Found forbidden Google refresh-token DB fallback log path in source." }
+          exit 0
 
       - name: Guard against disabled Tauri CSP regressions
         shell: pwsh
