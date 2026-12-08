@@ -133,8 +133,16 @@ fn build_segments(
             } else {
                 transcript
             },
-            start_time_ms: alt.words.first().map(|word| word.start * 1000.0).unwrap_or(0.0),
-            end_time_ms: alt.words.last().map(|word| word.end * 1000.0).unwrap_or(0.0),
+            start_time_ms: alt
+                .words
+                .first()
+                .map(|word| word.start * 1000.0)
+                .unwrap_or(0.0),
+            end_time_ms: alt
+                .words
+                .last()
+                .map(|word| word.end * 1000.0)
+                .unwrap_or(0.0),
         }];
     }
 
@@ -142,8 +150,16 @@ fn build_segments(
         return vec![TranscriptSegment {
             speaker_key: dominant_remote_speaker(&alt.words),
             transcript,
-            start_time_ms: alt.words.first().map(|word| word.start * 1000.0).unwrap_or(0.0),
-            end_time_ms: alt.words.last().map(|word| word.end * 1000.0).unwrap_or(0.0),
+            start_time_ms: alt
+                .words
+                .first()
+                .map(|word| word.start * 1000.0)
+                .unwrap_or(0.0),
+            end_time_ms: alt
+                .words
+                .last()
+                .map(|word| word.end * 1000.0)
+                .unwrap_or(0.0),
         }];
     }
 
@@ -215,8 +231,16 @@ fn build_segments(
         return vec![TranscriptSegment {
             speaker_key: dominant_remote_speaker(&alt.words),
             transcript,
-            start_time_ms: alt.words.first().map(|word| word.start * 1000.0).unwrap_or(0.0),
-            end_time_ms: alt.words.last().map(|word| word.end * 1000.0).unwrap_or(0.0),
+            start_time_ms: alt
+                .words
+                .first()
+                .map(|word| word.start * 1000.0)
+                .unwrap_or(0.0),
+            end_time_ms: alt
+                .words
+                .last()
+                .map(|word| word.end * 1000.0)
+                .unwrap_or(0.0),
         }];
     }
 
@@ -333,10 +357,14 @@ impl DeepgramClient {
                                                             let db = app_em
                                                                 .state::<crate::db::Database>();
 
-                                                            for segment in
-                                                                build_segments(ch_idx, alt, is_final)
-                                                            {
-                                                                if segment.transcript.trim().is_empty() {
+                                                            for segment in build_segments(
+                                                                ch_idx, alt, is_final,
+                                                            ) {
+                                                                if segment
+                                                                    .transcript
+                                                                    .trim()
+                                                                    .is_empty()
+                                                                {
                                                                     continue;
                                                                 }
 
@@ -352,10 +380,11 @@ impl DeepgramClient {
                                                                         value["id"].as_str()
                                                                     })
                                                                     .map(|value| value.to_string());
-                                                                let speaker_label = safe_speaker_label(
-                                                                    participant.as_ref(),
-                                                                    &segment.speaker_key,
-                                                                );
+                                                                let speaker_label =
+                                                                    safe_speaker_label(
+                                                                        participant.as_ref(),
+                                                                        &segment.speaker_key,
+                                                                    );
 
                                                                 let chunk_id =
                                                                     Uuid::new_v4().to_string();
@@ -386,7 +415,8 @@ impl DeepgramClient {
                                                                         .as_str()
                                                                         .unwrap_or(REMOTE_FALLBACK_SPEAKER_KEY)
                                                                         .to_string();
-                                                                    let transcript = payload["content"]
+                                                                    let transcript = payload
+                                                                        ["content"]
                                                                         .as_str()
                                                                         .unwrap_or_default()
                                                                         .to_string();
@@ -402,11 +432,11 @@ impl DeepgramClient {
                                                                         );
 
                                                                     let intel_ref = app_em.state::<std::sync::Mutex<crate::engine::intelligence::IntelligenceEngine>>();
-                                                                    let speaker_clone =
-                                                                        payload["speaker_label"]
-                                                                            .as_str()
-                                                                            .unwrap_or("Person")
-                                                                            .to_string();
+                                                                    let speaker_clone = payload
+                                                                        ["speaker_label"]
+                                                                        .as_str()
+                                                                        .unwrap_or("Person")
+                                                                        .to_string();
                                                                     drop(intel_ref.lock().map(
                                                                         |engine| {
                                                                             engine.feed(

@@ -65,7 +65,15 @@ fn upsert_ai_job_record(
 fn replace_meeting_ai_targets(
     db: &Database,
     meeting_id: &str,
-    targets: Vec<(String, String, String, String, Option<String>, Option<String>, Option<String>)>,
+    targets: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )>,
 ) -> Result<(), String> {
     db.replace_meeting_ai_targets(meeting_id.to_string(), targets)
         .map_err(|e| e.to_string())
@@ -157,7 +165,9 @@ fn apply_ai_job_snapshot(
         vec![
             (
                 "summary".to_string(),
-                job.summary_status.clone().unwrap_or_else(|| "idle".to_string()),
+                job.summary_status
+                    .clone()
+                    .unwrap_or_else(|| "idle".to_string()),
                 if job.summary_status.as_deref() == Some("failed") {
                     "failed".to_string()
                 } else if job.cache_hit {
@@ -182,7 +192,9 @@ fn apply_ai_job_snapshot(
             ),
             (
                 "action_items".to_string(),
-                job.tasks_status.clone().unwrap_or_else(|| "idle".to_string()),
+                job.tasks_status
+                    .clone()
+                    .unwrap_or_else(|| "idle".to_string()),
                 if job.tasks_status.as_deref() == Some("failed") {
                     "failed".to_string()
                 } else if job.cache_hit {
@@ -275,14 +287,26 @@ fn apply_ai_artifact_bundle(
         artifacts.summary_short.clone(),
         artifacts.summary_full.clone(),
         artifacts.executive_bullets.clone(),
-        artifacts.email_draft.as_ref().map(|draft| draft.subject.clone()),
-        artifacts.email_draft.as_ref().map(|draft| draft.body.clone()),
+        artifacts
+            .email_draft
+            .as_ref()
+            .map(|draft| draft.subject.clone()),
+        artifacts
+            .email_draft
+            .as_ref()
+            .map(|draft| draft.body.clone()),
         Some(artifacts.meta.extraction_model.clone()),
         Some(artifacts.meta.synthesis_model.clone()),
         Some(artifacts.meta.prompt_version.clone()),
         artifacts.meta.token_estimate.map(|value| value as i64),
-        artifacts.meta.extraction_token_estimate.map(|value| value as i64),
-        artifacts.meta.synthesis_token_estimate.map(|value| value as i64),
+        artifacts
+            .meta
+            .extraction_token_estimate
+            .map(|value| value as i64),
+        artifacts
+            .meta
+            .synthesis_token_estimate
+            .map(|value| value as i64),
         artifacts.meta.cost_estimate,
     )
     .map_err(|e| e.to_string())?;
@@ -411,7 +435,10 @@ fn apply_ai_artifact_bundle(
         Some(artifacts.meta.extraction_model.clone()),
         Some(artifacts.meta.synthesis_model.clone()),
         artifacts.embedding_model.clone(),
-        artifacts.failure.as_ref().and_then(|failure| failure.error_code.clone()),
+        artifacts
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.error_code.clone()),
         artifacts
             .failure
             .as_ref()
@@ -427,12 +454,20 @@ fn apply_ai_artifact_bundle(
         artifacts
             .diagnostics
             .as_ref()
-            .and_then(|value| value.get("userMessage").or_else(|| value.get("user_message")))
+            .and_then(|value| {
+                value
+                    .get("userMessage")
+                    .or_else(|| value.get("user_message"))
+            })
             .and_then(|value| value.as_str().map(|item| item.to_string())),
         artifacts
             .diagnostics
             .as_ref()
-            .and_then(|value| value.get("correlationId").or_else(|| value.get("correlation_id")))
+            .and_then(|value| {
+                value
+                    .get("correlationId")
+                    .or_else(|| value.get("correlation_id"))
+            })
             .and_then(|value| value.as_str().map(|item| item.to_string())),
         artifacts.capabilities.clone(),
         artifacts.diagnostics_summary.clone(),
@@ -613,8 +648,8 @@ fn meeting_documents_root() -> Result<PathBuf, String> {
         return Ok(root);
     }
 
-    let documents =
-        dirs::document_dir().ok_or_else(|| "Failed to resolve the user's Documents folder.".to_string())?;
+    let documents = dirs::document_dir()
+        .ok_or_else(|| "Failed to resolve the user's Documents folder.".to_string())?;
     Ok(documents.join("NextStop AI").join("Meetings"))
 }
 
@@ -730,10 +765,7 @@ fn persist_meeting_archive(db: &Database, meeting_id: &str) -> Result<serde_json
         .ok_or_else(|| "Failed to load saved meeting archive metadata.".to_string())
 }
 
-fn persist_markdown_export(
-    db: &Database,
-    meeting_id: &str,
-) -> Result<(String, String), String> {
+fn persist_markdown_export(db: &Database, meeting_id: &str) -> Result<(String, String), String> {
     let archive_dir = ensure_meeting_archive_dir(meeting_id)?;
     let markdown = db
         .export_meeting_markdown(meeting_id.to_string())
@@ -756,10 +788,7 @@ fn persist_markdown_export(
     Ok((markdown, markdown_path.to_string_lossy().to_string()))
 }
 
-fn export_meeting_pdf_to_archive(
-    db: &Database,
-    meeting_id: &str,
-) -> Result<String, String> {
+fn export_meeting_pdf_to_archive(db: &Database, meeting_id: &str) -> Result<String, String> {
     let archive_dir = ensure_meeting_archive_dir(meeting_id)?;
     let detail = db
         .get_meeting_detail(meeting_id.to_string())
@@ -770,8 +799,12 @@ fn export_meeting_pdf_to_archive(
     );
 
     let output_path = archive_dir.join("meeting.pdf");
-    let (doc, first_page, first_layer) =
-        PdfDocument::new(&export.meeting_title, Mm(210.0), Mm(297.0), "Meeting Export");
+    let (doc, first_page, first_layer) = PdfDocument::new(
+        &export.meeting_title,
+        Mm(210.0),
+        Mm(297.0),
+        "Meeting Export",
+    );
     let font = doc
         .add_builtin_font(BuiltinFont::Helvetica)
         .map_err(|e| format!("Failed to load builtin PDF font: {e}"))?;
@@ -792,13 +825,22 @@ fn export_meeting_pdf_to_archive(
             current_layer = doc.get_page(page).get_layer(layer);
             y = 282.0;
         }
-        current_layer.use_text(text, size as f32, Mm(left_margin as f32), Mm(y as f32), &font);
+        current_layer.use_text(
+            text,
+            size as f32,
+            Mm(left_margin as f32),
+            Mm(y as f32),
+            &font,
+        );
         y -= extra_gap;
     };
 
     write_line(&export.meeting_title, heading_font, 10.0);
     write_line(
-        &format!("Generated by NextStop AI on {}", chrono::Local::now().format("%b %-d, %Y %-I:%M %p")),
+        &format!(
+            "Generated by NextStop AI on {}",
+            chrono::Local::now().format("%b %-d, %Y %-I:%M %p")
+        ),
         body_font,
         9.0,
     );
@@ -991,9 +1033,7 @@ fn get_notion_sync_config(
     })
 }
 
-fn get_google_connection_state(
-    db: &Database,
-) -> Result<(bool, bool, Option<String>), String> {
+fn get_google_connection_state(db: &Database) -> Result<(bool, bool, Option<String>), String> {
     let has_refresh_token = crate::integrations::google_auth::has_google_refresh_token(db)?;
     let has_valid_access_token = has_valid_google_access_token(db)?;
     let warning = get_google_warning(db)?;
@@ -1028,7 +1068,9 @@ async fn get_google_access_token(db: &Database) -> Result<String, String> {
         "Google Calendar needs to be reconnected. The current Google session expired and no saved refresh token was found.".to_string()
     })?;
     let secret = crate::engine::oauth::google_client_secret();
-    let refreshed = crate::integrations::calendar::refresh_google_token(&refresh_token, secret.as_deref()).await?;
+    let refreshed =
+        crate::integrations::calendar::refresh_google_token(&refresh_token, secret.as_deref())
+            .await?;
 
     db.set_setting(
         "google_access_token".to_string(),
@@ -1179,7 +1221,10 @@ pub async fn sign_in_with_password(
         crate::auth::supabase::AuthSessionHealthState::Healthy,
         false,
     );
-    let _ = app.emit("auth_connected", serde_json::to_value(&status).unwrap_or_default());
+    let _ = app.emit(
+        "auth_connected",
+        serde_json::to_value(&status).unwrap_or_default(),
+    );
     Ok(status)
 }
 
@@ -1206,7 +1251,10 @@ pub async fn refresh_auth_session(
                 crate::auth::supabase::AuthSessionHealthState::Healthy,
                 false,
             );
-            let _ = app.emit("auth_connected", serde_json::to_value(&status).unwrap_or_default());
+            let _ = app.emit(
+                "auth_connected",
+                serde_json::to_value(&status).unwrap_or_default(),
+            );
             Ok(status)
         }
         Err(error) if crate::auth::supabase::is_network_error(&error) => {
@@ -1418,11 +1466,7 @@ pub fn rename_meeting_participant(
     };
 
     let resolved_label = db
-        .rename_meeting_participant(
-            meeting_id.clone(),
-            participant_id.clone(),
-            next_name,
-        )
+        .rename_meeting_participant(meeting_id.clone(), participant_id.clone(), next_name)
         .map_err(|e| e.to_string())?;
 
     let _ = app.emit(
@@ -1446,20 +1490,23 @@ pub fn rename_meeting_participant(
 
 #[tauri::command]
 pub fn set_api_key(db: State<'_, Database>, provider: String, key: String) -> Result<(), String> {
-    if provider == "openai" {
-        return Err("OpenAI is server-managed for production AI runtime and cannot be edited locally.".to_string());
-    }
-    db.set_setting(format!("{}_api_key", provider), key)
-        .map_err(|e| e.to_string())
+    crate::auth::store::set_provider_api_key(&provider, &db, &key)
 }
 
 #[tauri::command]
-pub fn get_api_key(db: State<'_, Database>, provider: String) -> Result<Option<String>, String> {
-    if provider == "openai" {
-        return Ok(None);
-    }
-    db.get_setting(format!("{}_api_key", provider))
-        .map_err(|e| e.to_string())
+pub fn has_api_key(db: State<'_, Database>, provider: String) -> Result<bool, String> {
+    crate::auth::store::load_provider_api_key_for_runtime(&provider, &db).map(|value| value.is_some())
+}
+
+#[tauri::command]
+pub fn get_api_key(_db: State<'_, Database>, _provider: String) -> Result<Option<String>, String> {
+    // Provider keys are stored in OS-secure storage and must never be read back into the renderer.
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn clear_api_key(db: State<'_, Database>, provider: String) -> Result<(), String> {
+    crate::auth::store::clear_provider_api_key(&provider, &db)
 }
 
 #[tauri::command]
@@ -1535,12 +1582,20 @@ pub async fn queue_post_meeting_analysis(
         gateway_health: queued
             .accepted_policy_state
             .as_ref()
-            .and_then(|value| value.get("gatewayHealth").or_else(|| value.get("gateway_health")))
+            .and_then(|value| {
+                value
+                    .get("gatewayHealth")
+                    .or_else(|| value.get("gateway_health"))
+            })
             .and_then(|value| value.as_str().map(|item| item.to_string())),
         rollout_mode: queued
             .accepted_policy_state
             .as_ref()
-            .and_then(|value| value.get("rolloutMode").or_else(|| value.get("rollout_mode")))
+            .and_then(|value| {
+                value
+                    .get("rolloutMode")
+                    .or_else(|| value.get("rollout_mode"))
+            })
             .and_then(|value| value.as_str().map(|item| item.to_string())),
     };
 
@@ -1626,8 +1681,7 @@ pub async fn get_ai_job_status(
         .as_str()
         .ok_or_else(|| "AI job is missing its job id".to_string())?;
 
-    let refreshed =
-        crate::api::ai_gateway::fetch_job_status(&db, &gateway_session, job_id).await?;
+    let refreshed = crate::api::ai_gateway::fetch_job_status(&db, &gateway_session, job_id).await?;
 
     let completed_at = if refreshed.status == "completed" || refreshed.status == "failed" {
         Some(refreshed.updated_at.clone())
@@ -1650,7 +1704,9 @@ pub async fn get_ai_job_status(
         refreshed.extraction_model.clone(),
         refreshed.synthesis_model.clone(),
         refreshed.token_estimate.map(|value| value as i64),
-        refreshed.extraction_token_estimate.map(|value| value as i64),
+        refreshed
+            .extraction_token_estimate
+            .map(|value| value as i64),
         refreshed.synthesis_token_estimate.map(|value| value as i64),
         refreshed.cost_estimate,
     )?;
@@ -1737,9 +1793,7 @@ pub async fn get_related_meetings(
         payload.embedding_version.clone(),
         None,
         payload.memory_last_updated_at.clone(),
-        payload
-            .memory_context_used_count
-            .map(|value| value as i64),
+        payload.memory_context_used_count.map(|value| value as i64),
     )
     .map_err(|e| e.to_string())?;
     db.replace_related_meetings(
@@ -1830,16 +1884,20 @@ pub async fn regenerate_ai_artifacts(
         updated_at: queued.accepted_at.clone(),
         accepted_at: queued.accepted_at.clone(),
         cache_hit: queued.cache_hit,
-        summary_status: Some(if requested_target == "summary" || requested_target == "all" {
-            "queued".to_string()
-        } else {
-            "ready".to_string()
-        }),
-        tasks_status: Some(if requested_target == "action_items" || requested_target == "all" {
-            "queued".to_string()
-        } else {
-            "ready".to_string()
-        }),
+        summary_status: Some(
+            if requested_target == "summary" || requested_target == "all" {
+                "queued".to_string()
+            } else {
+                "ready".to_string()
+            },
+        ),
+        tasks_status: Some(
+            if requested_target == "action_items" || requested_target == "all" {
+                "queued".to_string()
+            } else {
+                "ready".to_string()
+            },
+        ),
         draft_status: Some(if requested_target == "email_draft" {
             "queued".to_string()
         } else {
@@ -1867,12 +1925,20 @@ pub async fn regenerate_ai_artifacts(
         gateway_health: queued
             .accepted_policy_state
             .as_ref()
-            .and_then(|value| value.get("gatewayHealth").or_else(|| value.get("gateway_health")))
+            .and_then(|value| {
+                value
+                    .get("gatewayHealth")
+                    .or_else(|| value.get("gateway_health"))
+            })
             .and_then(|value| value.as_str().map(|item| item.to_string())),
         rollout_mode: queued
             .accepted_policy_state
             .as_ref()
-            .and_then(|value| value.get("rolloutMode").or_else(|| value.get("rollout_mode")))
+            .and_then(|value| {
+                value
+                    .get("rolloutMode")
+                    .or_else(|| value.get("rollout_mode"))
+            })
             .and_then(|value| value.as_str().map(|item| item.to_string())),
     };
 
@@ -1942,10 +2008,7 @@ pub fn set_app_preference(
 }
 
 #[tauri::command]
-pub fn get_app_preference(
-    db: State<'_, Database>,
-    key: String,
-) -> Result<Option<String>, String> {
+pub fn get_app_preference(db: State<'_, Database>, key: String) -> Result<Option<String>, String> {
     let trimmed_key = key.trim();
     if trimmed_key.is_empty() {
         return Err("Preference key is required".to_string());
@@ -1979,7 +2042,7 @@ pub fn start_audio_capture_to_disk(
     let mut api_key_for_intel: Option<String> = None;
 
     // Try to start Deepgram if we have an API key
-    if let Ok(Some(api_key)) = db.get_setting("deepgram_api_key".to_string()) {
+    if let Some(api_key) = crate::auth::store::load_deepgram_api_key_for_runtime(&db)? {
         api_key_for_intel = Some(api_key.clone());
         let mut d_client = deepgram_state.lock().map_err(|e| e.to_string())?;
         if let Err(e) = d_client.start(app.clone(), meeting_id.clone(), api_key) {
@@ -2157,6 +2220,7 @@ pub fn update_meeting_summary_cmd(
             "reason": "summary_updated",
         }),
     );
+    crate::cloud_sync::queue_edit_upload(&app, &meeting_id);
 
     Ok(())
 }
@@ -2246,10 +2310,7 @@ pub fn export_meeting_markdown(
 }
 
 #[tauri::command]
-pub fn export_meeting_pdf(
-    db: State<'_, Database>,
-    meeting_id: String,
-) -> Result<String, String> {
+pub fn export_meeting_pdf(db: State<'_, Database>, meeting_id: String) -> Result<String, String> {
     export_meeting_pdf_to_archive(&db, &meeting_id)
 }
 
@@ -2414,6 +2475,9 @@ pub fn delete_meeting_permanently(
     db: State<'_, Database>,
     meeting_id: String,
 ) -> Result<(), String> {
+    // A synced meeting stays in the web Library; remember it so the next
+    // cloud pull does not copy it back onto this PC.
+    crate::cloud_sync::record_tombstone(&db, &meeting_id)?;
     db.delete_meeting_permanently(meeting_id.clone())
         .map_err(|e| e.to_string())?;
     remove_meeting_local_files(&app, &meeting_id)?;
@@ -2672,11 +2736,8 @@ pub fn set_notion_config(
         include_follow_up_context.to_string(),
     )
     .map_err(|e| e.to_string())?;
-    db.set_setting(
-        "notion_include_tags".to_string(),
-        include_tags.to_string(),
-    )
-    .map_err(|e| e.to_string())?;
+    db.set_setting("notion_include_tags".to_string(), include_tags.to_string())
+        .map_err(|e| e.to_string())?;
     db.set_setting(
         "notion_auto_follow_up_detection".to_string(),
         auto_follow_up_detection.to_string(),
@@ -2743,16 +2804,15 @@ pub async fn preview_notion_export(
         parent_page_title,
         page_title,
     };
-    let preview =
-        crate::integrations::notion::build_export_preview(
-            &app,
-            &db,
-            &token,
-            &meeting_id,
-            &config,
-            Some(&overrides),
-        )
-        .await?;
+    let preview = crate::integrations::notion::build_export_preview(
+        &app,
+        &db,
+        &token,
+        &meeting_id,
+        &config,
+        Some(&overrides),
+    )
+    .await?;
     Ok(serde_json::json!({
         "meetingTitle": preview.meeting_title,
         "pageTitle": preview.page_title,
@@ -2794,16 +2854,15 @@ pub async fn export_to_notion(
         parent_page_title,
         page_title,
     };
-    let preview =
-        crate::integrations::notion::build_export_preview(
-            &app,
-            &db,
-            &token,
-            &meeting_id,
-            &config,
-            Some(&overrides),
-        )
-        .await?;
+    let preview = crate::integrations::notion::build_export_preview(
+        &app,
+        &db,
+        &token,
+        &meeting_id,
+        &config,
+        Some(&overrides),
+    )
+    .await?;
     if !preview.ready_to_sync {
         return Err(preview
             .warnings
@@ -2822,7 +2881,8 @@ pub async fn export_to_notion(
         meeting_id.clone(),
         Some(&overrides),
     )
-    .await {
+    .await
+    {
         Ok(result) => {
             let payload = serde_json::json!({
                 "meetingId": meeting_id,
@@ -2967,10 +3027,7 @@ pub async fn list_google_calendars(
 }
 
 #[tauri::command]
-pub fn set_google_calendar_id(
-    db: State<'_, Database>,
-    calendar_id: String,
-) -> Result<(), String> {
+pub fn set_google_calendar_id(db: State<'_, Database>, calendar_id: String) -> Result<(), String> {
     db.set_setting("google_calendar_id".to_string(), calendar_id)
         .map_err(|e| e.to_string())
 }
@@ -3025,8 +3082,7 @@ pub async fn create_google_meet_event(
     .await?;
 
     let local_id = uuid::Uuid::new_v4().to_string();
-    let attendees_json = attendees
-        .and_then(|items| serde_json::to_string(&items).ok());
+    let attendees_json = attendees.and_then(|items| serde_json::to_string(&items).ok());
     let attendees_json_for_response = attendees_json.clone();
 
     db.insert_scheduled_meeting(
@@ -3200,7 +3256,10 @@ mod tests {
     }
 
     fn test_db_path() -> PathBuf {
-        std::env::temp_dir().join(format!("nextstop-commands-test-{}.sqlite", uuid::Uuid::new_v4()))
+        std::env::temp_dir().join(format!(
+            "nextstop-commands-test-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ))
     }
 
     fn seed_meeting(db: &Database, meeting_id: &str) {
@@ -3262,8 +3321,14 @@ mod tests {
 
         assert!(transcript_path.exists());
         assert!(metadata_path.exists());
-        assert_eq!(files["transcriptTxtPath"], transcript_path.to_string_lossy().to_string());
-        assert_eq!(files["metadataJsonPath"], metadata_path.to_string_lossy().to_string());
+        assert_eq!(
+            files["transcriptTxtPath"],
+            transcript_path.to_string_lossy().to_string()
+        );
+        assert_eq!(
+            files["metadataJsonPath"],
+            metadata_path.to_string_lossy().to_string()
+        );
 
         let (_, markdown_path) = persist_markdown_export(&db, "meeting-archive").unwrap();
         assert!(PathBuf::from(&markdown_path).exists());

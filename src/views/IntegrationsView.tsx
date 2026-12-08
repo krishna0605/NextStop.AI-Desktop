@@ -338,7 +338,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                         </div>
                         <p className="mt-1 text-xs text-amber-100/80">
                           {googleWarningMessage ||
-                            'Google is connected with the current access token, but the app could not save a long-lived refresh token.'}
+                            'Google is connected with the current access token, but long-term access could not be stored securely on this device.'}
                         </p>
                       </div>
                     )}

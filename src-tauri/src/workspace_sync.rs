@@ -3,6 +3,9 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 const SUPABASE_ACCESS_KEY: &str = "supabase_access_token";
+// The refresh token restores the session on startup. Access JWTs can exceed
+// the Windows credential blob limit, especially with Google profile claims.
+static SESSION_ACCESS_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 const DEVICE_ID_SETTING: &str = "workspace_device_id";
 const WORKSPACE_SYNC_LAST_ERROR_KEY: &str = "workspace_sync_last_error";
 const WORKSPACE_SYNC_LAST_RECOVERY_AT_KEY: &str = "workspace_sync_last_recovery_at";
@@ -123,12 +126,16 @@ struct MeetingExportPayload {
     metadata: serde_json::Value,
 }
 
+/// Public production API; an env var or .env value overrides it (e.g. local dev).
+const DEFAULT_BACKEND_URL: &str = "https://nextstopai-web-backend-production.up.railway.app";
+
 fn backend_base_url() -> Option<String> {
     crate::auth::supabase::load_env_value(&[
         "NEXTSTOP_BACKEND_URL",
         "NEXT_PUBLIC_BACKEND_URL",
         "BACKEND_URL",
     ])
+    .or_else(|| Some(DEFAULT_BACKEND_URL.to_string()))
     .map(|value| value.trim_end_matches('/').to_string())
 }
 
@@ -160,14 +167,21 @@ fn require_backend_url() -> Result<String, String> {
 }
 
 pub fn save_access_token(token: &str) -> Result<(), String> {
-    crate::auth::store::save_secret(SUPABASE_ACCESS_KEY, token)
+    *SESSION_ACCESS_TOKEN.lock().map_err(|_| "Account session unavailable.")? = Some(token.to_owned());
+    Ok(())
 }
 
 pub fn load_access_token() -> Result<String, String> {
+    if let Some(token) = SESSION_ACCESS_TOKEN.lock().map_err(|_| "Account session unavailable.")?.clone() {
+        return Ok(token);
+    }
     crate::auth::store::load_secret(SUPABASE_ACCESS_KEY)
 }
 
 pub fn clear_access_token() {
+    if let Ok(mut token) = SESSION_ACCESS_TOKEN.lock() {
+        *token = None;
+    }
     let _ = crate::auth::store::delete_secret(SUPABASE_ACCESS_KEY);
 }
 
@@ -194,9 +208,11 @@ fn as_string(value: Option<&serde_json::Value>) -> Option<String> {
 }
 
 fn string_array(value: Option<&serde_json::Value>) -> Vec<String> {
-    value.and_then(|item| item.as_array())
+    value
+        .and_then(|item| item.as_array())
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|item| item.as_str())
                 .map(|item| item.trim().to_string())
                 .filter(|item| !item.is_empty())
@@ -206,9 +222,11 @@ fn string_array(value: Option<&serde_json::Value>) -> Vec<String> {
 }
 
 fn confidence_strings(value: Option<&serde_json::Value>, field: &str) -> Vec<String> {
-    value.and_then(|item| item.as_array())
+    value
+        .and_then(|item| item.as_array())
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|item| item.get(field).and_then(|entry| entry.as_str()))
                 .map(|item| item.trim().to_string())
                 .filter(|item| !item.is_empty())
@@ -521,7 +539,8 @@ fn build_meeting_shell_request(
     let meeting = detail
         .get("meeting")
         .ok_or("Meeting detail is missing the meeting payload.".to_string())?;
-    let local_meeting_id = as_string(meeting.get("id")).ok_or("Meeting id is missing.".to_string())?;
+    let local_meeting_id =
+        as_string(meeting.get("id")).ok_or("Meeting id is missing.".to_string())?;
     let title = as_string(meeting.get("title")).ok_or("Meeting title is missing.".to_string())?;
     let source_type = source_type_override
         .or_else(|| as_string(meeting.get("sourceType")))
@@ -652,10 +671,19 @@ fn build_meeting_findings(detail: &serde_json::Value) -> Result<MeetingFindingsP
         .cloned()
         .unwrap_or(serde_json::Value::Null);
 
-    let summary_short = as_string(synthesis.get("summaryShort"))
-        .or_else(|| as_string(meeting.get("summary")))
+    // `meeting.summary` holds the latest short summary, including manual edits
+    // made on this PC; an edit also replaces the full summary sent upstream.
+    let synthesis_short = as_string(synthesis.get("summaryShort"));
+    let edited_summary = as_string(meeting.get("summary"));
+    let summary_was_edited = edited_summary.is_some() && edited_summary != synthesis_short;
+    let summary_short = edited_summary
+        .or(synthesis_short)
         .unwrap_or_else(|| "Meeting findings are available for review.".to_string());
-    let summary_full = as_string(synthesis.get("summaryFull")).unwrap_or_else(|| summary_short.clone());
+    let summary_full = if summary_was_edited {
+        summary_short.clone()
+    } else {
+        as_string(synthesis.get("summaryFull")).unwrap_or_else(|| summary_short.clone())
+    };
     let executive_bullets = string_array(synthesis.get("executiveBullets"));
     let decisions = confidence_strings(detail.get("decisions"), "content");
     let action_items = confidence_strings(detail.get("actionItems"), "description");
@@ -664,8 +692,8 @@ fn build_meeting_findings(detail: &serde_json::Value) -> Result<MeetingFindingsP
     let source_model = as_string(synthesis.get("synthesisModel"))
         .or_else(|| as_string(synthesis.get("extractionModel")))
         .unwrap_or_else(|| "desktop-local-analysis".to_string());
-    let generated_at = as_string(synthesis.get("createdAt"))
-        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+    let generated_at =
+        as_string(synthesis.get("createdAt")).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     Ok(MeetingFindingsPayload {
         summary_short,
@@ -688,9 +716,18 @@ fn build_outputs_request(
 ) -> Result<MeetingOutputsRequest, String> {
     let meeting = &detail["meeting"];
     let title = as_string(meeting.get("title")).ok_or("Meeting title is missing.".to_string())?;
-    let local_meeting_id = as_string(meeting.get("id")).ok_or("Meeting id is missing.".to_string())?;
-    let source_type = as_string(meeting.get("sourceType")).unwrap_or_else(|| "browser_tab".to_string());
+    let local_meeting_id =
+        as_string(meeting.get("id")).ok_or("Meeting id is missing.".to_string())?;
+    let source_type =
+        as_string(meeting.get("sourceType")).unwrap_or_else(|| "browser_tab".to_string());
     let findings = build_meeting_findings(detail)?;
+    // Meetings pulled from the web keep the cloud's transcript setting; only
+    // recordings made here are transcript-free ("local_only") upstream.
+    let transcript_storage = if as_string(meeting.get("origin")).as_deref() == Some("cloud") {
+        as_string(meeting.get("remoteTranscriptStorage")).unwrap_or_else(|| "none".to_string())
+    } else {
+        "local_only".to_string()
+    };
     let canonical_json = serde_json::json!({
         "version": findings.output_version,
         "meetingId": local_meeting_id,
@@ -706,7 +743,7 @@ fn build_outputs_request(
         "risks": findings.risks.clone(),
         "followUps": findings.follow_ups.clone(),
         "emailDraft": findings.email_draft.clone(),
-        "transcriptStorage": "local_only",
+        "transcriptStorage": transcript_storage.clone(),
     });
     let canonical_markdown = canonical_markdown(&title, &findings);
 
@@ -715,18 +752,21 @@ fn build_outputs_request(
         status: "ready".to_string(),
         started_at: as_string(meeting.get("startTime")),
         ended_at: as_string(meeting.get("endTime")),
-        transcript_storage: "local_only".to_string(),
+        metadata: build_sync_metadata(detail, &transcript_storage),
+        transcript_storage,
         findings,
         artifacts: MeetingArtifactsPayload {
             canonical_json,
             canonical_markdown,
         },
         export_events,
-        metadata: build_sync_metadata(detail, "local_only"),
     })
 }
 
-fn build_export_event(db: &Database, export_id: &str) -> Result<Option<MeetingExportPayload>, String> {
+fn build_export_event(
+    db: &Database,
+    export_id: &str,
+) -> Result<Option<MeetingExportPayload>, String> {
     let export = db
         .get_integration_export_by_id(export_id.to_string())
         .map_err(|error| error.to_string())?;
@@ -772,7 +812,9 @@ async fn sync_meeting_outputs_impl(
     let payload = build_outputs_request(&detail, export_events)?;
     let client = build_client()?;
     let response = client
-        .post(format!("{base_url}/v1/desktop/meetings/{remote_id}/outputs"))
+        .post(format!(
+            "{base_url}/v1/desktop/meetings/{remote_id}/outputs"
+        ))
         .bearer_auth(access_token)
         .json(&payload)
         .send()
@@ -813,9 +855,9 @@ pub async fn process_sync_queue(db: &Database) -> Result<(), String> {
         reconcile_legacy_meeting_sync(db, &user_id)?;
     }
 
-    let stale_before =
-        (chrono::Utc::now() - chrono::Duration::minutes(STALE_PROCESSING_WINDOW_MINUTES))
-            .to_rfc3339();
+    let stale_before = (chrono::Utc::now()
+        - chrono::Duration::minutes(STALE_PROCESSING_WINDOW_MINUTES))
+    .to_rfc3339();
     let _ = db.revive_stale_processing_jobs(stale_before);
 
     let jobs = db
@@ -828,7 +870,10 @@ pub async fn process_sync_queue(db: &Database) -> Result<(), String> {
         };
         let record_id = as_string(job.get("recordId")).unwrap_or_default();
         let operation = as_string(job.get("operation")).unwrap_or_default();
-        let payload = job.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+        let payload = job
+            .get("payload")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
 
         db.mark_sync_job_processing(id)
             .map_err(|error| error.to_string())?;
@@ -836,7 +881,9 @@ pub async fn process_sync_queue(db: &Database) -> Result<(), String> {
         let result = match operation.as_str() {
             "meeting_upsert" => {
                 let source_type = as_string(payload.get("sourceType"));
-                sync_meeting_upsert_impl(db, &record_id, source_type).await.map(|_| ())
+                sync_meeting_upsert_impl(db, &record_id, source_type)
+                    .await
+                    .map(|_| ())
             }
             "meeting_status" => {
                 let status = as_string(payload.get("status"));
@@ -847,12 +894,8 @@ pub async fn process_sync_queue(db: &Database) -> Result<(), String> {
                 let export_id = as_string(payload.get("exportId"));
                 if let Some(export_id) = export_id {
                     let export_event = build_export_event(db, &export_id)?;
-                    sync_meeting_outputs_impl(
-                        db,
-                        &record_id,
-                        export_event.into_iter().collect(),
-                    )
-                    .await
+                    sync_meeting_outputs_impl(db, &record_id, export_event.into_iter().collect())
+                        .await
                 } else {
                     Ok(())
                 }

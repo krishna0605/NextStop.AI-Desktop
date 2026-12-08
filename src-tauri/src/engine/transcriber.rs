@@ -82,8 +82,11 @@ impl TranscriptionManager {
             );
 
             let api_key = {
-                let config = crate::config::AppConfig::load();
-                config.deepgram_api_key.clone().unwrap_or_default()
+                let db = app.state::<crate::db::Database>();
+                crate::auth::store::load_deepgram_api_key_for_runtime(&db)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
             };
 
             if api_key.is_empty() {

@@ -113,11 +113,39 @@ impl Database {
             )?;
         }
         if !Self::has_column(&conn, "meetings", "last_synced_at")? {
-            conn.execute("ALTER TABLE meetings ADD COLUMN last_synced_at DATETIME", [])?;
+            conn.execute(
+                "ALTER TABLE meetings ADD COLUMN last_synced_at DATETIME",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "meetings", "last_sync_error")? {
             conn.execute("ALTER TABLE meetings ADD COLUMN last_sync_error TEXT", [])?;
         }
+        // Cloud sync: 'desktop' rows were recorded here; 'cloud' rows are local
+        // copies of meetings pulled from the shared web Library.
+        if !Self::has_column(&conn, "meetings", "origin")? {
+            conn.execute(
+                "ALTER TABLE meetings ADD COLUMN origin TEXT NOT NULL DEFAULT 'desktop'",
+                [],
+            )?;
+        }
+        if !Self::has_column(&conn, "meetings", "remote_updated_at")? {
+            conn.execute("ALTER TABLE meetings ADD COLUMN remote_updated_at TEXT", [])?;
+        }
+        if !Self::has_column(&conn, "meetings", "remote_transcript_storage")? {
+            conn.execute(
+                "ALTER TABLE meetings ADD COLUMN remote_transcript_storage TEXT",
+                [],
+            )?;
+        }
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS cloud_tombstones (
+                remote_meeting_id TEXT PRIMARY KEY,
+                user_id TEXT,
+                deleted_at DATETIME NOT NULL
+            )",
+            [],
+        )?;
 
         // transcript_chunks table
         conn.execute(
@@ -240,10 +268,16 @@ impl Database {
             conn.execute("ALTER TABLE ai_jobs ADD COLUMN token_estimate INTEGER", [])?;
         }
         if !Self::has_column(&conn, "ai_jobs", "extraction_token_estimate")? {
-            conn.execute("ALTER TABLE ai_jobs ADD COLUMN extraction_token_estimate INTEGER", [])?;
+            conn.execute(
+                "ALTER TABLE ai_jobs ADD COLUMN extraction_token_estimate INTEGER",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "ai_jobs", "synthesis_token_estimate")? {
-            conn.execute("ALTER TABLE ai_jobs ADD COLUMN synthesis_token_estimate INTEGER", [])?;
+            conn.execute(
+                "ALTER TABLE ai_jobs ADD COLUMN synthesis_token_estimate INTEGER",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "ai_jobs", "cost_estimate")? {
             conn.execute("ALTER TABLE ai_jobs ADD COLUMN cost_estimate REAL", [])?;
@@ -276,25 +310,46 @@ impl Database {
             [],
         )?;
         if !Self::has_column(&conn, "meeting_ai_state", "gateway_health")? {
-            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN gateway_health TEXT", [])?;
+            conn.execute(
+                "ALTER TABLE meeting_ai_state ADD COLUMN gateway_health TEXT",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "meeting_ai_state", "rollout_mode")? {
-            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN rollout_mode TEXT", [])?;
+            conn.execute(
+                "ALTER TABLE meeting_ai_state ADD COLUMN rollout_mode TEXT",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "meeting_ai_state", "retryable")? {
-            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN retryable INTEGER NOT NULL DEFAULT 0", [])?;
+            conn.execute(
+                "ALTER TABLE meeting_ai_state ADD COLUMN retryable INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "meeting_ai_state", "user_message")? {
-            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN user_message TEXT", [])?;
+            conn.execute(
+                "ALTER TABLE meeting_ai_state ADD COLUMN user_message TEXT",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "meeting_ai_state", "correlation_id")? {
-            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN correlation_id TEXT", [])?;
+            conn.execute(
+                "ALTER TABLE meeting_ai_state ADD COLUMN correlation_id TEXT",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "meeting_ai_state", "capabilities_json")? {
-            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN capabilities_json TEXT", [])?;
+            conn.execute(
+                "ALTER TABLE meeting_ai_state ADD COLUMN capabilities_json TEXT",
+                [],
+            )?;
         }
         if !Self::has_column(&conn, "meeting_ai_state", "diagnostics_summary_json")? {
-            conn.execute("ALTER TABLE meeting_ai_state ADD COLUMN diagnostics_summary_json TEXT", [])?;
+            conn.execute(
+                "ALTER TABLE meeting_ai_state ADD COLUMN diagnostics_summary_json TEXT",
+                [],
+            )?;
         }
 
         conn.execute(
@@ -698,10 +753,8 @@ impl Database {
         content: String,
     ) -> Result<()> {
         let normalized_speaker_id = Self::normalize_speaker_key(&speaker_id);
-        let participant = self.ensure_participant_for_speaker(
-            meeting_id.clone(),
-            normalized_speaker_id.clone(),
-        )?;
+        let participant =
+            self.ensure_participant_for_speaker(meeting_id.clone(), normalized_speaker_id.clone())?;
         let participant_id = participant["id"].as_str().unwrap_or_default().to_string();
         let speaker_origin = participant["sourceType"]
             .as_str()
@@ -825,7 +878,10 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_scheduled_meetings(&self, provider: Option<String>) -> Result<Vec<serde_json::Value>> {
+    pub fn get_scheduled_meetings(
+        &self,
+        provider: Option<String>,
+    ) -> Result<Vec<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
         let mut items = Vec::new();
 
@@ -939,6 +995,12 @@ impl Database {
             return Ok(Some(value));
         }
         Ok(None)
+    }
+
+    pub fn delete_setting(&self, key: String) -> Result<()> {
+        let conn_guard = self.conn.lock().unwrap();
+        conn_guard.execute("DELETE FROM settings WHERE key = ?1", [&key])?;
+        Ok(())
     }
 
     pub fn enqueue_sync_job(
@@ -1090,7 +1152,13 @@ impl Database {
                  last_sync_error = ?5,
                  updated_at = ?4
              WHERE id = ?1",
-            params![meeting_id, sync_state, remote_meeting_id, now, last_sync_error],
+            params![
+                meeting_id,
+                sync_state,
+                remote_meeting_id,
+                now,
+                last_sync_error
+            ],
         )?;
         Ok(())
     }
@@ -1141,7 +1209,9 @@ impl Database {
              LIMIT ?2",
         )?;
 
-        let rows = stmt.query_map(params![user_id, limit as i64], |row| row.get::<_, String>(0))?;
+        let rows = stmt.query_map(params![user_id, limit as i64], |row| {
+            row.get::<_, String>(0)
+        })?;
         let mut items = Vec::new();
         for row in rows {
             items.push(row?);
@@ -1173,7 +1243,9 @@ impl Database {
              LIMIT ?2",
         )?;
 
-        let rows = stmt.query_map(params![user_id, limit as i64], |row| row.get::<_, String>(0))?;
+        let rows = stmt.query_map(params![user_id, limit as i64], |row| {
+            row.get::<_, String>(0)
+        })?;
         let mut items = Vec::new();
         for row in rows {
             items.push(row?);
@@ -1292,10 +1364,7 @@ impl Database {
             return Ok(None);
         };
 
-        let meeting_id = base["meetingId"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let meeting_id = base["meetingId"].as_str().unwrap_or_default().to_string();
 
         let ai_state: Option<serde_json::Value> = conn
             .query_row(
@@ -1448,7 +1517,15 @@ impl Database {
     pub fn replace_meeting_ai_targets(
         &self,
         meeting_id: String,
-        items: Vec<(String, String, String, String, Option<String>, Option<String>, Option<String>)>,
+        items: Vec<(
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )>,
     ) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -1457,7 +1534,16 @@ impl Database {
             params![meeting_id.clone()],
         )?;
 
-        for (target, status, artifact_state, updated_at, error_code, error_message, last_regenerated_at) in items {
+        for (
+            target,
+            status,
+            artifact_state,
+            updated_at,
+            error_code,
+            error_message,
+            last_regenerated_at,
+        ) in items
+        {
             tx.execute(
                 "INSERT INTO meeting_ai_targets (
                     id, meeting_id, target, status, artifact_state, updated_at,
@@ -1854,7 +1940,7 @@ impl Database {
              FROM transcript_chunks tc
              LEFT JOIN meeting_participants mp ON mp.id = tc.participant_id
              WHERE tc.meeting_id = ?1
-             ORDER BY tc.start_time_ms ASC"
+             ORDER BY tc.start_time_ms ASC",
         )?;
         let mut full_text = String::new();
         let rows = stmt.query_map([&meeting_id], |row| {
@@ -1900,11 +1986,17 @@ impl Database {
                     EXISTS(
                         SELECT 1 FROM meeting_ai_targets mat
                         WHERE mat.meeting_id = m.id AND mat.target = 'memory' AND mat.artifact_state IN ('ready', 'cached', 'regenerated')
-                    ) as memory_ready
+                    ) as memory_ready,
+                    m.origin
              FROM meetings m
              LEFT JOIN meeting_ai_state mas ON mas.meeting_id = m.id
              LEFT JOIN ai_jobs aj ON aj.meeting_id = m.id
              WHERE m.deleted_at IS NULL
+               AND (m.origin <> 'cloud' OR m.owner_user_id = (SELECT value FROM settings WHERE key = 'auth_user_id'))
+               AND (
+                    COALESCE(m.owner_user_id, '') = ''
+                    OR COALESCE((SELECT value FROM settings WHERE key = 'auth_user_id'), '') IN ('', m.owner_user_id)
+               )
              ORDER BY m.start_time DESC"
         )?;
         let mut items = Vec::new();
@@ -1939,6 +2031,7 @@ impl Database {
                 "tasksReady": row.get::<_, i32>(21)? == 1,
                 "draftReady": row.get::<_, i32>(22)? == 1,
                 "memoryReady": row.get::<_, i32>(23)? == 1,
+                "origin": row.get::<_, String>(24)?,
             }))
         })?;
         for row in rows {
@@ -1957,9 +2050,14 @@ impl Database {
                     (SELECT GROUP_CONCAT(tc.content, ' ') FROM transcript_chunks tc 
                      WHERE tc.meeting_id = m.id AND tc.content LIKE ?1 LIMIT 3) as matching_text
              FROM meetings m
-             JOIN transcript_chunks tc2 ON tc2.meeting_id = m.id
+             LEFT JOIN transcript_chunks tc2 ON tc2.meeting_id = m.id
              WHERE (tc2.content LIKE ?1 OR m.title LIKE ?1 OR m.summary LIKE ?1)
                AND m.deleted_at IS NULL
+               AND (m.origin <> 'cloud' OR m.owner_user_id = (SELECT value FROM settings WHERE key = 'auth_user_id'))
+               AND (
+                    COALESCE(m.owner_user_id, '') = ''
+                    OR COALESCE((SELECT value FROM settings WHERE key = 'auth_user_id'), '') IN ('', m.owner_user_id)
+               )
              GROUP BY m.id
              ORDER BY m.start_time DESC
              LIMIT 20",
@@ -1987,7 +2085,8 @@ impl Database {
         // Meeting metadata
         let meeting: serde_json::Value = conn.query_row(
             "SELECT id, title, start_time, end_time, status, summary, tags_json,
-                    source_type, remote_meeting_id, sync_state, last_synced_at, last_sync_error
+                    source_type, remote_meeting_id, sync_state, last_synced_at, last_sync_error,
+                    origin, remote_transcript_storage
              FROM meetings
              WHERE id = ?1",
             params![meeting_id.clone()],
@@ -2010,6 +2109,8 @@ impl Database {
                     "syncState": row.get::<_, String>(9)?,
                     "lastSyncedAt": row.get::<_, Option<String>>(10)?,
                     "lastSyncError": row.get::<_, Option<String>>(11)?,
+                    "origin": row.get::<_, String>(12)?,
+                    "remoteTranscriptStorage": row.get::<_, Option<String>>(13)?,
                 }))
             },
         )?;
@@ -2420,7 +2521,17 @@ impl Database {
     pub fn replace_related_meetings(
         &self,
         meeting_id: String,
-        items: Vec<(String, String, Option<String>, f64, String, String, Vec<String>, Vec<String>, Vec<String>)>,
+        items: Vec<(
+            String,
+            String,
+            Option<String>,
+            f64,
+            String,
+            String,
+            Vec<String>,
+            Vec<String>,
+            Vec<String>,
+        )>,
     ) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -2595,7 +2706,10 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_meeting_file_registry(&self, meeting_id: String) -> Result<Option<serde_json::Value>> {
+    pub fn get_meeting_file_registry(
+        &self,
+        meeting_id: String,
+    ) -> Result<Option<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT archive_dir, transcript_txt_path, audio_path, markdown_path, pdf_path, metadata_json_path, updated_at
@@ -2735,9 +2849,18 @@ impl Database {
             "DELETE FROM meeting_embeddings WHERE meeting_id = ?1",
             params![meeting_id],
         )?;
-        tx.execute("DELETE FROM ai_jobs WHERE meeting_id = ?1", params![meeting_id])?;
-        tx.execute("DELETE FROM meeting_ai_targets WHERE meeting_id = ?1", params![meeting_id])?;
-        tx.execute("DELETE FROM meeting_ai_state WHERE meeting_id = ?1", params![meeting_id])?;
+        tx.execute(
+            "DELETE FROM ai_jobs WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_ai_targets WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_ai_state WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
         tx.execute("DELETE FROM meetings WHERE id = ?1", params![meeting_id])?;
 
         tx.commit()?;
@@ -2907,7 +3030,10 @@ impl Database {
         Ok(items)
     }
 
-    pub fn get_integration_export_by_id(&self, export_id: String) -> Result<Option<serde_json::Value>> {
+    pub fn get_integration_export_by_id(
+        &self,
+        export_id: String,
+    ) -> Result<Option<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT id, meeting_id, provider, external_id, status, payload, created_at
@@ -3152,14 +3278,14 @@ mod tests {
     fn get_all_meetings_exposes_ai_status_and_link_counts() {
         let db = build_test_db();
         seed_completed_meeting(&db, "meeting-1");
-        db.create_meeting("meeting-2".to_string(), "Previous Weekly Product Sync".to_string())
-            .unwrap();
-        db.end_meeting("meeting-2".to_string()).unwrap();
-        db.replace_meeting_context_links(
-            "meeting-1".to_string(),
-            vec!["meeting-2".to_string()],
+        db.create_meeting(
+            "meeting-2".to_string(),
+            "Previous Weekly Product Sync".to_string(),
         )
         .unwrap();
+        db.end_meeting("meeting-2".to_string()).unwrap();
+        db.replace_meeting_context_links("meeting-1".to_string(), vec!["meeting-2".to_string()])
+            .unwrap();
 
         let meetings = db.get_all_meetings().unwrap();
         let meeting = meetings
@@ -3177,25 +3303,28 @@ mod tests {
     fn get_meeting_detail_includes_linked_meetings_and_files() {
         let db = build_test_db();
         seed_completed_meeting(&db, "meeting-1");
-        db.create_meeting("meeting-2".to_string(), "Previous Weekly Product Sync".to_string())
-            .unwrap();
+        db.create_meeting(
+            "meeting-2".to_string(),
+            "Previous Weekly Product Sync".to_string(),
+        )
+        .unwrap();
         db.update_meeting_summary(
             "meeting-2".to_string(),
             "Earlier launch dependency review.".to_string(),
         )
         .unwrap();
         db.end_meeting("meeting-2".to_string()).unwrap();
-        db.replace_meeting_context_links(
-            "meeting-1".to_string(),
-            vec!["meeting-2".to_string()],
-        )
-        .unwrap();
+        db.replace_meeting_context_links("meeting-1".to_string(), vec!["meeting-2".to_string()])
+            .unwrap();
 
         let detail = db.get_meeting_detail("meeting-1".to_string()).unwrap();
 
         assert_eq!(detail["meeting"]["title"], "Weekly Product Sync");
         assert_eq!(detail["aiState"]["overallStatus"], "completed");
-        assert_eq!(detail["linkedMeetings"][0]["title"], "Previous Weekly Product Sync");
+        assert_eq!(
+            detail["linkedMeetings"][0]["title"],
+            "Previous Weekly Product Sync"
+        );
         assert_eq!(detail["files"]["pdfPath"], "C:/tmp/archive/meeting.pdf");
         assert_eq!(detail["participants"].as_array().unwrap().len(), 2);
         assert_eq!(detail["transcriptChunks"].as_array().unwrap().len(), 2);

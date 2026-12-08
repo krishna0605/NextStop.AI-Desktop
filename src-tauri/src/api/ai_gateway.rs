@@ -412,17 +412,27 @@ async fn gateway_error_message(response: reqwest::Response, context: &str) -> St
             pieces.push(error);
         }
 
-        if let Some(target) = parsed.failed_target.filter(|value| !value.trim().is_empty()) {
+        if let Some(target) = parsed
+            .failed_target
+            .filter(|value| !value.trim().is_empty())
+        {
             pieces.push(format!("Target: {target}"));
         }
         if let Some(stage) = parsed.failed_stage.filter(|value| !value.trim().is_empty()) {
             pieces.push(format!("Stage: {stage}"));
         }
-        if let Some(correlation) = parsed.correlation_id.filter(|value| !value.trim().is_empty()) {
+        if let Some(correlation) = parsed
+            .correlation_id
+            .filter(|value| !value.trim().is_empty())
+        {
             pieces.push(format!("Ref: {correlation}"));
         }
         if let Some(retryable) = parsed.retryable {
-            pieces.push(if retryable { "Retry later.".to_string() } else { "No retry suggested.".to_string() });
+            pieces.push(if retryable {
+                "Retry later.".to_string()
+            } else {
+                "No retry suggested.".to_string()
+            });
         }
 
         let detail = pieces
@@ -725,10 +735,7 @@ pub async fn queue_meeting_analysis(
 
     let request = AnalyzeMeetingRequest {
         meeting_id: meeting_id.to_string(),
-        title: meeting["title"]
-            .as_str()
-            .unwrap_or("Meeting")
-            .to_string(),
+        title: meeting["title"].as_str().unwrap_or("Meeting").to_string(),
         tags: meeting["tags"]
             .as_array()
             .cloned()
@@ -741,14 +748,25 @@ pub async fn queue_meeting_analysis(
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|value| value["label"].as_str().or_else(|| value["defaultLabel"].as_str()).map(|item| item.to_string()))
+            .filter_map(|value| {
+                value["label"]
+                    .as_str()
+                    .or_else(|| value["defaultLabel"].as_str())
+                    .map(|item| item.to_string())
+            })
             .collect(),
         start_time: meeting["startTime"].as_str().map(|item| item.to_string()),
         end_time: meeting["endTime"].as_str().map(|item| item.to_string()),
         transcript_text,
         transcript_hash,
-        chunk_count: detail["transcriptChunks"].as_array().map(|items| items.len()).unwrap_or(0),
-        speaker_count: detail["participants"].as_array().map(|items| items.len()).unwrap_or(0),
+        chunk_count: detail["transcriptChunks"]
+            .as_array()
+            .map(|items| items.len())
+            .unwrap_or(0),
+        speaker_count: detail["participants"]
+            .as_array()
+            .map(|items| items.len())
+            .unwrap_or(0),
         linked_meetings,
     };
 
@@ -764,7 +782,9 @@ pub async fn queue_meeting_analysis(
         .map_err(|e| format!("Failed to queue post-meeting AI analysis: {e}"))?;
 
     if !response.status().is_success() {
-        return Err(gateway_error_message(response, "Failed to queue post-meeting AI analysis").await);
+        return Err(
+            gateway_error_message(response, "Failed to queue post-meeting AI analysis").await,
+        );
     }
 
     response
@@ -932,7 +952,10 @@ mod tests {
     use std::sync::Mutex;
 
     fn test_db_path() -> PathBuf {
-        std::env::temp_dir().join(format!("nextstop-ai-gateway-test-{}.sqlite", uuid::Uuid::new_v4()))
+        std::env::temp_dir().join(format!(
+            "nextstop-ai-gateway-test-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ))
     }
 
     #[tokio::test]

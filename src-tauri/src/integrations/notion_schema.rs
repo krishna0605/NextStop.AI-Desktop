@@ -35,7 +35,10 @@ pub async fn get_database_schema(
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Notion schema request error ({}): {}", status, body));
+        return Err(format!(
+            "Notion schema request error ({}): {}",
+            status, body
+        ));
     }
 
     let body: serde_json::Value = resp
@@ -53,7 +56,8 @@ pub async fn get_database_schema(
     let mut properties = body["properties"]
         .as_object()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|(name, value)| {
                     Some(NotionSchemaProperty {
                         id: value["id"].as_str()?.to_string(),

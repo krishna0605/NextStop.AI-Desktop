@@ -38,12 +38,15 @@ pub fn create_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         true,
         None::<&str>,
     )?;
-    let open_google =
-        MenuItem::with_id(app, "open_google", "Open Google Workspace", true, None::<&str>)?;
-    let open_notion =
-        MenuItem::with_id(app, "open_notion", "Open Notion", true, None::<&str>)?;
-    let open_settings =
-        MenuItem::with_id(app, "open_settings", "Settings", true, None::<&str>)?;
+    let open_google = MenuItem::with_id(
+        app,
+        "open_google",
+        "Open Google Workspace",
+        true,
+        None::<&str>,
+    )?;
+    let open_notion = MenuItem::with_id(app, "open_notion", "Open Notion", true, None::<&str>)?;
+    let open_settings = MenuItem::with_id(app, "open_settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit NextStop AI", true, None::<&str>)?;
 
     let menu = Menu::with_items(

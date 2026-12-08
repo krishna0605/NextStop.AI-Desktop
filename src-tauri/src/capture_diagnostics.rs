@@ -72,6 +72,8 @@ struct RawCaptureProcessInfo {
 
 const SOFTWARE_RENDER_ARGS: &str = "";
 
+
+
 #[cfg(target_os = "windows")]
 mod platform {
     use super::*;
@@ -182,7 +184,10 @@ mod platform {
     fn current_executable_name() -> String {
         std::env::current_exe()
             .ok()
-            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_string()))
+            .and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+            })
             .unwrap_or_else(|| "nextstop-ai.exe".to_string())
     }
 
@@ -253,9 +258,9 @@ mod platform {
         let disable_direct_composition_flag_observed = command_lines
             .iter()
             .any(|command_line| command_line.contains("--disable-direct-composition"));
-        let renderer_uses_gpu_memory_buffer = command_lines.iter().any(|command_line| {
-            command_line.contains("--video-capture-use-gpu-memory-buffer")
-        });
+        let renderer_uses_gpu_memory_buffer = command_lines
+            .iter()
+            .any(|command_line| command_line.contains("--video-capture-use-gpu-memory-buffer"));
         let main_window_affinity = main_window.and_then(|window| window.affinity);
 
         let likely_root_cause = if d3d_child_detected && renderer_uses_gpu_memory_buffer {
@@ -263,7 +268,8 @@ mod platform {
         } else if gpu_process_present && disable_gpu_flag_observed {
             "WebView2 is still creating a GPU helper process even with software-rendering flags, so Chromium composition is still the most likely capture failure point.".to_string()
         } else if main_window_affinity.unwrap_or(0) != 0 {
-            "The main app window is still reporting capture protection through display affinity.".to_string()
+            "The main app window is still reporting capture protection through display affinity."
+                .to_string()
         } else {
             "The window is not capture-protected, so the remaining likely cause is WebView2 runtime composition or Windows capture behavior around Chromium-backed surfaces.".to_string()
         };
@@ -310,8 +316,7 @@ mod platform {
 
         if summary.gpu_process_present {
             observations.push(
-                "A WebView2 GPU helper process is still present for this app instance."
-                    .to_string(),
+                "A WebView2 GPU helper process is still present for this app instance.".to_string(),
             );
         }
 
@@ -405,7 +410,11 @@ mod platform {
         let mut context = ChildWindowContext::default();
         unsafe {
             let context_ptr = &mut context as *mut ChildWindowContext;
-            let _ = EnumChildWindows(hwnd, Some(enum_child_windows_proc), LPARAM(context_ptr as isize));
+            let _ = EnumChildWindows(
+                hwnd,
+                Some(enum_child_windows_proc),
+                LPARAM(context_ptr as isize),
+            );
         }
         context.windows
     }
@@ -458,7 +467,10 @@ mod platform {
             app_pid: std::process::id(),
             app_executable: std::env::current_exe()
                 .ok()
-                .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_string()))
+                .and_then(|path| {
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                })
                 .unwrap_or_else(|| "nextstop-ai".to_string()),
             requested_browser_args: None,
             main_window: None,
@@ -471,8 +483,8 @@ mod platform {
                 disable_gpu_flag_observed: false,
                 disable_direct_composition_flag_observed: false,
                 renderer_uses_gpu_memory_buffer: false,
-                likely_root_cause: "Capture diagnostics are currently implemented only for Windows."
-                    .to_string(),
+                likely_root_cause:
+                    "Capture diagnostics are currently implemented only for Windows.".to_string(),
             },
             observations: vec![
                 "Capture diagnostics are currently implemented only for Windows.".to_string(),

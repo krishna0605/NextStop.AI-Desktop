@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { type AccountProfile } from '@/lib/auth';
+import { CloudSyncBar } from './CloudSyncBar';
 import {
   ChevronRight,
   Chrome,
@@ -33,6 +34,8 @@ import {
 
 interface MeetingListItem {
   id: string;
+  remoteMeetingId?: string | null;
+  origin?: 'desktop' | 'cloud';
   title: string;
   startTime: string;
   endTime?: string | null;
@@ -55,6 +58,7 @@ interface MeetingListItem {
 
 interface HomeViewProps {
   onNavigateToReview: (meetingId: string) => void;
+  onGoogleSignIn?: () => void;
   variant?: 'home' | 'recordings';
   onStartSession?: () => void;
   onOpenGoogle?: () => void;
@@ -141,6 +145,7 @@ function formatLastUpdated(date: Date | null) {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   onNavigateToReview,
+  onGoogleSignIn,
   variant = 'home',
   onStartSession,
   onOpenGoogle,
@@ -212,7 +217,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
     try {
       setDeletingMeetingId(meetingPendingDelete.id);
       await invoke('delete_meeting_permanently', { meetingId: meetingPendingDelete.id });
-      toast.success('Meeting deleted permanently from this desktop app');
+      toast.success(
+        meetingPendingDelete.remoteMeetingId
+          ? 'Meeting removed from this PC. It stays in your web Library.'
+          : 'Meeting deleted permanently from this desktop app',
+      );
       setMeetingPendingDelete(null);
       await loadMeetings();
     } catch (error) {
@@ -320,6 +329,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <FileText className="h-5 w-5 text-zinc-300 transition-colors duration-200 group-hover:text-white" />
                     </div>
                     <div className="flex items-center gap-3">
+                      {meeting.origin === 'cloud' && (
+                        <Badge data-testid={`meeting-origin-${meeting.id}`} className="border-white/10 bg-white/[0.04] text-zinc-300">
+                          From web
+                        </Badge>
+                      )}
                       <Badge data-testid={`meeting-ai-status-${meeting.id}`} className={aiState.className}>
                         {aiState.label}
                       </Badge>
@@ -620,6 +634,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </motion.header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
+        {accountProfile && <CloudSyncBar onGoogleSignIn={onGoogleSignIn} />}
         {renderMeetingGrid()}
       </div>
 

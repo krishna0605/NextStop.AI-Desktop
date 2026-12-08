@@ -138,7 +138,10 @@ fn slugify(value: &str) -> String {
     slug.trim_matches('-').to_string()
 }
 
-fn build_destination_summary(config: &NotionSyncConfig, overrides: Option<&NotionExportOverrides>) -> String {
+fn build_destination_summary(
+    config: &NotionSyncConfig,
+    overrides: Option<&NotionExportOverrides>,
+) -> String {
     let page_title = overrides
         .and_then(|value| value.parent_page_title.as_deref())
         .or_else(|| config.parent_page_title.as_deref())
@@ -208,7 +211,9 @@ fn validate_basic_config(
 pub fn build_notion_oauth_url(redirect_uri: Option<&str>, state: &str) -> String {
     let mut url = format!(
         "{}?client_id={}&response_type=code&owner=user&state={}",
-        NOTION_AUTH_URL, NOTION_CLIENT_ID, encode_component(state),
+        NOTION_AUTH_URL,
+        NOTION_CLIENT_ID,
+        encode_component(state),
     );
     if let Some(redirect_uri) = redirect_uri {
         url.push_str("&redirect_uri=");
@@ -304,7 +309,10 @@ pub async fn exchange_notion_code(
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Notion token exchange error ({}): {}", status, body));
+        return Err(format!(
+            "Notion token exchange error ({}): {}",
+            status, body
+        ));
     }
     resp.json::<NotionTokenResponse>()
         .await
@@ -341,7 +349,9 @@ pub async fn list_notion_databases(access_token: &str) -> Result<Vec<NotionDatab
         .collect())
 }
 
-pub async fn list_notion_destinations(access_token: &str) -> Result<Vec<NotionDestination>, String> {
+pub async fn list_notion_destinations(
+    access_token: &str,
+) -> Result<Vec<NotionDestination>, String> {
     let client = Client::new();
     let resp = client
         .post(format!("{}/search", NOTION_API_BASE))
@@ -450,7 +460,11 @@ pub async fn export_to_notion(
             stats.highlight_count,
             stats.decision_count,
             stats.action_item_count,
-            if stats.action_item_count == 1 { "" } else { "s" }
+            if stats.action_item_count == 1 {
+                ""
+            } else {
+                "s"
+            }
         ),
     })
 }

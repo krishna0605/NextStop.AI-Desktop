@@ -3,6 +3,7 @@
 /// Persistent user preferences saved to AppData.
 /// Includes overlay position, opacity, default modes, etc.
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
@@ -37,10 +38,6 @@ pub struct AppConfig {
     pub cover_letter_path: Option<String>,
     /// Job description text (pasted by user)
     pub job_description_text: Option<String>,
-    /// OpenAI API Key for GPT-4o usage
-    pub openai_api_key: Option<String>,
-    /// Deepgram API Key for audio transcription
-    pub deepgram_api_key: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -61,8 +58,6 @@ impl Default for AppConfig {
             resume_path: None,
             cover_letter_path: None,
             job_description_text: None,
-            openai_api_key: None,
-            deepgram_api_key: Some("3b952640e830d2baf91e7490539ae53ed3d00339".to_string()),
         }
     }
 }
@@ -70,6 +65,13 @@ impl Default for AppConfig {
 impl AppConfig {
     /// Get the config file path
     fn config_path() -> PathBuf {
+        if let Ok(override_path) = std::env::var("NEXTSTOP_CONFIG_PATH_OVERRIDE") {
+            let trimmed = override_path.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed);
+            }
+        }
+
         dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("nextstop-ai")
@@ -81,12 +83,7 @@ impl AppConfig {
         let path = Self::config_path();
         if path.exists() {
             if let Ok(content) = fs::read_to_string(&path) {
-                if let Ok(mut config) = serde_json::from_str::<AppConfig>(&content) {
-                    // Backwards compatibility for existing config files
-                    if config.deepgram_api_key.is_none() {
-                        config.deepgram_api_key =
-                            Some("3b952640e830d2baf91e7490539ae53ed3d00339".to_string());
-                    }
+                if let Ok(config) = serde_json::from_str::<AppConfig>(&content) {
                     return config;
                 }
             }
@@ -146,20 +143,6 @@ impl AppConfig {
                     Some(value.to_string())
                 }
             }
-            "openai_api_key" => {
-                self.openai_api_key = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                }
-            }
-            "deepgram_api_key" => {
-                self.deepgram_api_key = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                }
-            }
             "project_paths_json" => {
                 self.project_paths = serde_json::from_str(value)
                     .map_err(|e| format!("Invalid JSON for project_paths: {}", e))?;
@@ -167,5 +150,111 @@ impl AppConfig {
             _ => return Err(format!("Unknown config key: {}", key)),
         }
         self.save()
+    }
+}
+
+fn legacy_provider_field(provider: &str) -> String {
+    format!("{}_api_key", provider.trim().to_ascii_lowercase())
+}
+
+pub fn load_legacy_provider_api_key(provider: &str) -> Result<Option<String>, String> {
+    let path = AppConfig::config_path();
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let content = fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read config for migration: {e}"))?;
+    let parsed: Value = serde_json::from_str(&content)
+        .map_err(|e| format!("Failed to parse config for migration: {e}"))?;
+    let field = legacy_provider_field(provider);
+
+    Ok(parsed
+        .get(&field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string))
+}
+
+pub fn clear_legacy_provider_api_key(provider: &str) -> Result<(), String> {
+    let path = AppConfig::config_path();
+    if !path.exists() {
+        return Ok(());
+    }
+
+    let content =
+        fs::read_to_string(&path).map_err(|e| format!("Failed to read config for cleanup: {e}"))?;
+    let mut parsed: Value = serde_json::from_str(&content)
+        .map_err(|e| format!("Failed to parse config for cleanup: {e}"))?;
+
+    let Some(object) = parsed.as_object_mut() else {
+        return Ok(());
+    };
+    let field = legacy_provider_field(provider);
+
+    if object.remove(&field).is_none() {
+        return Ok(());
+    }
+
+    let json = serde_json::to_string_pretty(&parsed)
+        .map_err(|e| format!("Failed to serialize config cleanup: {e}"))?;
+    fs::write(&path, json).map_err(|e| format!("Failed to write config cleanup: {e}"))?;
+    Ok(())
+}
+
+pub fn load_legacy_deepgram_api_key() -> Result<Option<String>, String> {
+    load_legacy_provider_api_key("deepgram")
+}
+
+pub fn clear_legacy_deepgram_api_key() -> Result<(), String> {
+    clear_legacy_provider_api_key("deepgram")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clear_legacy_provider_api_key, load_legacy_provider_api_key};
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn test_config_path() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "nextstop-config-test-{}.json",
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    #[test]
+    fn legacy_provider_key_helpers_read_and_clear_plaintext_fields() {
+        let _guard = crate::auth::test_env_lock().lock().unwrap();
+        let path = test_config_path();
+        std::env::set_var("NEXTSTOP_CONFIG_PATH_OVERRIDE", &path);
+
+        fs::write(
+            &path,
+            r#"{
+  "user_name": "Krishna",
+  "deepgram_api_key": "dg-legacy-secret",
+  "openai_api_key": "sk-legacy-openai"
+}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            load_legacy_provider_api_key("deepgram").unwrap(),
+            Some("dg-legacy-secret".to_string())
+        );
+        assert_eq!(
+            load_legacy_provider_api_key("openai").unwrap(),
+            Some("sk-legacy-openai".to_string())
+        );
+
+        clear_legacy_provider_api_key("deepgram").unwrap();
+        clear_legacy_provider_api_key("openai").unwrap();
+        assert_eq!(load_legacy_provider_api_key("deepgram").unwrap(), None);
+        assert_eq!(load_legacy_provider_api_key("openai").unwrap(), None);
+
+        std::env::remove_var("NEXTSTOP_CONFIG_PATH_OVERRIDE");
+        let _ = fs::remove_file(path);
     }
 }

@@ -476,7 +476,7 @@ export const GoogleView: React.FC<GoogleViewProps> = ({ onNavigateToIntegrations
                       </div>
                       <p className="mt-1 text-xs text-amber-100/80">
                         {googleWarningMessage ||
-                          'The current Google access token works, but the app could not store a refresh token for long-term access.'}
+                          'The current Google access token works, but long-term access could not be stored securely on this device.'}
                       </p>
                     </div>
                   )}

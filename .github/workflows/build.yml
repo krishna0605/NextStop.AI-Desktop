@@ -2,10 +2,10 @@ name: Build NextStop AI
 
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: [main, master]
+    tags: ["v*"]
   pull_request:
-    branches: [main]
+    branches: [main, master]
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,8 +19,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: "20"
+          cache: "npm"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -35,6 +35,48 @@ jobs:
 
       - name: Install gateway dependencies
         run: npm ci --prefix gateway
+
+      - name: Guard against Gemini secret regressions
+        shell: pwsh
+        run: |
+          git grep -n "GEMINI_CLIENT_SECRET" -- src-tauri/src
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden Gemini secret symbol in source." }
+          git grep -n "NEXTSTOP_GEMINI_CLIENT_SECRET" -- src-tauri/src
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden Gemini secret env name in source." }
+          git grep -n "GOCSPX-" -- src-tauri/src
+          if ($LASTEXITCODE -eq 0) { throw "Found a Google OAuth client secret literal in source." }
+
+      - name: Guard against Deepgram secret regressions
+        shell: pwsh
+        run: |
+          git grep -n "deepgram_api_key: Some" -- src-tauri/src
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden Deepgram default key assignment in source." }
+
+      - name: Guard against plaintext provider-key storage regressions
+        shell: pwsh
+        run: |
+          git grep -n 'db.set_setting(format!("{}_api_key", provider), key)' -- src-tauri/src
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden plaintext provider-key write in source." }
+          git grep -n 'pub openai_api_key: Option<String>' -- src-tauri/src/config.rs
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden OpenAI config persistence field in source." }
+          git grep -n '"openai_api_key" =>' -- src-tauri/src/config.rs
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden OpenAI config persistence setter in source." }
+
+      - name: Guard against Google refresh-token fallback regressions
+        shell: pwsh
+        run: |
+          git grep -n 'No saved google_refresh_token was found in secure storage or local backup storage.' -- src-tauri/src/integrations/google_auth.rs
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden Google refresh-token backup fallback error path in source." }
+          git grep -n 'Secure storage save failed, using DB fallback for refresh token' -- src-tauri/src/integrations/google_auth.rs
+          if ($LASTEXITCODE -eq 0) { throw "Found forbidden Google refresh-token DB fallback log path in source." }
+
+      - name: Guard against disabled Tauri CSP regressions
+        shell: pwsh
+        run: |
+          $tauriConfig = Get-Content src-tauri/tauri.conf.json -Raw
+          if ($tauriConfig -match '"csp"\s*:\s*null') { throw "Found forbidden null production CSP in tauri.conf.json." }
+          if ($tauriConfig -notmatch '"devCsp"\s*:') { throw "Expected devCsp to be explicitly configured in tauri.conf.json." }
+          if ($tauriConfig -notmatch '"connect-src"\s*:\s*"[^"]*ipc:\s+http://ipc\.localhost') { throw "Expected CSP to allow only Tauri IPC plus explicit sources." }
 
       - name: Frontend build
         run: npm run build

@@ -100,7 +100,10 @@ pub async fn exchange_google_code(
 }
 
 /// Refresh an expired access token directly
-pub async fn refresh_google_token(refresh_token: &str, client_secret: Option<&str>) -> Result<GoogleTokenResponse, String> {
+pub async fn refresh_google_token(
+    refresh_token: &str,
+    client_secret: Option<&str>,
+) -> Result<GoogleTokenResponse, String> {
     let client = Client::new();
     let client_id = crate::integrations::google_auth::google_client_id();
 

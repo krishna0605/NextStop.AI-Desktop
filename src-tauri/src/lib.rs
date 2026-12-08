@@ -6,6 +6,7 @@ pub mod api;
 pub mod audio;
 pub mod auth;
 pub mod capture_diagnostics;
+pub mod cloud_sync;
 pub mod commands;
 pub mod config;
 pub mod db;
@@ -32,6 +33,21 @@ pub fn run() {
             let database =
                 db::Database::new(&handle).expect("Failed to initialize SQLite database");
 
+            if let Err(error) = crate::auth::store::migrate_legacy_provider_api_keys(&database) {
+                eprintln!(
+                    "[Secrets] Failed to evaluate secure-storage migration at startup: {}",
+                    error
+                );
+            }
+            if let Err(error) =
+                crate::integrations::google_auth::migrate_legacy_google_refresh_token(&database)
+            {
+                eprintln!(
+                    "[Google OAuth] Failed to evaluate refresh-token migration at startup: {}",
+                    error
+                );
+            }
+
             // Initialize Audio Pipeline
             let audio_pipeline = audio::AudioPipeline::new(audio::AudioConfig::default());
 
@@ -56,6 +72,9 @@ pub fn run() {
             }
 
             crate::tray::create_tray(&handle)?;
+
+            // Two-way meeting sync with the web Library (pull + upload queue).
+            crate::cloud_sync::start_background_sync(handle.clone());
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_content_protected(false);
@@ -93,8 +112,10 @@ pub fn run() {
             commands::get_action_items,
             commands::get_meeting_participants,
             commands::rename_meeting_participant,
+            commands::has_api_key,
             commands::set_api_key,
             commands::get_api_key,
+            commands::clear_api_key,
             commands::register_ai_device_session,
             commands::refresh_ai_device_session,
             commands::get_ai_pipeline_policy,
@@ -116,6 +137,8 @@ pub fn run() {
             commands::update_action_item,
             commands::add_manual_highlight,
             commands::get_all_meetings,
+            cloud_sync::sync_cloud_meetings_now,
+            cloud_sync::get_cloud_sync_status,
             commands::search_meetings,
             commands::get_meeting_detail,
             commands::update_meeting_summary_cmd,

@@ -21,7 +21,8 @@ output.txt
 output.log
 error.txt
 error2.txt
-docs/
+docs/*
+!docs/desktop-secret-storage-policy.md
 
 # ===== Secrets / Environment =====
 .env

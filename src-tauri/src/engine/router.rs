@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use super::context::UnifiedContext;
 use super::AiMode;
@@ -175,12 +175,12 @@ impl EngineRouter {
         request_id: &str,
     ) -> Result<String, String> {
         let client = super::openai::OpenAIClient::new();
-
-        let config = crate::config::AppConfig::load();
-        let api_key = match config.openai_api_key {
-            Some(key) if !key.trim().is_empty() => key,
-            _ => return Err("OpenAI API Key is missing. Please add it in Settings.".to_string()),
-        };
+        let database = app.state::<crate::db::Database>();
+        let api_key = crate::auth::store::load_provider_api_key_for_runtime("openai", database.inner())?
+            .ok_or_else(|| {
+                "OpenAI API key is missing on this device. Add it in Settings; it will be stored securely."
+                    .to_string()
+            })?;
 
         // Determine the system prompt based heavily on the selected mode
         let system_prompt_base = match &context.interview_mode[..] {

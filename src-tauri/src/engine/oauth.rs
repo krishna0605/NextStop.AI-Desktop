@@ -719,7 +719,14 @@ async fn handle_google_callback(
     let db = state.app_handle.state::<Database>();
 
     let secret = google_client_secret();
-    match calendar::exchange_google_code(&code, GOOGLE_REDIRECT_URI, &code_verifier, secret.as_deref()).await {
+    match calendar::exchange_google_code(
+        &code,
+        GOOGLE_REDIRECT_URI,
+        &code_verifier,
+        secret.as_deref(),
+    )
+    .await
+    {
         Ok(token) => {
             eprintln!(
                 "[Google OAuth] Token exchange succeeded. refresh_token_present={}",
@@ -729,7 +736,10 @@ async fn handle_google_callback(
                     .map(|value| !value.trim().is_empty())
                     .unwrap_or(false)
             );
-            let _ = db.set_setting("google_access_token".to_string(), token.access_token.clone());
+            let _ = db.set_setting(
+                "google_access_token".to_string(),
+                token.access_token.clone(),
+            );
 
             if let Some(expires_in) = token.expires_in {
                 let expires_at = chrono::Utc::now() + chrono::Duration::seconds(expires_in as i64);
@@ -740,23 +750,49 @@ async fn handle_google_callback(
             }
 
             let warning = match token.refresh_token.as_deref() {
-                Some(refresh_token) => match crate::integrations::google_auth::save_google_refresh_token(&db, refresh_token) {
-                    Ok(()) => {
-                        let _ = db.set_setting("google_connection_warning".to_string(), String::new());
-                        None
+                Some(refresh_token) => {
+                    match crate::integrations::google_auth::save_google_refresh_token(
+                        &db,
+                        refresh_token,
+                    ) {
+                        Ok(
+                            crate::integrations::google_auth::GoogleRefreshTokenSaveOutcome::StoredSecurely,
+                        ) => {
+                            let _ = db.set_setting(
+                                "google_connection_warning".to_string(),
+                                String::new(),
+                            );
+                            None
+                        }
+                        Ok(
+                            crate::integrations::google_auth::GoogleRefreshTokenSaveOutcome::TemporarySessionOnly,
+                        ) => {
+                            let warning =
+                                crate::integrations::google_auth::temporary_session_warning()
+                                    .to_string();
+                            let _ = db.set_setting(
+                                "google_connection_warning".to_string(),
+                                warning.clone(),
+                            );
+                            Some(warning)
+                        }
+                        Err(error) => {
+                            let warning = format!(
+                                "Google connected, but the app could not evaluate long-term session storage. Reconnect Google before this session expires. {}",
+                                error
+                            );
+                            let _ = db.set_setting(
+                                "google_connection_warning".to_string(),
+                                warning.clone(),
+                            );
+                            Some(warning)
+                        }
                     }
-                    Err(error) => {
-                        let warning = format!(
-                            "Google connected, but the app could not persist the refresh token. Reconnect Google before this session expires. {}",
-                            error
-                        );
-                        let _ = db.set_setting("google_connection_warning".to_string(), warning.clone());
-                        Some(warning)
-                    }
-                },
+                }
                 None => {
                     let warning = "Google connected with a temporary access token, but no refresh token was returned by Google. Reconnect Google before this session expires.".to_string();
-                    let _ = db.set_setting("google_connection_warning".to_string(), warning.clone());
+                    let _ =
+                        db.set_setting("google_connection_warning".to_string(), warning.clone());
                     let _ = crate::integrations::google_auth::delete_google_refresh_token(&db);
                     Some(warning)
                 }

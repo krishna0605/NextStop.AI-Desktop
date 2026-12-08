@@ -268,7 +268,10 @@ fn normalize_billing_status(plan_tier: &str, account_status: &str) -> String {
 }
 
 fn paid_access_allowed(billing_status: &str) -> bool {
-    matches!(billing_status, "active" | "trialing" | "canceled_active_until_end")
+    matches!(
+        billing_status,
+        "active" | "trialing" | "canceled_active_until_end"
+    )
 }
 
 fn locked_feature_message(label: &str) -> String {
@@ -305,17 +308,20 @@ fn build_feature_entitlement(
 }
 
 fn auth_base_url() -> Result<String, String> {
-    let base = supabase_url().ok_or("Supabase URL is not configured. Set NEXTSTOP_SUPABASE_URL.".to_string())?;
+    let base = supabase_url()
+        .ok_or("Supabase URL is not configured. Set NEXTSTOP_SUPABASE_URL.".to_string())?;
     Ok(format!("{}/auth/v1", base))
 }
 
 fn rest_base_url() -> Result<String, String> {
-    let base = supabase_url().ok_or("Supabase URL is not configured. Set NEXTSTOP_SUPABASE_URL.".to_string())?;
+    let base = supabase_url()
+        .ok_or("Supabase URL is not configured. Set NEXTSTOP_SUPABASE_URL.".to_string())?;
     Ok(format!("{}/rest/v1", base))
 }
 
 fn anon_key() -> Result<String, String> {
-    supabase_anon_key().ok_or("Supabase anon key is not configured. Set NEXTSTOP_SUPABASE_ANON_KEY.".to_string())
+    supabase_anon_key()
+        .ok_or("Supabase anon key is not configured. Set NEXTSTOP_SUPABASE_ANON_KEY.".to_string())
 }
 
 fn build_client() -> Result<Client, String> {
@@ -329,8 +335,16 @@ fn google_display_name_from_metadata(user: &SupabaseUser) -> Option<String> {
     user.user_metadata
         .get("display_name")
         .and_then(|value| value.as_str())
-        .or_else(|| user.user_metadata.get("full_name").and_then(|value| value.as_str()))
-        .or_else(|| user.user_metadata.get("name").and_then(|value| value.as_str()))
+        .or_else(|| {
+            user.user_metadata
+                .get("full_name")
+                .and_then(|value| value.as_str())
+        })
+        .or_else(|| {
+            user.user_metadata
+                .get("name")
+                .and_then(|value| value.as_str())
+        })
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
@@ -392,7 +406,9 @@ async fn parse_session_response(response: reqwest::Response) -> Result<SessionRe
 
 fn auth_headers(builder: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, String> {
     let key = anon_key()?;
-    Ok(builder.header("apikey", key.clone()).header("Authorization", format!("Bearer {key}")))
+    Ok(builder
+        .header("apikey", key.clone())
+        .header("Authorization", format!("Bearer {key}")))
 }
 
 fn bearer_headers(
@@ -400,10 +416,15 @@ fn bearer_headers(
     access_token: &str,
 ) -> Result<reqwest::RequestBuilder, String> {
     let key = anon_key()?;
-    Ok(builder.header("apikey", key).header("Authorization", format!("Bearer {access_token}")))
+    Ok(builder
+        .header("apikey", key)
+        .header("Authorization", format!("Bearer {access_token}")))
 }
 
-async fn fetch_profile(access_token: &str, user: &SupabaseUser) -> Result<Option<ProfileRow>, String> {
+async fn fetch_profile(
+    access_token: &str,
+    user: &SupabaseUser,
+) -> Result<Option<ProfileRow>, String> {
     let client = build_client()?;
     let base = rest_base_url()?;
     let url = format!(
@@ -483,7 +504,8 @@ fn cache_auth_status(db: &Database, status: &AuthStatus) -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     db.set_setting(
         "auth_display_name".to_string(),
-        user.and_then(|item| item.display_name.clone()).unwrap_or_default(),
+        user.and_then(|item| item.display_name.clone())
+            .unwrap_or_default(),
     )
     .map_err(|error| error.to_string())?;
     db.set_setting("auth_plan_tier".to_string(), status.plan_tier.clone())
@@ -503,11 +525,8 @@ fn cache_auth_status(db: &Database, status: &AuthStatus) -> Result<(), String> {
         chrono::Utc::now().to_rfc3339(),
     )
     .map_err(|error| error.to_string())?;
-    db.set_setting(
-        AUTH_REAUTH_REQUIRED_KEY.to_string(),
-        "false".to_string(),
-    )
-    .map_err(|error| error.to_string())?;
+    db.set_setting(AUTH_REAUTH_REQUIRED_KEY.to_string(), "false".to_string())
+        .map_err(|error| error.to_string())?;
     db.set_setting(
         AUTH_SESSION_HEALTH_STATE_KEY.to_string(),
         "healthy".to_string(),
@@ -524,11 +543,8 @@ fn get_setting_value(db: &Database, key: &str) -> Result<Option<String>, String>
 }
 
 fn set_setting_value(db: &Database, key: &str, value: Option<&str>) -> Result<(), String> {
-    db.set_setting(
-        key.to_string(),
-        value.unwrap_or_default().to_string(),
-    )
-    .map_err(|error| error.to_string())
+    db.set_setting(key.to_string(), value.unwrap_or_default().to_string())
+        .map_err(|error| error.to_string())
 }
 
 pub fn set_auth_session_health_state(
@@ -571,7 +587,10 @@ pub fn load_auth_session_health(db: &Database) -> Result<AuthSessionHealth, Stri
     Ok(AuthSessionHealth {
         state: state.clone(),
         last_sync_at: get_setting_value(db, "auth_last_sync_at")?,
-        email_verified: cached.as_ref().map(|status| status.email_verified).unwrap_or(false),
+        email_verified: cached
+            .as_ref()
+            .map(|status| status.email_verified)
+            .unwrap_or(false),
         source: match state {
             AuthSessionHealthState::Healthy => "live".to_string(),
             AuthSessionHealthState::SignedOut => "signed_out".to_string(),
@@ -830,7 +849,11 @@ async fn finalize_session(db: &Database, session: SessionResponse) -> Result<Aut
     let renewal_at = bootstrap
         .as_ref()
         .and_then(|snapshot| snapshot.profile.current_period_end.clone())
-        .or_else(|| profile.as_ref().and_then(|row| row.current_period_end.clone()));
+        .or_else(|| {
+            profile
+                .as_ref()
+                .and_then(|row| row.current_period_end.clone())
+        });
 
     let status = AuthStatus {
         authenticated: true,
@@ -1002,7 +1025,9 @@ pub async fn resend_verification_email(
 
     Ok(AuthActionResult {
         email: trimmed_email.to_string(),
-        message: "Verification email sent. Open your inbox and confirm the account before signing in.".to_string(),
+        message:
+            "Verification email sent. Open your inbox and confirm the account before signing in."
+                .to_string(),
     })
 }
 

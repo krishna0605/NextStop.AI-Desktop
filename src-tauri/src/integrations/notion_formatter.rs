@@ -98,7 +98,8 @@ fn title_case_label(label: &str) -> String {
 }
 
 fn parse_datetime(value: Option<&str>) -> Option<DateTime<Utc>> {
-    value.and_then(|item| DateTime::parse_from_rfc3339(item).ok())
+    value
+        .and_then(|item| DateTime::parse_from_rfc3339(item).ok())
         .map(|item| item.with_timezone(&Utc))
 }
 
@@ -162,11 +163,20 @@ fn extract_summary(detail: &serde_json::Value) -> String {
 fn classify_highlight(content: &str) -> (&'static str, &'static str) {
     let normalized = content.to_lowercase();
 
-    if ["blocked", "blocker", "stuck", "issue"].iter().any(|term| normalized.contains(term)) {
+    if ["blocked", "blocker", "stuck", "issue"]
+        .iter()
+        .any(|term| normalized.contains(term))
+    {
         ("Blocker", "🚧")
-    } else if ["risk", "concern", "delay", "slip"].iter().any(|term| normalized.contains(term)) {
+    } else if ["risk", "concern", "delay", "slip"]
+        .iter()
+        .any(|term| normalized.contains(term))
+    {
         ("Risk", "⚠️")
-    } else if ["follow up", "follow-up", "next step", "check back"].iter().any(|term| normalized.contains(term)) {
+    } else if ["follow up", "follow-up", "next step", "check back"]
+        .iter()
+        .any(|term| normalized.contains(term))
+    {
         ("Follow-up", "➡️")
     } else {
         ("Important", "💡")
@@ -184,11 +194,16 @@ fn clean_sentence(candidate: &str) -> String {
         .to_string()
 }
 
-fn extract_decisions(detail: &serde_json::Value, summary_text: &str, highlights: &[StructuredHighlight]) -> Vec<String> {
+fn extract_decisions(
+    detail: &serde_json::Value,
+    summary_text: &str,
+    highlights: &[StructuredHighlight],
+) -> Vec<String> {
     let direct = detail["decisions"]
         .as_array()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|item| item["content"].as_str())
                 .map(|item| item.trim().to_string())
                 .filter(|item| !item.is_empty())
@@ -217,11 +232,18 @@ fn extract_decisions(detail: &serde_json::Value, summary_text: &str, highlights:
             .map(clean_sentence)
             .filter(|line| !line.is_empty()),
     );
-    candidates.extend(highlights.iter().map(|highlight| clean_sentence(&highlight.content)));
+    candidates.extend(
+        highlights
+            .iter()
+            .map(|highlight| clean_sentence(&highlight.content)),
+    );
 
     for candidate in candidates {
         let normalized = candidate.to_lowercase();
-        if decision_markers.iter().any(|marker| normalized.contains(marker)) {
+        if decision_markers
+            .iter()
+            .any(|marker| normalized.contains(marker))
+        {
             let dedupe_key = normalized.replace(char::is_whitespace, " ");
             if seen.insert(dedupe_key) {
                 decisions.push(candidate);
@@ -255,9 +277,14 @@ fn extract_action_items(detail: &serde_json::Value) -> Vec<StructuredActionItem>
     detail["actionItems"]
         .as_array()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .map(|item| StructuredActionItem {
-                    description: item["description"].as_str().unwrap_or("Task").trim().to_string(),
+                    description: item["description"]
+                        .as_str()
+                        .unwrap_or("Task")
+                        .trim()
+                        .to_string(),
                     assignee: item["assignee"]
                         .as_str()
                         .map(|value| value.trim().to_string())
@@ -277,7 +304,8 @@ fn extract_tags(detail: &serde_json::Value) -> Vec<String> {
     detail["meeting"]["tags"]
         .as_array()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|item| item.as_str())
                 .map(|item| item.trim().to_string())
                 .filter(|item| !item.is_empty())
@@ -302,7 +330,8 @@ fn extract_risks_and_blockers_from_detail(
     let direct = detail["risks"]
         .as_array()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|item| item["content"].as_str())
                 .map(|item| item.trim().to_string())
                 .filter(|item| !item.is_empty())
@@ -326,7 +355,8 @@ fn extract_follow_up_context_direct(
     let direct = detail["followUps"]
         .as_array()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|item| item["content"].as_str())
                 .map(|item| item.trim().to_string())
                 .filter(|item| !item.is_empty())
@@ -344,7 +374,8 @@ fn extract_executive_bullets(detail: &serde_json::Value) -> Vec<String> {
     detail["synthesis"]["executiveBullets"]
         .as_array()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|item| item.as_str())
                 .map(|item| item.trim().to_string())
                 .filter(|item| !item.is_empty())
@@ -367,9 +398,15 @@ fn extract_follow_up_context(
 
     if auto_follow_up_detection {
         let summary_lower = summary_text.to_lowercase();
-        if ["follow up", "follow-up", "revisit", "next week", "next steps"]
-            .iter()
-            .any(|term| summary_lower.contains(term))
+        if [
+            "follow up",
+            "follow-up",
+            "revisit",
+            "next week",
+            "next steps",
+        ]
+        .iter()
+        .any(|term| summary_lower.contains(term))
         {
             context.push(
                 "This meeting appears to continue a previous discussion or lead into a follow-up."
@@ -430,7 +467,8 @@ pub fn build_structured_export(
     let highlights = detail["highlights"]
         .as_array()
         .map(|items| {
-            items.iter()
+            items
+                .iter()
                 .filter_map(|highlight| highlight["content"].as_str())
                 .map(|content| {
                     let (label, emoji) = classify_highlight(content);
@@ -486,10 +524,10 @@ pub fn build_structured_export(
         label: "Status".to_string(),
         value: title_case_label(meeting["status"].as_str().unwrap_or("complete")),
     });
-        metadata.push(StructuredMetadataField {
-            label: "Source".to_string(),
-            value: "NextStop AI desktop app".to_string(),
-        });
+    metadata.push(StructuredMetadataField {
+        label: "Source".to_string(),
+        value: "NextStop AI desktop app".to_string(),
+    });
     if !executive_bullets.is_empty() {
         metadata.push(StructuredMetadataField {
             label: "Executive Bullets".to_string(),
